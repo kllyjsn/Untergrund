@@ -778,15 +778,15 @@ export class Engine {
       enable.offset.value = 0;
       enable.start();
       this.peakEnable = enable.offset;
+      this.outputReady = loadFinalPeakLimiter(c).then(node => {
+        if (!node) return;
+        this.finalPeakLimiter = node;
+        enable.connect(node.parameters.get('enable'));
+        this.outputGain.disconnect(this.peakDry);
+        this.outputGain.disconnect(this.peakGuardIn);
+        this.outputGain.connect(node).connect(this.out);
+      });
     }
-    this.outputReady = loadFinalPeakLimiter(c).then(node => {
-      if (!node || !enable) return;
-      this.finalPeakLimiter = node;
-      enable.connect(node.parameters.get('enable'));
-      this.outputGain.disconnect(this.peakDry);
-      this.outputGain.disconnect(this.peakGuardIn);
-      this.outputGain.connect(node).connect(this.out);
-    });
     // Euphoric sections lift into the clipper; other genres keep their post-clipper contrast.
     this.secGain = this.gain(1);
     // While the neural singer sings, the band dips under it (bandDuck) so the sung mix stays on the loudness target.
