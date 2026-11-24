@@ -8,6 +8,40 @@ import { withChrome } from './chrome.mjs';
 import { stringStopSections } from '../js/hiphop.js';
 import './render-determinism.mjs';
 
+const finalPeakGuard = await withChrome((run) => run(`(async () => {
+  const { Engine } = await import('/js/engine.js');
+  const { song } = await import('/test/audio-quality-page.js');
+  const { dbtp, samplePeakDb } = await import('/js/loudness.js');
+  const fs = 48000, len = fs / 2;
+  async function render(style, level) {
+    const ctx = new OfflineAudioContext(2, len, fs), e = new Engine(ctx, song(style, 42), { realtime: false });
+    await e.outputReady;
+    if (!e.finalPeakLimiter) throw Error('Final peak meter worklet did not load');
+    const source = ctx.createBufferSource(), buffer = ctx.createBuffer(2, len, fs);
+    for (let c = 0; c < 2; c++) {
+      const ch = buffer.getChannelData(c);
+      for (let i = 1000; i < 10000; i++) ch[i] = 0.2 * Math.sin(i * 2 * Math.PI * 500 / fs + c);
+      for (let i = 13000; i < 20000; i++) ch[i] = 0.89 * Math.sin(i * Math.PI / 2 + Math.PI / 4) * Math.min(1, (i-13000)/500, (20000-i)/500) / (c+1);
+    }
+    e.outputGain.gain.value = level;
+    source.buffer = buffer; source.connect(e.outputGain); source.start();
+    const out = await ctx.startRendering();
+    return [0, 1].map(c => [out.getChannelData(c), buffer.getChannelData(c)]);
+  }
+  const dry = await render('trap', 1);
+  if (dry.some(([out, input]) => out.some((v, i) => v !== input[i]))) throw Error('Final limiter changed non-Jazz-Funk PCM');
+  const boosted = await render('jazzfunk', 10 ** (1/20)), ch = boosted.map(([out]) => out);
+  const raw = dry.map(([, input]) => input.map(v => v * 10 ** (1/20)));
+  if (samplePeakDb(raw) >= -1.3 || dbtp(raw) < -0.2) throw Error('Fixture must have an intersample-only over');
+  const peak = dbtp(ch);
+  if (peak > -1.05 || peak < -2) throw Error('Post-gain intersample limiting: ' + peak);
+  const quiet = (a) => a.subarray(4000, 9000).reduce((s, x) => s + x*x, 0);
+  const gain = 10 * Math.log10(quiet(ch[0]) / quiet(raw[0]));
+  if (Math.abs(gain) > 0.03) throw Error('Final limiter changed quiet gain: ' + gain);
+  return true;
+})()`));
+if (finalPeakGuard) console.log('Jazz-Funk final limiter: transparent quiet gain, intersample peak after boost, and exact Trap bypass passed');
+
 for (const args of [[48000, 0, 4220], [48000, 4220, 1790], [8000, 1790, 4220], [NaN, 1790, 4220], [Infinity, 1790, 4220], [48000, 1790, 4220, 0], [48000, 1790, 4220, -16], [48000, 1790, 4220, NaN]]) {
   assert.throws(() => stringStopSections(...args), RangeError);
 }

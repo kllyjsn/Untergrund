@@ -7,13 +7,14 @@ import { pickChop } from './hum.js';
 import { liveSet, loadLiveKit, loadKitExtra, loadSnare, BASS_NOTES, BOOMBAP_BASS_CENTERS, KIT_PITCH, bandKit, loadBand, loadHand, STAB_BAND, HOOK_BAND, SAX_HOOK, SAX_LO, saxRoot, SOFT_LAYER, TAKES, MUTE_LAYER, bandName, BAND_LAYER, RECORDED_ORGAN, playsAnalogBass, analogSet } from './livekit.js';
 import { compose, PART_SECTION } from './classical.js';
 import { pocketOf, pocketLate, pocketVel, swingLate, swingDuration } from './groove.js';
-import { isJazz, jazzStyle, jazzHarmony, jazzBass, jazzVoicing, jazzNotes, jazzNotches, JAZZ_MIX, JAZZ_FUNK_CLIP_DRIVE_DB, BOSSA_RIM, BOSSA_BATIDA, bossaBass } from './jazz.js';
+import { isJazz, jazzStyle, jazzHarmony, jazzBass, jazzVoicing, jazzNotes, jazzNotches, JAZZ_MIX, BOSSA_RIM, BOSSA_BATIDA, bossaBass } from './jazz.js';
 import { funkBass, funkGroove, funkNotes, FUNK_KICK, FUNK_SNARE, FUNK_COMP, FUNK_GUITAR } from './jazzfunk.js';
 import { bossaGrip, bossaLine, bossaPocket, bossaRhythm, BOSSA_KICK, BOSSA_HAT, BOSSA_BASS } from './bossa.js';
 import { leadPreset, dbGain, STAB_TRIM_DB, HOOK_TRIM_DB, HOOK_LOW_DB, STAB_SHELF_HZ, TECHNO_HOOK_SPACE } from './lead.js';
 import { lowEnd } from './lowend.js';
 import { HIPHOP, stringStopSections } from './hiphop.js';
-import { midiHz, makeNoise, makeIR, driveCurve, clipCurve, satCurve, SAT_HEADROOM } from './dsp.js';
+import { midiHz, makeNoise, makeIR, driveCurve, clipCurve, satCurve, SAT_HEADROOM, peakGuardCurve } from './dsp.js';
+import { loadFinalPeakLimiter } from './peak-limiter.js';
 import { biquad, filter as filterVocal, processedStem } from './vocal-chain.js';
 import { makeupGain } from './loudness.js';
 import { harmRoot, chordIv, stabNotes, hookSnap, voiceLead } from './harmony.js';
@@ -764,7 +765,28 @@ export class Engine {
     this.limTrim = this.gain(LIM_TRIM / CLIP_HEADROOM);
     this.secPreGain = this.gain(1);
     this.clip = c.createWaveShaper(); this.clip.curve = clipCurve(CLIP_HEADROOM); this.clip.oversample = '4x';
-    this.out = this.gain(OUT_TRIM);
+    this.outputGain = this.gain(OUT_TRIM);
+    this.out = this.gain();
+    this.peakDry = this.gain();
+    this.peakWet = this.gain(0);
+    this.peakGuardIn = this.gain(0.5);
+    const peakGuard = c.createWaveShaper(); peakGuard.curve = peakGuardCurve(); peakGuard.oversample = '4x';
+    this.outputGain.connect(this.peakDry).connect(this.out);
+    this.outputGain.connect(this.peakGuardIn).connect(peakGuard).connect(this.peakWet).connect(this.out);
+    const enable = c.audioWorklet && c.createConstantSource ? c.createConstantSource() : null;
+    if (enable) {
+      enable.offset.value = 0;
+      enable.start();
+      this.peakEnable = enable.offset;
+    }
+    this.outputReady = loadFinalPeakLimiter(c).then(node => {
+      if (!node || !enable) return;
+      this.finalPeakLimiter = node;
+      enable.connect(node.parameters.get('enable'));
+      this.outputGain.disconnect(this.peakDry);
+      this.outputGain.disconnect(this.peakGuardIn);
+      this.outputGain.connect(node).connect(this.out);
+    });
     // Euphoric sections lift into the clipper; other genres keep their post-clipper contrast.
     this.secGain = this.gain(1);
     // While the neural singer sings, the band dips under it (bandDuck) so the sung mix stays on the loudness target.
@@ -779,8 +801,8 @@ export class Engine {
       .connect(this.warm).connect(this.master).connect(this.limIn).connect(this.limiter).connect(this.limTrim).connect(this.secPreGain).connect(this.clip).connect(this.secGain).connect(this.singTrim).connect(this.festivalGate);
     if (this.queuedNotes) {
       this.wakeGain = this.gain();
-      this.festivalGate.connect(this.wakeGain).connect(this.out);
-    } else this.festivalGate.connect(this.out);
+      this.festivalGate.connect(this.wakeGain).connect(this.outputGain);
+    } else this.festivalGate.connect(this.outputGain);
     if (destination) {
       this.tailGain = this.gain();
       this.out.connect(this.tailGain).connect(destination);
@@ -1100,11 +1122,15 @@ export class Engine {
     const trim = this.minimal ? 0.32 : this.playbackStyle === 'trap' ? TRAP_OUTPUT_DB[voice] ?? 0 : jazzStyle(this.state, this.playingPattern) === 'bossa' ? voice === 7 ? mix.pianoOutput : voice === 8 ? mix.guitarOutput : mix.output : mix?.output ?? STYLE_OUTPUT_DB[this.playbackStyle] ?? 0;
     this.rhodesOutput = jazzStyle(this.state, this.playingPattern) === 'jazzfunk' && !this.state.params.stab.rhodesFM && !!this.rec('rhodes', false);
     const level = this.hardTechno ? 0.89 : OUT_TRIM * dbGain(trim + (this.rhodesOutput ? 0.5 : 0));
-    if (Number.isFinite(time)) this.out.gain.setValueAtTime(level, time);
-    else this.setTo(this.out.gain, level, immediate);
     const funk = jazzStyle(this.state, this.playingPattern) === 'jazzfunk';
-    const drive = funk && !this.minimal && !this.hardTechno && this.playbackStyle !== 'trap' ? JAZZ_FUNK_CLIP_DRIVE_DB : 0;
-    const clipTrim = dbGain(drive + (this.playbackStyle === 'neosoul' ? -2.5 : funk ? -1.5 : 0));
+    const peakLimit = funk && !this.hardTechno && this.playbackStyle !== 'trap' ? 1 : 0;
+    const stage = this.finalPeakLimiter ? [] : [[this.peakDry.gain, 1 - peakLimit], [this.peakWet.gain, peakLimit]];
+    if (this.peakEnable) stage.push([this.peakEnable, peakLimit]);
+    for (const [param, value] of [[this.outputGain.gain, level], ...stage]) {
+      if (Number.isFinite(time)) param.setValueAtTime(value, time);
+      else this.setTo(param, value, immediate);
+    }
+    const clipTrim = this.playbackStyle === 'neosoul' ? dbGain(-2.5) : funk ? dbGain(-1.5) : 1;
     const clipLevel = clipTrim * (this.hardTechno ? 1 : LIM_TRIM) / CLIP_HEADROOM;
     if (Number.isFinite(time)) this.limTrim.gain.setValueAtTime(clipLevel, time);
     else this.setTo(this.limTrim.gain, clipLevel, immediate);
