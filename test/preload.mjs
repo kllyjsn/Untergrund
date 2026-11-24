@@ -275,10 +275,26 @@ globalThis.OfflineAudioContext = class { decodeAudioData(b) { return Promise.res
 const rec = (lock, name) => Engine.prototype.rec.call({ recLock: lock }, name);
 const feeds = (source, dest) => source === dest || dest.inputs.some((input) => feeds(source, input));
 {
+  const state = { ...defaultState(), ...generate('jazzfunk', 1) }, ctx = new FakeContext(2, 48000, 48000);
+  const e = { state, ctx, playbackStyle: 'jazzfunk', playingPattern: state.pattern,
+    out: ctx.createGain(), limTrim: ctx.createGain(), rec: () => { throw new Error('master gain must not inspect recordings'); },
+    setTo: (param, value) => { param.value = value; } };
+  const expected = .78 * 10 ** (.35 / 20);
+  for (const ready of [undefined, false, true]) for (const fm of [false, true]) {
+    e.recLock = ready == null ? new Map() : new Map([['rhodes', ready]]);
+    state.params.stab.rhodesFM = fm;
+    Engine.prototype.applyOutputTrim.call(e, true);
+    assert(Math.abs(e.out.gain.value - expected) < 1e-12, 'Jazz-Funk makeup is identical for recorded, FM and unloaded routes');
+    Engine.prototype.applyOutputTrim.call(e, false, 2);
+    assert.deepEqual(e.out.gain.events.at(-1), { k: 's', t: 2, v: expected }, 'scheduled trims retain the route-independent gain');
+  }
+}
+{
   const s = generate('lofihiphop', 1), state = { ...defaultState(), ...s, patterns: [s.pattern], artist: { style: 'lofihiphop' } };
-  const ctx = new FakeContext(2, 48000, 48000), hits = [];
+  const ctx = new FakeContext(2, 48000, 48000), hits = [], envelopes = [];
   const e = { state, ctx, step: 0, playbackStyle: 'lofihiphop', rec: () => null, gain: Engine.prototype.gain,
-    startSource: Engine.prototype.startSource, filter: Engine.prototype.filter, playBuf: (...a) => hits.push(a) };
+    startSource: Engine.prototype.startSource, filter: Engine.prototype.filter,
+    playBuf: (...a) => { const g = ctx.createGain(); hits.push(a); envelopes.push(g.gain); return { g }; } };
   assert.equal(Engine.prototype.rhodesKeys.call(e, 1, .5, [0], 60, state.params.stab, ctx.destination), false, 'cold set falls through, never recurses');
   await loadBand('rhodes');
   for (const [i, [center]] of liveSet('rhodes').entries()) {
@@ -287,7 +303,7 @@ const feeds = (source, dest) => source === dest || dest.inputs.some((input) => f
   }
   e.rec = () => BAND.rhodes.map((n) => [n, { duration: 9 }]);
   const chord = (v, style = 'lofihiphop') => {
-    e.playbackStyle = style; hits.length = 0;
+    e.playbackStyle = style; hits.length = 0; envelopes.length = 0;
     Engine.prototype.rhodesKeys.call(e, 1, v, [0, 4, 7], 60, state.params.stab, ctx.destination);
     return [...hits];
   };
@@ -300,12 +316,26 @@ const feeds = (source, dest) => source === dest || dest.inputs.some((input) => f
   assert.notEqual(hard[0][3], ctx.destination, 'suitcase stereo motion');
   const funkHits = chord(.8, 'jazzfunk'), funkOut = funkHits[0][3];
   assert.equal(funkOut.type, 'lowshelf');
-  assert.equal(funkOut.frequency.value, 300); assert.equal(funkOut.gain.value, -13);
-  const funkBody = ctx.destination.inputs.at(-1);
+  assert.equal(funkOut.frequency.value, 300); assert.equal(funkOut.gain.value, -15);
+  const lowBody = ctx.destination.inputs.at(-1), bark = lowBody.inputs[0], mid = bark.inputs[0], funkBody = mid.inputs[0];
   assert.equal(funkBody.type, 'peaking'); assert.equal(funkBody.frequency.value, 250);
   assert.equal(funkBody.Q.value, 1.5); assert.equal(funkBody.gain.value, -8);
+  for (const [filter, hz, q, db] of [[mid, 400, 2.2, -16], [bark, 800, .8, -8], [lowBody, 250, 5, 6]]) {
+    assert.equal(filter.type, 'peaking'); assert.equal(filter.frequency.value, hz);
+    assert.equal(filter.Q.value, q); assert.equal(filter.gain.value, db);
+  }
   assert(funkHits.every((a) => a[6].release === .012 && a[5] === Math.max(.08, state.params.stab.decay * .5) * 2 ** ((state.params.stab.env - .12) * 3)), 'funk comp halves its hold and uses a 12 ms damper');
-  assert(Math.abs(funkHits[0][2] - .8 * 1.2 * 10 ** (13 / 20) / Math.sqrt(3)) < 1e-12, 'funk compensation is on the comp voice, not the master');
+  assert(Math.abs(funkHits[0][2] - .8 * 1.2 * 10 ** (15 / 20) / Math.sqrt(3)) < 1e-12, 'funk source compensation remains on the comp voice');
+  for (const [i, hit] of funkHits.entries()) {
+    const [, at, level, , , hold, fx] = hit;
+    assert.equal(fx.fade, .01); assert.equal(fx.attackGain, .6);
+    assert.deepEqual(envelopes[i].events, [
+      { k: 's', t: at + hold * .25, v: level * .6 },
+      { k: 'l', t: at + hold * .5, v: level },
+      { k: 'l', t: at + hold, v: level * .8 },
+      { k: 'g', t: at + hold, v: 0, tc: .012 },
+    ], 'comp body taper leaves its hold and damper unchanged');
+  }
   assert(feeds(funkOut, ctx.destination), 'Jazz-Funk comp has a dry low shelf, not a bus effect');
   e.playbackStyle = 'jazzfunk'; hits.length = 0;
   assert.equal(Engine.prototype.rhodesKeys.call(e, 1, .8, [], 60, state.params.stab, ctx.destination), true);
@@ -313,6 +343,7 @@ const feeds = (source, dest) => source === dest || dest.inputs.some((input) => f
   assert.equal(hits.length, 0, 'empty and invalid funk chords schedule no fragments');
   Engine.prototype.rhodesKeys.call(e, 1, .8, [0], 60, { ...state.params.stab, rhodesLine: true }, ctx.destination);
   assert.equal(hits[0][6].release, .03, 'funk single lines retain their damper');
+  assert.equal(hits[0][6].fade, .001); assert.equal(hits[0][6].attackGain, undefined);
   assert.equal(hits[0][3], ctx.destination, 'funk single lines bypass comp EQ');
   e.playbackStyle = 'rnb'; hits.length = 0;
   assert.equal(Engine.prototype.rhodesKeys.call(e, 1, .8, [0, 4], 60, state.params.stab, ctx.destination), false, 'fall through only when octave repair cannot make three voices');

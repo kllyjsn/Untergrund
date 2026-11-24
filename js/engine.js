@@ -2470,8 +2470,12 @@ export class Engine {
     if (funk && !p.rhodesLine) {
       const shelf = this.filter('lowshelf', 300, Math.SQRT1_2);
       const body = this.filter('peaking', 250, 1.5);
-      shelf.gain.value = -13; body.gain.value = -8;
-      shelf.connect(body).connect(out); out = shelf;
+      shelf.gain.value = -15; body.gain.value = -8;
+      const mid = this.filter('peaking', 400, 2.2);
+      const bark = this.filter('peaking', 800, 0.8);
+      const lowBody = this.filter('peaking', 250, 5);
+      mid.gain.value = -16; bark.gain.value = -8; lowBody.gain.value = 6;
+      shelf.connect(body).connect(mid).connect(bark).connect(lowBody).connect(out); out = shelf;
     }
     if (style === 'rnb' && !p.rhodesLine) {
       for (let i = 0; i < 2; i++) {
@@ -2486,14 +2490,23 @@ export class Engine {
       trem.connect(out); out = trem;
       this.startSource(lfo, t); lfo.stop(end);
     }
-    let level = v * (funk ? 1.2 * (p.rhodesLine ? 1 : dbGain(13)) : 0.96) / Math.sqrt(notes.length);
+    let level = v * (funk ? 1.2 * (p.rhodesLine ? 1 : dbGain(15)) : 0.96) / Math.sqrt(notes.length);
     if (style === 'rnb' && !p.rhodesLine) level *= dbGain(28.8);
     const lp = Math.min(8500, Math.max(550, p.cutoff * (0.55 + 2.2 * velocity ** 2) * 2 ** tine));
     for (const [i, m] of notes.entries()) {
       const [center, buf] = set.reduce((a, b) => Math.abs(b[0] - m) < Math.abs(a[0] - m) ? b : a);
       const at = t + 0.002 + hash((this.step || 0) + m, i + 621) * 0.006;
-      this.playBuf(buf, at, level, out, 2 ** ((m - center) / 12 + (i % 2 ? detune : -detune) / 1200), hold,
-        { lp, shelves: [[3000, -9 * (1 - velocity) + tine * 12]], fade: 0.001, release: funk && !p.rhodesLine ? 0.012 : 0.03, ringOut: true });
+      const hit = this.playBuf(buf, at, level, out, 2 ** ((m - center) / 12 + (i % 2 ? detune : -detune) / 1200), hold,
+        { lp, shelves: [[3000, -9 * (1 - velocity) + tine * 12]], fade: funk && !p.rhodesLine ? 0.01 : 0.001,
+          attackGain: funk && !p.rhodesLine ? 0.6 : undefined, release: funk && !p.rhodesLine ? 0.012 : 0.03, ringOut: true });
+      if (funk && !p.rhodesLine) {
+        const gain = hit.g.gain;
+        gain.cancelScheduledValues(at + hold * 0.25);
+        gain.setValueAtTime(level * 0.6, at + hold * 0.25);
+        gain.linearRampToValueAtTime(level, at + hold * 0.5);
+        gain.linearRampToValueAtTime(level * 0.8, at + hold);
+        gain.setTargetAtTime(0, at + hold, 0.012);
+      }
     }
     return true;
   }
