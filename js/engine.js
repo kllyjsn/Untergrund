@@ -408,7 +408,7 @@ const REGGAETON_GUITAR_HOOK_EQ = [
   [2643.88, 33.41, -12.32], [2792, 32, -21],
   [2958.34, 18.65, -18.9], [3085.16, 75.05, -20.79],
 ];
-const DEEP_KEYS_GAIN = 4.2, DEEP_KEYS_STAB_UNDER = 0.35, DEEP_KEYS_CLAP_CARVE = -14;
+const DEEP_KEYS_GAIN = 4.2, DEEP_KEYS_STAB_UNDER = 0.35, DEEP_KEYS_CLAP_CARVE = -12;
 // Deep House's clap, hats and shaker carry the groove's snap and the top of the mix, so they ride above their faders.
 // The Studio's selected genre, for untagged patterns in projects with no song style; js/main.js sets it, so exports get it too.
 let studioStyle = () => undefined;
@@ -2133,7 +2133,7 @@ export class Engine {
     g.gain.exponentialRampToValueAtTime(EPS * k, t + last + p.decay);
     // Under a piano riff note the clap clears the 2–5 kHz band where the note's hammer speaks.
     let pre = hp;
-    if (underHook) { const carve = this.filter('peaking', 3300, 0.6); carve.gain.value = DEEP_KEYS_CLAP_CARVE; pre = hp.connect(carve); }
+    if (underHook) { const carve = this.filter('peaking', 3000, 1.4); carve.gain.value = DEEP_KEYS_CLAP_CARVE; pre = hp.connect(carve); }
     n.connect(bp).connect(hp); pre.connect(g).connect(out);
     this.retire(n, g);
   }
@@ -4354,7 +4354,7 @@ export class Engine {
       const pres = (this.deepKeysPresence ||= new Map());
       if (!pres.has(out)) {
         // The notch takes down the samples' G♯ partial at 2.52 kHz, which rings on as a line once the riff is up front.
-        const body = this.filter('peaking', 750, 0.9), f = this.filter('peaking', 3000, 0.8), gs = this.filter('peaking', 2522, 24);
+        const body = this.filter('peaking', 750, 0.9), f = this.filter('peaking', 3000, 0.8), gs = this.filter('peaking', 2522, 40);
         body.gain.value = -9; f.gain.value = 7; gs.gain.value = -12;
         body.connect(f).connect(gs).connect(out); pres.set(out, body);
       }
