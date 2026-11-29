@@ -1,11 +1,16 @@
 import assert from 'node:assert/strict';
 import { createListens, songFingerprint, promptHash, promptText, SKIP_MS, LISTEN_KINDS, DOWN_REASONS } from '../js/listen.js';
+import { songShape } from '../js/song-shape.js';
 
 const storage = () => { const m = new Map(); return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), m }; };
 const song = (bpm = 124) => ({ patterns: [{ steps: [1, 0, 1] }], chain: 'AABB', chainOn: true, bpm, key: 'A', scale: 'minor', params: { cutoff: 0.4 }, master: { vol: 0.8 }, artist: { title: 'x' } });
 const ctx = (fp, extra = {}) => ({ fp, tid: '', seed: 42, style: 'acid', src: 'generate', surf: 'home', ph: '', pt: '', ...extra });
 
 // Fingerprint: deterministic, stable across cosmetic fields (title), changes with the music.
+assert.equal(songShape({ ...song(), chain: 'AA BB!' }), 'aabb');
+assert.equal(songShape({ ...song(), chainOn: false, current: 2 }), 'c');
+assert.equal(songShape({ ...song(), chainOn: false }), '');
+assert.match(songShape({ current: 0, patterns: [{ score: { form: 'nocturne', seed: 42 } }] }), /^(?:[a-z0-9_]+-\d+)(?:\.[a-z0-9_]+-\d+)*$/);
 assert.match(songFingerprint(song()), /^[a-z0-9]{14}$/);
 assert.equal(songFingerprint(song()), songFingerprint({ ...song(), artist: { title: 'renamed' } }));
 assert.notEqual(songFingerprint(song()), songFingerprint(song(125)));

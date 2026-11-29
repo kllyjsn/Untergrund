@@ -35,6 +35,7 @@ import { initMidi, midiStrip, midiClockStart, midiClockStep, midiClockStop } fro
 import { openHum, melodyPanel, humButton, placeHook, humSeed } from './hum-ui.js';
 import { restoreVoice } from './voice.js';
 import { compose } from './classical.js';
+import { songShape } from './song-shape.js';
 import { HIPHOP, HIPHOP_STYLES } from './hiphop.js';
 import { PIECE, loadPiece } from './repertoire.js';
 import { followingRow } from './feed.js';
@@ -681,7 +682,7 @@ const listenSurface = () => (jukeboxNow ? 'jukebox' : songOrigin.src === 'room' 
 function listenCtx() {
   const a = state.artist || {};
   const ctx = { fp: songFingerprint(state), tid: guest?.song?.trackId || songOrigin.tid || '', seed: Number.isFinite(+a.seed) ? +a.seed : -1, style: STYLES[a.style] ? a.style : style,
-    src: songOrigin.src, surf: listenSurface(), ph: songOrigin.ph || '', pt: songOrigin.pt || '', arr: songShape(), gen: generationSettings(state), via: songOrigin.via || '', feel: isFeel(state.feel) ? state.feel : '' };
+    src: songOrigin.src, surf: listenSurface(), ph: songOrigin.ph || '', pt: songOrigin.pt || '', arr: songShape(state), gen: generationSettings(state), via: songOrigin.via || '', feel: isFeel(state.feel) ? state.feel : '' };
   const x = experimentFor(ctx);
   // An experiment that changes songs (`apply`) tags only songs made under it, with the arm they were made in;
   // restored, crate, shared and room songs were never treated, so they stay out of its read-out.
@@ -692,15 +693,6 @@ function listenCtx() {
 function experimentFor(ctx) {
   const { lid, co, dev } = listenerContext();
   return assignExperiment(lid, { ...ctx, co, dev });
-}
-// The song's structure as one short token: sections with their bar counts ("intro-8.verse-16.drop-8") or the pattern chain ("aabbc").
-function songShape() {
-  const sc = pat()?.score ? compose(pat().score) : null;
-  const name = (x) => String(x || '').toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 10);
-  const shape = sc ? sc.sections.map((x, i) => `${name(x.name)}-${(sc.sections[i + 1]?.at ?? sc.bars) - x.at}`).join('.')
-    : state.chainOn ? String(state.chain || '').toLowerCase().replace(/[^a-z]/g, '') : String(PATTERN_NAMES[state.current] || '').toLowerCase();
-  // Cut on a section boundary so a long score never ends in a half-written length.
-  return shape.length <= 80 ? shape : sc ? shape.slice(0, shape.lastIndexOf('.', 80)) : shape.slice(0, 80);
 }
 // Publish, share, go live and export count as signals on the song you hear (or just heard).
 const SONG_SHARES = new Set(['song', 'song_sent', 'video_sent', 'video_saved', 'embed', 'soundcloud']);
