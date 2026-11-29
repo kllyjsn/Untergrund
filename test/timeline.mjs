@@ -14,13 +14,21 @@ import { cleanChainEntries, identifyChainEntries, editChainEntries, setChain } f
   const state = freshSong('neosoul', 960733779), sections = () => toSections(state.chain);
   const main = readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
   const ui = readFileSync(new URL('../js/timeline-ui.js', import.meta.url), 'utf8');
-  const declarations = ['selectPattern', 'gridPosition'].map(name => main.match(new RegExp(`function ${name}\\([\\s\\S]*?\\n}`))[0]);
+  const declarations = ['selectPattern', 'selectedGridPosition', 'gridPosition', 'beforeTimelineEdit', 'afterTimelineEdit', 'stepTarget', 'applyStep']
+    .map(name => main.match(new RegExp(`function ${name}\\([\\s\\S]*?\\n}`))[0]);
   declarations.push(ui.match(/function tap\(i\) \{[\s\S]*?\n  }/)[0]);
-  const o = { playing: () => false, current: () => state.current };
-  const ctx = { state, o, sections, starts, sel: 0, playing: false, render() {}, build() {}, persist() {},
-    selectedGridSection: null, pat: () => state.patterns[state.current] };
+  declarations.push(ui.match(/function commit\(next, kind\) \{[\s\S]*?\n  }/)[0]);
+  const o = { state: () => state, playing: () => false, current: () => state.current, track() {} };
+  let displayed;
+  const ctx = { state, o, sections, starts, toChain, toChainEntries, setChain, cache: null,
+    sel: 0, playing: false, render() {}, build() {}, persist() {},
+    gridSteps, editGridStep, pushUndo() {}, renderRow() {}, renderPatterns() {}, reviseRoomHits() {},
+    renderAllRows() { displayed = gridSteps(ctx.pat(), 'snare', true, ctx.gridPosition())[14]; },
+    document: { querySelector: () => null }, selectedGridSection: null, pat: () => state.patterns[state.current] };
   runInNewContext(declarations.join('\n'), ctx);
   o.select = ctx.selectPattern;
+  o.before = ctx.beforeTimelineEdit;
+  o.after = ctx.afterTimelineEdit;
   const pickup = sections().findIndex(s => s.p === 3), later = sections().findIndex((s, i) => i > pickup && s.p === 3);
   ctx.tap(pickup);
   const p = ctx.pat(), step = 14;
@@ -29,7 +37,10 @@ import { cleanChainEntries, identifyChainEntries, editChainEntries, setChain } f
   ctx.tap(later);
   assert.equal(ctx.gridPosition(), starts(sections())[later], 'the stopped grid follows the selected block even if its letter is unchanged');
   assert.notEqual(gridSteps(p, 'snare', true, ctx.gridPosition())[step], original);
-  editGridStep(p, 'snare', step, 0, ctx.gridPosition());
+  ctx.commit(resize(sections(), later, sections()[later].bars + 1), 'length');
+  assert.equal(ctx.gridPosition(), starts(sections())[later], 'the selected block stays active after resize');
+  assert.equal(displayed, 2, 'the grid refreshes using the resized selection');
+  ctx.applyStep('snare', step, ctx.stepTarget('snare', step, {}));
   assert.equal(gridSteps(p, 'snare', true, ctx.gridPosition())[step], 0);
   assert.equal(patternAt(p, starts(sections())[pickup]).steps.snare[step], original);
   ctx.selectPattern(3);

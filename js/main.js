@@ -1741,13 +1741,31 @@ function setSong(on) {
   if (pat().at?.some((t) => t.grid)) renderAllRows();
   persist();
 }
+
+function beforeTimelineEdit() {
+  const scoped = !playing && selectedGridPosition() != null;
+  pushUndo('SONG edit');
+  return scoped;
+}
+
+function afterTimelineEdit(i, pos) {
+  if (pos != null) {
+    const pattern = pat();
+    selectedGridSection = i === state.current ? { pattern, chain: state.chain, entries: state.chainEntries, pos } : null;
+    renderAllRows();
+  }
+  persist();
+  const inp = document.querySelector('input.chain');
+  if (inp) inp.value = state.chain;
+}
+
 const timeline = songTimeline({
   state: () => state,
   kind: () => (GROOVE_STYLES.has(style) ? 'groove' : 'club'),
   playing: () => playing,
   current: () => state.current,
-  before: () => pushUndo('SONG edit'),
-  after: () => { persist(); const inp = document.querySelector('input.chain'); if (inp) inp.value = state.chain; },
+  before: beforeTimelineEdit,
+  after: afterTimelineEdit,
   select: selectPattern,
   jump: (bar) => play({ step: bar * 16 }),
   setSong,
@@ -2627,11 +2645,15 @@ function stepKeys(e) {
   setStepFocus(ids[r], c);
 }
 
+function selectedGridPosition() {
+  const section = selectedGridSection;
+  return section?.pattern === pat() && section.chain === state.chain && section.entries === state.chainEntries ? section.pos : null;
+}
+
 function gridPosition() {
   if (!state.chainOn) return null;
   if (playing) return lastPlayedPat === state.current ? lastPlayedPos : null;
-  const section = selectedGridSection;
-  return section?.pattern === pat() && section.chain === state.chain && section.entries === state.chainEntries ? section.pos : null;
+  return selectedGridPosition();
 }
 
 function stepTarget(id, i, e) {
