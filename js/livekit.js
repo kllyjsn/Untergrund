@@ -1,8 +1,10 @@
 import { pocketOf } from './groove.js';
 import { RHODES_STYLES } from './rhodes.js';
 import { HAND_KIT, MARIMBA_STAB, KIT_BACKBEAT } from './params.js';
+import { WIND_BANKS, WIND_TUNING } from './jazz-wind-data.js';
+import { windBanks } from './jazz-winds.js';
+import { ROOT_LAYERS, rootsFor, hasRootsLead } from './roots.js';
 import { VOWEL_BAND, VOWEL_TUNE, vowelSets } from './vowels.js';
-import { ROOT_LAYERS, rootsFor } from './roots.js';
 // Recorded acoustic kit and upright bass for the live-kit genres (CC0, see samples/live/LICENSE.md).
 // Loads lazily; until the buffers arrive the engine keeps using the synthesized live voices.
 export const LIVE_KIT = {
@@ -70,6 +72,9 @@ export const BAND = {
   agtr: [40, 42, 45, 48, 51, 54, 57, 60, 63, 66, 69, 72],
   nylon: [40, 45, 48, 52, 55, 59, 64, 67, 69],
   ebass: [28, 31, 34, 37, 40, 43, 46, 49, 52, 55],
+  // COUNTRY: a Fender clean off the bridge pickup for the lead, and a diatonic harmonica in C for the answers.
+  tele: [52, 55, 59, 61, 64, 67, 71, 72, 74, 77, 80, 82, 85],
+  hca: [48, 52, 55, 60, 64, 67, 72, 76, 79, 84],
   // More guitars: the archtop's magnetic pickup (JAZZ GTR), the SX guitar banjo, the green Gretsch (TWANG GTR).
   jazz: [40, 42, 45, 48, 51, 54, 57, 60, 63, 66, 69, 72],
   banjo: [40, 42, 45, 49, 51, 54, 57, 60, 63, 68, 71],
@@ -88,7 +93,7 @@ const JAZZ_TUNE = { 42: -7, 48: -10, 51: -3, 57: -3, 63: -3, 66: 4, 69: -3, 72: 
 const GRETSCH_TUNE = { 42: 19, 48: 6, 51: 5, 54: 5, 57: 10, 60: 7, 63: 6, 66: 4, 69: 2 };
 // The guitar banjo was tuned up a little under a quarter tone.
 const BANJO_TUNE = { 40: 41, 42: 41, 45: 48, 49: 39, 51: 43, 54: 34, 57: 13, 60: 30, 63: 41, 68: 23, 71: 10 };
-const BAND_TUNE = { ...VOWEL_TUNE, abass: { 36: -8.6, 39: -5.1, 42: -6.2, 45: -6.7, 48: -5.8, 51: -6.6, 54: -6.3, 57: -7.1, 60: -8 }, nylon: { 40: -6.7, 45: 2.3, 48: -2.9, 52: -9.6, 55: 10.4, 59: -3.6, 64: -19.7, 67: -11.6, 69: -17 }, jazz: JAZZ_TUNE, jazzb: JAZZ_TUNE, gretsch: GRETSCH_TUNE, gretschb: GRETSCH_TUNE, banjo: BANJO_TUNE, gtr: GTR_TUNE, gtrsoft: GTR_TUNE, gtrb: GTR_TUNE, gtrsoftb: GTR_TUNE, gtrmute: MUTE_TUNE, gtrmuteb: MUTE_TUNE_B };
+const BAND_TUNE = { ...VOWEL_TUNE, tele: { 55: -8 }, hca: { 48: -8 }, abass: { 36: -8.6, 39: -5.1, 42: -6.2, 45: -6.7, 48: -5.8, 51: -6.6, 54: -6.3, 57: -7.1, 60: -8 }, nylon: { 40: -6.7, 45: 2.3, 48: -2.9, 52: -9.6, 55: 10.4, 59: -3.6, 64: -19.7, 67: -11.6, 69: -17 }, jazz: JAZZ_TUNE, jazzb: JAZZ_TUNE, gretsch: GRETSCH_TUNE, gretschb: GRETSCH_TUNE, banjo: BANJO_TUNE, gtr: GTR_TUNE, gtrsoft: GTR_TUNE, gtrb: GTR_TUNE, gtrsoftb: GTR_TUNE, gtrmute: MUTE_TUNE, gtrmuteb: MUTE_TUNE_B };
 BAND_TUNE.rhodes = { 28: 0.23, 31: 2.49, 34: 3.23, 37: 2.93, 40: 2.83, 43: 2.51, 46: 0.44, 49: 1.39, 52: -1.24, 55: 1.37, 58: -2.82, 61: 1.67, 64: 5.15, 86: -0.63, 89: -0.72, 93: -6.84, 96: -4.38, 100: 7.88 };
 Object.assign(BAND_TUNE, {
   juno: { 48: 1.3, 52: 1.7, 56: 2.1, 60: 1.7, 64: 2.9, 68: 2.5, 72: 2.2, 76: 2.4, 80: 2.7, 84: 2 },
@@ -116,7 +121,7 @@ export const analogSet = (style, voice) => (voice === 2 ? ANALOG_PAD[style] : vo
 export const RECORDED_ORGAN = new Set(['ukg', 'gfunk']);
 export const ANALOG_BASS = { ukg: [3], gfunk: [1, 7] };
 export const playsAnalogBass = (style, voice) => !!ANALOG_BASS[style]?.includes(Math.round(voice || 0));
-export const HOOK_BAND = { deepkeys: 'piano', harpplk: 'harp', oboe: 'ob', airflute: 'fl', tpt: 'tpt', marimba: 'marimba', altosax: 'asax', tenorsax: 'tsax' };
+export const HOOK_BAND = { deepkeys: 'piano', harpplk: 'harp', oboe: 'ob', airflute: 'fl', tpt: 'tpt', harmon: 'tpt', marimba: 'marimba', altosax: 'asax', tenorsax: 'tsax' };
 // Where a generic 'reed' hook is a saxophone part: alto for the sung pop, neo-soul, club and trap leads; tenor for the dusty
 // boom bap loop and the Afrobeat horn line, an octave lower. Other reed styles keep their own lead.
 export const SAX_HOOK = {
@@ -133,6 +138,8 @@ export const saxRoot = (style, root, oct = SAX_OCT[style] ?? 0) => {
   return lo + (((root - lo) % 12) + 12) % 12 + (oct - (SAX_OCT[style] ?? 0)) * 12;
 };
 Object.assign(BAND, EXTRA_TAKES);
+Object.assign(BAND, WIND_BANKS);
+Object.assign(BAND_TUNE, WIND_TUNING);
 export const BAND_FILES = Object.entries(BAND).flatMap(([k, ns]) => ns.map((n) => `${k}_${n}`));
 // Crash and toms of the same recorded kit, loaded only by the band pockets that play them (POP, R&B, ROCK, FOLK, COUNTRY).
 export const KIT_EXTRA = ['crash_v2', 'crash_v3', 'htom_v8', 'htom_v14', 'ltom_v8', 'ltom_v14'];
@@ -153,7 +160,7 @@ export const HAND_FILES = Object.values(HANDS).flat();
 
 const BASE = new URL('../samples/live/', import.meta.url);
 // Samples are served with immutable caching: bump SAMPLES_REV whenever a file under samples/live changes.
-const SAMPLES_REV = 7;
+const SAMPLES_REV = 12;
 const sampleUrl = (file) => new URL(`${file}.flac?v=${SAMPLES_REV}`, BASE);
 let buffers = null, loading = null, extra = null, extraLoading = null;
 let snare = null, snareLoading = null;
@@ -179,7 +186,7 @@ export function loadBand(name) {
     band[name] = entries; names.set(entries, name);
     for (const k of [TAKES[name], MUTE_LAYER[name]]) if (k) loadBand(k);
     return entries;
-  }).catch((err) => { console.warn(`${name} samples unavailable, using synth voice`, err); return null; });
+  }).catch((err) => { delete bandLoading[name]; console.warn(`${name} samples unavailable, using synth voice`, err); return null; });
   return bandLoading[name];
 }
 
@@ -187,15 +194,16 @@ export const liveKit = () => buffers;
 
 // The recordings a song plays: 'kit' (drums + upright bass, for LIVE and HYBRID kits) and the chord instrument.
 // A band's second layer by section (Engine.bandLayer), on the recorded orchestra: vc cello, vla viola, vln1 violins,
-// pno the concert grand. Loudness of the part is v.
+// pno the concert grand, egtr a second electric (the Gretsch) chopping the backbeat. Loudness of the part is v. Country
+// opens its chorus up with that second guitar, never a piano or a string pad.
 export const BAND_LAYER = {
   pop: { pre: { parts: ['vc'], v: 0.5 }, chorus: { parts: ['vln1', 'vla', 'vc'], v: 0.55 }, bridge: { parts: ['vla', 'vc'], v: 0.5 } },
   rnb: { chorus: { parts: ['vln1', 'vla'], v: 0.45 }, bridge: { parts: ['vln1', 'vla', 'vc'], v: 0.45 } },
   rock: { chorus: { parts: ['org'], v: 0.6 }, bridge: { parts: ['vla', 'vc'], v: 0.5 } },
   folk: { pre: { parts: ['vc'], v: 0.45 }, chorus: { parts: ['vc', 'vla'], v: 0.5 }, bridge: { parts: ['vln1', 'vla', 'vc'], v: 0.45 } },
-  country: { pre: { parts: ['pno'], v: 0.62 }, chorus: { parts: ['pno', 'vla'], v: 0.62 }, bridge: { parts: ['vln1', 'vla'], v: 0.45 } },
+  country: { chorus: { parts: ['egtr'], v: 0.5 } },
 };
-const LAYER_SETS = { vc: ['cello'], vla: ['cello', 'str'], vln1: ['str'], pno: ['pianoext', 'piano', 'pianoextsoft', 'pianosoft'], org: ['org'] };
+const LAYER_SETS = { vc: ['cello'], vla: ['cello', 'str'], vln1: ['str'], pno: ['pianoext', 'piano', 'pianoextsoft', 'pianosoft'], egtr: ['gretsch', 'gretschb'], org: ['org'] };
 const layerSets = (style) => [...new Set(Object.values(BAND_LAYER[style] || {}).flatMap((x) => x.parts.flatMap((p) => LAYER_SETS[p])))];
 export function liveSets(st, style = st?.artist?.style) {
   const mode = Math.round(st?.master?.kit || 0), fullKit = mode === 1 || mode === 2;
@@ -215,16 +223,21 @@ export function liveSets(st, style = st?.artist?.style) {
   const analog = analogSet(style, Math.round(st?.params?.stab?.voice || 0));
   if (analog) out.push(analog);
   if (style === 'dub') out.push('dpad');
-  for (const p of [st?.pattern, ...(st?.patterns || [])]) {
+  for (const p of patterns) {
     const roots = rootsFor(st, p);
     if (roots?.chord === 'upright' && Math.round(st?.params?.stab?.voice) === 7) out.push('upright');
     if (roots?.hook === 'fiddle' || roots?.answer === 'fiddle') out.push('fiddle');
-    if (roots?.hook === 'twang') out.push('gtr', 'gtrsoft');
-    const v = p?.hook?.v === 'reed' ? SAX_HOOK[roots?.style ?? style] : p?.hook?.v, voice = Object.hasOwn(HOOK_BAND, v) && HOOK_BAND[v];
-    if (voice) out.push(voice, ...(TAKES[voice] ? [TAKES[voice]] : []));
+    // The engine plays a 'twang' lead on the Telecaster with harmonica answers, falling back to the Gretsch.
+    if (roots?.hook === 'twang') out.push('tele', 'hca', 'gtr', 'gtrsoft');
+    const v = p?.hook?.v === 'reed' ? SAX_HOOK[roots?.style ?? style] : p?.hook?.v;
+    if (v === 'harmon' && hasRootsLead(roots)) continue;
+    const voice = Object.hasOwn(HOOK_BAND, v) && HOOK_BAND[v];
+    const recorded = p?.jazz || v === 'harmon' ? windBanks(v, p?.jazz?.style) : [];
+    if (recorded.length) out.push(...recorded);
+    else if (voice) out.push(voice, ...(TAKES[voice] ? [TAKES[voice]] : []));
   }
   // Country's lead is a Telecaster whatever plays the chords.
-  if (pocketOf(st.master)?.walk && name !== 'gtr') out.push('gtr', 'gtrsoft');
+  if (pocketOf(st.master)?.walk) out.push('tele', 'hca', 'gtr', 'gtrsoft');
   if (fullKit && pocketOf(st.master)?.band) out.push(...layerSets(style));
   // The final chorus's entering voice (Engine.peakVoice) is the recorded violins.
   if (st?.patterns?.some((p) => p?.at?.some((v) => v.peak === 'entry'))) out.push(...LAYER_SETS.vln1);

@@ -1,6 +1,8 @@
 // Listen signals: one record per thing a listener does with a song (start, finish, skip, replay, keep, publish,
 // share, go live, love, down + an optional one-tap reason, rewind), each with the context needed to learn from it later. Contract: docs/listen-signals.md.
 // Pure: the caller supplies emit(kind, record) and the song context; js/analytics.js sends it.
+import { KEYS, SCALES } from './params.js';
+
 export const LISTEN_VERSION = 1;
 export const SKIP_MS = 30_000, COMPLETE_PCT = 90, AFTER_MS = 10 * 60_000;
 export const LISTEN_KINDS = ['start', 'complete', 'skip', 'partial', 'replay', 'keep', 'publish', 'share', 'live', 'love', 'unlove', 'down', 'undown', 'why', 'rewind'];
@@ -26,6 +28,15 @@ export function songFingerprint(s) {
 }
 const normPrompt = (t) => String(t || '').toLowerCase().replace(/\s+/g, ' ').trim();
 export const promptHash = (t) => (normPrompt(t) ? fnv(normPrompt(t)) : '');
+export function generationSettings(state) {
+  if (!state || typeof state !== 'object' || Array.isArray(state)) return undefined;
+  const { bpm, key, scale, swing } = state, gen = {};
+  if (Number.isFinite(bpm)) gen.bpm = Math.round(Math.max(40, Math.min(240, bpm)) * 100) / 100;
+  if (Number.isInteger(key) && key >= 0 && key < KEYS.length) gen.key = key;
+  if (typeof scale === 'string' && Object.hasOwn(SCALES, scale)) gen.scale = scale;
+  if (Number.isFinite(swing)) gen.swing = Math.round(Math.max(0, Math.min(0.6, swing)) * 100) / 100;
+  return Object.keys(gen).length ? gen : undefined;
+}
 // The prompt text rides on `start` only, and never when it looks like contact details.
 export function promptText(t) {
   const s = String(t || '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
@@ -36,7 +47,7 @@ const list = (store, key) => { try { const v = JSON.parse(store?.getItem(key) ||
 const keep = (store, key, arr, max) => { try { store?.setItem(key, JSON.stringify(arr.slice(-max))); } catch {} };
 const rid = () => Array.from({ length: 10 }, () => ((Math.random() * 36) | 0).toString(36)).join('');
 
-// ctx (per listen): { fp, tid, seed, style, src, surf, ph, pt, arr, feel?, via?, xp?, arm? } (feel: the song's intended feeling, js/feel.js; via: the share ref the listener arrived through) (xp/arm: js/experiments.js); pos (per signal): { bar, bars, sec }.
+// ctx (per listen): { fp, tid, seed, style, src, surf, ph, pt, arr, gen?, feel?, via?, xp?, arm? } (feel: the song's intended feeling, js/feel.js; via: the share ref the listener arrived through) (xp/arm: js/experiments.js); pos (per signal): { bar, bars, sec }.
 export function createListens({ emit = () => {}, now = () => Date.now(), store = globalThis.localStorage } = {}) {
   let cur = null, last = null;
   const soloShared = new Set();
@@ -70,7 +81,7 @@ export function createListens({ emit = () => {}, now = () => Date.now(), store =
     if (cur?.held && cur.fp === ctx.fp) { cur.held = false; cur.since = now(); return cur; }
     if (cur) end(cur.pos, { force: true });
     const l = cur = { ...ctx, id: rid(), ms: 0, since: now(), pos, done: new Set(), held: false };
-    send('start', l, pos, { ...(ctx.pt ? { pt: ctx.pt } : {}), ...(ctx.arr ? { arr: ctx.arr } : {}) });
+    send('start', l, pos, { ...(ctx.pt ? { pt: ctx.pt } : {}), ...(ctx.arr ? { arr: ctx.arr } : {}), ...(ctx.gen ? { gen: ctx.gen } : {}) });
     if (heard.has(l.fp)) send('replay', l);
     heard.delete(l.fp); heard.add(l.fp); keep(store, HEARD, [...heard], HEARD_MAX);
     return l;
@@ -95,8 +106,9 @@ export function createListens({ emit = () => {}, now = () => Date.now(), store =
 
   // A share: on the song being heard (or just heard) like any act; with no listen behind it (a link copied before
   // pressing play) it goes out standalone, without `lis`, carrying the shared song's fp/tid, its surface and the ref.
-  function share(song, pos, extra = {}) {
-    if (target()) return act('share', pos, extra);
+  function share(song, pos, extra = {}, { matchSong = false } = {}) {
+    const l = target();
+    if (l && (!matchSong || (l.fp === song?.fp && l.tid === song?.tid))) return act('share', pos, extra);
     // One share per minted ref, like ONCE on a listen: one share sheet can send a link and a video under the same ref.
     const key = `${song?.fp}:${extra.ref || ''}`;
     if (!song?.fp || soloShared.has(key)) return null;

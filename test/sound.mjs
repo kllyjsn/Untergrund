@@ -1280,7 +1280,7 @@ console.log('recorded jazz leads: trumpet, airflute and piano finite/audible/lev
   {
     const s = freshSong('minimal', 42); s.artist = { style: 'minimal', seed: 42 };
     const e = new Engine(new OfflineAudioContext(1, SR, SR), s, { realtime: false });
-    assert(Math.abs(20 * Math.log10(e.out.gain.value / 0.78) - 0.32) < 1e-5, 'Minimal has its own post-limiter loudness trim');
+    assert(Math.abs(20 * Math.log10(e.outputGain.gain.value / 0.78) - 0.32) < 1e-5, 'Minimal has its own post-limiter loudness trim');
     const shelves = [], filter = e.filter;
     e.filter = function (...args) { const node = filter.apply(this, args); if (args[0] === 'lowshelf') shelves.push(node); return node; };
     e.minimalBass(0.05, { n: 0, a: true }, 0.15, false);
@@ -1332,11 +1332,11 @@ for (const start of [0, 17]) {
   s.chainOn = true; s.chain = 'A'; s.ending = false;
   const e = new Engine(new OfflineAudioContext(1, SR, SR), s, { realtime: false });
   const expected = 0.78 * 10 ** (0.32 / 20);
-  assert(Math.abs(e.out.gain.at(0) - expected) > 0.1, 'construction uses the selected Bossa slot before transport chooses Minimal');
+  assert(Math.abs(e.outputGain.gain.at(0) - expected) > 0.1, 'construction uses the selected Bossa slot before transport chooses Minimal');
   const q = new Sequencer(e, s); q.startAt(start, 0.05); s.current = q.cur;
   q.tick(start, 0.05);
   assert(e.minimal, 'the first playing pattern is Minimal');
-  assert(Math.abs(e.out.gain.at(0.05) - expected) < 1e-6, 'first tick applies the playing style trim, including mid-bar starts');
+  assert(Math.abs(e.outputGain.gain.at(0.05) - expected) < 1e-6, 'first tick applies the playing style trim, including mid-bar starts');
 }
 for (const seed of [42, 43]) {
   const s = freshSong('minimal', 42); s.artist = { style: 'hardtechno', seed };
@@ -1445,7 +1445,7 @@ for (const listener of ['trap', 'dnb', undefined]) {
   const native = new Engine(new OfflineAudioContext(1, SR, SR), own, { realtime: false });
   native.playingPattern = e.playingPattern;
   native.applyOutputTrim(true); e.applyOutputTrim(true);
-  assert.equal(e.out.gain.value, native.out.gain.value, 'Bossa does not inherit Minimal output calibration');
+  assert.equal(e.outputGain.gain.value, native.outputGain.gain.value, 'Bossa does not inherit Minimal output calibration');
   e.playingPattern = rec.playingPattern = s.patterns[0]; s.current = 6;
   assert(e.minimal && rec.minimal, 'a playing Minimal pattern does not inherit the selected Bossa slot');
   e.playingPattern = rec.playingPattern = { jazz: { style: 'unknown' } };

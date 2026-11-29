@@ -19,7 +19,7 @@ const hash = (n, k) => { const x = Math.sin(n * 127.1 + k * 311.7) * 43758.5453;
 export const GM_DRUMS = { kick: 36, clap: 39, snare: 38, ch: 42, oh: 46, ride: 51, perc: 63 };
 const DRUM_NAMES = { kick: 'Kick', clap: 'Clap', snare: 'Snare', ch: 'Hats', oh: 'Open Hat', ride: 'Ride', perc: 'Perc' };
 const STAB_PROGRAM = { 0: 81, 1: 4, 2: 89, 3: 16, 4: 61, 5: 45, 6: 14, 7: 0, 8: 25, 9: 61, 10: 48, 16: 42, 17: 71, 18: 24, [MARIMBA_STAB]: 12 };
-const HOOK_PROGRAM = new Map([['deepkeys', 0], ['oboe', 68], ['airflute', 73], ['tpt', 56], ['marimba', 12], ['altosax', 65], ['tenorsax', 66], ['twang', 25]]);
+const HOOK_PROGRAM = new Map([['deepkeys', 0], ['oboe', 68], ['airflute', 73], ['tpt', 56], ['harmon', 59], ['marimba', 12], ['altosax', 65], ['tenorsax', 66], ['twang', 25]]);
 export const PARTS = {
   vln1: ['Violin I', 40], vln2: ['Violin II', 40], vla: ['Viola', 41], vc: ['Cello', 42], cb: ['Contrabass', 43],
   fl: ['Flute', 73], ob: ['Oboe', 68], cl: ['Clarinet', 71], hn: ['Horn', 60], tpt: ['Trumpet', 56],
@@ -120,10 +120,14 @@ export class Recorder {
     if (fiddleRole(roots, expression)) return this.add('fiddle', t, fiddlePitch(pitch), fiddleDuration(dur), v);
     if (roots?.hook === 'twang') {
       this.hookVoice = 'twang';
+      pitch -= 12; // the Telecaster and harmonica sound an octave under the written line
+      // As in playback: the Telecaster plays 52-84 with double-stops; the harmonica folds up above its
+      // low C (60-84), one reed at a time, held for the note.
+      const harp = !!(expression?.harp || expression?.harm || expression?.counter), floor = harp ? 60 : 52;
       const scale = SCALES[this.state.scale]?.notes || SCALES.major.notes;
       const lo = scale.includes((((pitch - 9 - 60 - k) % 12) + 12) % 12) ? pitch - 9 : pitch - 8;
-      if (strong && lo >= 52) this.add('hook', t + .006, rootsPitch(lo, 52, 84), Math.max(.15, dur * 1.5), v * .6);
-      return this.add('hook', t, rootsPitch(pitch, 52, 84), Math.max(.15, dur * 1.5), v);
+      if (!harp && strong && lo >= 52) this.add('hook', t + .006, rootsPitch(lo, 52, 84), Math.max(.15, dur * 1.5), v * .6);
+      return this.add(expression?.fill ? 'stab' : 'hook', t, rootsPitch(pitch, floor, 84), Math.max(.15, dur * (harp ? 1.05 : 1.5)), v);
     }
     pitch = paletteHookPitch(this.state, pitch, voice);
     const style = this.state.artist?.style, vo = Math.round(this.state.params.stab.voice);
@@ -136,7 +140,8 @@ export class Recorder {
       pitch = saxRoot(this.playbackStyle, 60 + k, oct) + n;
     }
     this.hookVoice ??= voice;
-    this.add('hook', t, pitch, dur * 0.92, v);
+    // A country fill answering the melody (Sequencer.answer) is a guitar part, not the tune: it goes with the licks.
+    this.add(expression?.fill ? 'stab' : 'hook', t, pitch, dur * 0.92, v);
   }
   acid(t, st, sliding, holdNext, sd) {
     const p = this.state.params.acid, vo = Math.round(p.voice);

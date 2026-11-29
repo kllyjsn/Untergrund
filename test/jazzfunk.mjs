@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import './jazz-rhodes.mjs';
 import { readFileSync } from 'node:fs';
 import { freshSong, sanitize } from '../js/state.js';
 import { Engine, Sequencer, feelTempo, parseChain } from '../js/engine.js';
@@ -9,12 +10,47 @@ import { CHORDS, TRACK_IDS } from '../js/params.js';
 import { parse } from '../js/describe.js';
 import { styleFor } from '../js/song-plan.js';
 import { liveSets } from '../js/livekit.js';
+import { TRUMPET_BANKS } from '../js/jazz-winds.js';
 import { stageScene } from '../js/club-stage.js';
 import { runComposition, compositionRegressions } from '../scripts/composition.mjs';
 import { songState } from '../js/song-spec.js';
 import { swingLate } from '../js/groove.js';
+import { OfflineAudioContext, installGlobals } from './offline-audio.mjs';
+
+installGlobals();
 
 const pc = (n) => (n % 12 + 12) % 12;
+for (const seed of [42, 77, 17, 11, 1234]) {
+  const s = freshSong('jazzfunk', seed), pat = s.patterns[6];
+  const e = new Recorder(s), seq = new Sequencer(e, s), hits = [];
+  e.hook = (...args) => {
+    assert.equal(args[9], e.playingPattern.hook.x, 'Jazz-Funk passes the original hook.x unchanged');
+    hits.push(args);
+  };
+  for (let i = 0; i < s.chain.length * 16; i++) seq.tick(i, .05 + i * e.stepDur);
+  assert(hits.length, 'the generated trumpet actually enters');
+  assert.equal(seq.jazzWindHistory, undefined, 'main routing never reconstructs new take history');
+  e.playingPattern = pat;
+  assert.equal(seq.jazzExpression(pat.hook, [], 0, 0), pat.hook.x);
+  assert.equal(seq.jazzExpression(pat.hook, [[0, 1, 4, .6]], 0, 100), pat.hook.x);
+  for (const loaded of [true, false]) {
+    const requests = [], buffer = {}, calls = [];
+    const player = new Engine(new OfflineAudioContext(1, 256, 48000), s, { realtime: false });
+    player.playingPattern = pat;
+    player.rec = bank => { requests.push(bank); return loaded && bank === 'tpt' ? [[74, buffer]] : null; };
+    player.windHook = (...args) => calls.push(args);
+    player.hook(.05, .6, 12, .5, 'tpt', 0, false, .7, false, pat.hook.x);
+    assert.deepEqual(requests, ['tpt'], 'dispatch consults only main’s original bank');
+    assert.equal(calls.length, loaded ? 1 : 0, 'missing recordings retain the synth fallback');
+    if (loaded) {
+      assert.equal(calls[0][0][0][1], buffer);
+      assert.equal(calls[0].at(-1), pat.hook.x);
+    }
+  }
+  pat.hook.v = 'harmon';
+  assert.equal(sanitize(JSON.parse(JSON.stringify(s))).patterns[6].hook.v, 'harmon');
+  assert(liveSets(s).includes('jhm1') && liveSets(s).includes('jhm3'), 'saved Harmon choices still preload both banks');
+}
 {
   const s = freshSong('jazzfunk', 42), chain = parseChain(s.chain);
   s.ending = true;
@@ -39,7 +75,7 @@ const pc = (n) => (n % 12 + 12) % 12;
     const state = freshSong(style, 42);
     const e = { state, playingPattern: state.patterns[6], rhodesKeys: () => false, ctx: {
       createOscillator() { const n = node(); oscillators.push(n); return n; }, createStereoPanner: node,
-    }, gain(v) { const n = node(); n.gain.value = v; gains.push(n); return n; }, filter(type, f) { const n = node(); n.type = type; n.frequency.value = f; filters.push(n); return n; }, startSource() {} };
+    }, gain(v) { const n = node(); n.gain.value = v; gains.push(n); return n; }, filter(type, f) { const n = node(); n.type = type; n.frequency.value = f; filters.push(n); return n; }, startSource() {}, rec() { throw Error('Rhodes must not consult recorded banks'); }, playBuf() { throw Error('Rhodes must not schedule a sample'); } };
     Engine.prototype.jazzKeys.call(e, 0, velocity, notes, 69, { decay: 0.5, cutoff: 2200, ...params }, node());
     return { oscillators, gains, filters };
   };
@@ -74,6 +110,35 @@ const record = (s, bars = 8, setup = () => {}) => {
   for (let i = 0; i < bars * 16; i++) seq.tick(i, 0.05 + i * e.stepDur);
   return e.notes;
 };
+for (const seed of [42, 77, 17]) for (const voice of ['tpt', 'harmon']) {
+  const s = freshSong('jazzfunk', seed), from = 65;
+  for (const pat of s.patterns) if (pat.hook) pat.hook.v = voice;
+  const e = new Engine(new OfflineAudioContext(1, 256, 48000), s, { realtime: false }), seq = new Sequencer(e, s), hits = [];
+  const hook = e.hook.bind(e);
+  e.hook = (...args) => { hits.push(e.step); return hook(...args); };
+  assert.equal(e.playingPattern, undefined, 'room join starts with a cold engine');
+  assert.equal(seq.chainArr, undefined, 'no downbeat has initialized the chain');
+  seq.startAt(from, .05);
+  assert.equal(hits.length, 0, 'joining never replays earlier wind notes');
+  let abs = from;
+  assert.doesNotThrow(() => {
+    for (; abs < 96; abs++) seq.tick(abs, .05 + (abs - from) * e.stepDur);
+  }, `${seed}: a cold mid-bar join schedules through the next downbeat`);
+  assert(hits.some(step => step < 80), `${seed}: generated wind notes sound before the first joined downbeat`);
+  assert.equal(abs, 96, 'the scheduling cursor advances past the joined bar');
+  assert.equal(seq.chainPos, 6, 'the next downbeat advances the chain exactly once');
+  assert.equal(seq.songBars, parseChain(s.chain).length);
+  assert.deepEqual(seq.chainArr, parseChain(s.chain));
+}
+for (const [chainOn, chain, voice] of [[true, 'GGGG', 'tpt'], [false, 'GGGGGGGG', 'tpt'], [true, '', 'tpt'], [true, 'GGGG', 'marimba']]) {
+  const s = freshSong('jazzfunk', 42); s.chainOn = chainOn; s.chain = chain; s.current = 6; s.patterns[6].hook.v = voice;
+  const e = new Recorder(s), seq = new Sequencer(e, s);
+  seq.startAt(1, .05);
+  assert.doesNotThrow(() => { for (let abs = 1; abs < 32; abs++) seq.tick(abs, .05 + (abs - 1) * e.stepDur); });
+  assert.deepEqual(seq.chainArr, chainOn ? parseChain(chain) : [], 'empty and disabled chains retain preview semantics');
+  assert.equal(seq.songBars, chainOn ? parseChain(chain).length : 0);
+  assert(e.notes.hook?.length, 'generated wind and non-wind previews remain audible');
+}
 for (const chord of ['Isus2', 'Isus4']) {
   const { state } = songState({ style: 'jazzfunk', bpm: 100, key: 'C', scale: 'major', sections: [{ role: 'drop', bars: 16, chords: [chord] }] }, 0);
   const notes = record(state, 16);
@@ -93,7 +158,8 @@ for (const seed of [1, 2, 3, 11, 42, 77, 1234, 12345, 0x12345678]) {
   assert.equal(s.master.duck, 0); assert.equal(s.master.kit, 1);
   assert.equal(s.params.stab.voice, 1); assert.equal(s.params.acid.voice, 5);
   assert(s.params.stab.env <= 0.15 && s.params.stab.cutoff <= 1800);
-  for (const set of ['kit', 'ebass', 'tpt', 'horn', 'gtr', 'gtrmute', 'kitx']) assert(liveSets(s).includes(set), set);
+  for (const set of ['kit', 'ebass', 'horn', 'gtr', 'gtrmute', 'kitx', 'tpt']) assert(liveSets(s).includes(set), set);
+  assert(!TRUMPET_BANKS.some(set => liveSets(s).includes(set)), 'Jazz-Funk preloads only its original trumpet bank');
   assert.equal(s.params.perc.pan, 0.45); assert(s.params.perc.level > 0);
   assert.equal(s.params.stab.pan, -0.15);
   for (const id of ['ch', 'oh']) assert.equal(s.params[id].pan, 0.25);

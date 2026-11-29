@@ -121,6 +121,8 @@ states: “Bearer is granted right to redistribute this sample set by Versilian 
 Sounding MIDI centers come from `SViolinVib.sfz`, `SViolinSpic.sfz` and `UprightPiano.sfz`, pinned to
 the [SFZ branch commit `6dd651d55dde97fd4028699be9d4481f26917891`](https://github.com/sgossner/VSCO-2-CE/tree/6dd651d55dde97fd4028699be9d4481f26917891).
 Spiccato filenames use an octave different from arco; piano filename numbers are sample indices, not MIDI.
+`fiddle_76` (E5) gets a narrow notch (20 Hz wide, -11 dB, zero-padded, applied before the tail fade) on its 5th
+harmonic at 3.33 kHz, which rings on the violin's body resonance 7 dB over its neighbours.
 
 | Bundled FLACs | Source directory / articulation | Dynamics and takes | Sounding MIDI centers |
 | --- | --- | --- | --- |
@@ -205,7 +207,12 @@ Extra kit takes (round robins and in-between velocity layers, CC0 1.0 from the s
 
 - Source: https://github.com/sfzinstruments/karoryfer.shinyguitar @ `57243cca85277dbcc120ce17c6178032f93c80f3`
 - License: CC0 1.0 Universal (`LICENSE` in that repo)
-- Fetched and processed by `scripts/fetch-band.py`.
+- Fetched and processed by `scripts/fetch-band.py`. A3 (`agtr_57`, `agtrb_57`) also gets narrow notches (20 Hz wide)
+  on its 13th harmonic at 2.86 kHz (-24 dB on `agtr_57`, -21 dB on `agtrb_57`) and its 11th at 2.42 kHz (-13 dB and
+  -8 dB), and its 15th at 3.32 kHz (-10 dB and -18 dB), which ring on the guitar's body resonance. The notches are
+  zero-padded so nothing wraps onto the file's end, then refaded over 80 ms, and each notched partial sits near its
+  neighbouring harmonics. F#4 (`agtr_66`, `agtrb_66`) gets the same notch on its 9th harmonic at 3.34 kHz (-14 dB and
+  -10 dB).
 
 | File | Source sample under `Samples/` | Key center (MIDI) |
 | --- | --- | --- |
@@ -269,6 +276,17 @@ recording's measured pitch (`python3 test/sampletune.py`) is corrected in `js/li
 | `ebass_49.flac` | `darkblack/reg/darkblack_db4_mf_rr1.wav` | 49 |
 | `ebass_52.flac` | `darkblack/reg/darkblack_e4_mf_rr1.wav` | 52 |
 | `ebass_55.flac` | `darkblack/reg/darkblack_g4_mf_rr1.wav` | 55 |
+
+## VSCO-2 CE expanded jazz winds
+
+- Source: https://github.com/sgossner/VSCO-2-CE @ `440300901dfe9275fd84e0b7763af1f8443ae62e`.
+- Recorded by Sam Gossner & Simon Dalzell; sample cutting by Elan Hickler/Soundemote. **CC0-1.0**, full text in [`../JAZZ-WINDS-LICENSE.txt`](../JAZZ-WINDS-LICENSE.txt).
+- `jtv1_*` / `jtv2_*`: sustain-vibrato trumpet, all 11 roots at two velocities.
+- `jts11_*`, `jts12_*`, `jts21_*`, `jts22_*`, `jts31_*`, `jts32_*`: staccato trumpet, 11 roots, three dynamics and two round robins.
+- `jhm1_*`, `jhm3_*`: Harmon-mute trumpet, eight roots and two source dynamics.
+- `jfl_*` / `jflb_*`: sustain-vibrato / expressive-vibrato flute, all ten roots.
+- Modified by Untergrund: mono 48 kHz / 24-bit FLAC; onset trim, maximum 3.2 s sustains or 1 s staccato, 80 ms edge fade, peak normalization and measured playback tuning. No denoising, synthesis or baked EQ.
+- Per-file original names, pinned URLs, SHA256 hashes, processing and tuning: [`../jazz-winds-provenance.json`](../jazz-winds-provenance.json). Narrow runtime EQ measurements: [`../jazz-winds-resonances.json`](../jazz-winds-resonances.json).
 
 ## Saxophones: Karoryfer Weresax alto and MTG tenor (the recorded `reed` hook in Pop, Neo-Soul, Reggaeton, Breaks, Trap, Boom Bap and Afrobeats)
 
@@ -377,6 +395,16 @@ principal pitch read from each drum's 1 : 1.5 : 2 partial series.
 | `timp_42.flac`, `timp_47.flac`, `timp_50.flac`, `timp_52.flac`, `timp_55.flac` | VSCO-2-CE | `Percussion/Timpani/Timpani{1,2,3,4,5}_Hit_v3_rr1_Sum.wav` |
 | `timproll_47.flac`, `timproll_52.flac` | VSCO-2-CE | `Percussion/Timpani/Rolls/Timpani{2,4}_Roll_v3_rr1_Sum.wav` |
 
+## COUNTRY lead guitar and harmonica
+
+Reproducible with `scripts/fetch-band.py` (first 3.0 s of each note, same trim and fade as the other band samples).
+Both sources name notes in scientific pitch (C4 = MIDI 60).
+
+| Files | Source | Commit | Samples used |
+| --- | --- | --- | --- |
+| `tele_52.flac` … `tele_85.flac` (13) | [freepats/electric-guitar-FSBS-clean](https://github.com/freepats/electric-guitar-FSBS-clean) (FreePats, a Fender electric, clean, bridge pickup), CC0 1.0 Universal | `192cf0d9bf2c4ba6ead8e3524ba3f78818e4fe91` | `samples/bridge/{E3_s3,G3_s4,B3_s5,C#4_s5,E4_s6,G4_s6,B4_s6,C5_s6,D5_s6,F5_s6,G#5_s6,A#5_s6,C#6_s6}_01.flac` |
+| `hca_48.flac` … `hca_84.flac` (10) | [sgossner/VCSL](https://github.com/sgossner/VCSL) (Versilian Community Sample Library, Hohner Special 20 in C), CC0 1.0 Universal | `c1ea7bcc3c7309650ab0da9d15c9cd1fbc4a4c7e` | `Aerophones/Free Aerophones/Harmonica-Hohner-Special20-C/Sustains/Vib/Hohner-Special20_Vib_{C3,E3,G3,C4,E4,G4,C5,E5,G5,C6}.wav` |
+
 ## Tonewheel organ and analog synth bass (Freesound, CC0)
 
 Original uploads (never the lossy previews), fetched through the Freesound API by `scripts/fetch-freesound.py`,
@@ -422,6 +450,51 @@ performance, not the keyboard sample in Freesound pack 34867.
 | `timbale_low_{1,2}.flac` | Suicidity, same pack, CC0 1.0 Universal | [90471](https://freesound.org/s/90471/), [90474](https://freesound.org/s/90474/) |
 | `timbale_high_{1,2}.flac` | Suicidity, same pack, CC0 1.0 Universal | [90506](https://freesound.org/s/90506/), [90509](https://freesound.org/s/90509/) |
 | `cuica_{1,2}.flac` | [“cuica (1).wav” by reinsamba](https://freesound.org/s/21715/), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | Two edited strokes from source windows 0.550–0.770 s and 1.415–1.615 s |
+
+## S10 — TR-909 JGB recordings (assets only)
+
+Recorded by **Janne G:son Berg** from his own Roland TR-909; edited, organized and
+uploaded by **altemark**. All ten recordings are distributed under
+**[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)**.
+The [TR-909 JGB pack](https://freesound.org/people/altemark/packs/1643/) description states:
+
+> Sampled by Janne G:son Berg from his old 909. Cut up and organized by me.
+
+Files were fetched from the [Electro-Dig/tr909-replica mirror pinned at
+`3d1a8f1ee7656e50860664e9b6a27230e06cc664`](https://github.com/Electro-Dig/tr909-replica/tree/3d1a8f1ee7656e50860664e9b6a27230e06cc664/public/audio-jgb),
+not from Freesound previews. Its [Freesound license inventory](https://github.com/Electro-Dig/tr909-replica/blob/3d1a8f1ee7656e50860664e9b6a27230e06cc664/public/audio-jgb/_readme_and_license.txt)
+lists Attribution 4.0 for the files; its MIT license explicitly preserves the
+third-party audio licenses. All ten source SHA-256 hashes were verified byte-identical
+against Freesound original downloads fetched by Max on **2026-11-24**, with live
+license **CC BY 4.0**; `--raw` rebuilt byte-identical FLACs. Hardware TR-909
+provenance is credited by the uploader, not independently authenticated. The uploads
+are 16-bit from a stated 24-bit source. The inventory doubles the `.wav` extension;
+the filenames below are accepted by `--raw`.
+
+| Bundled file | Recording / edit credits | Freesound sound | Original/download filename |
+| --- | --- | --- | --- |
+| `tr909_bd.flac` | Janne G:son Berg / altemark | [26486](https://freesound.org/people/altemark/sounds/26486/) | `26486__altemark__bd01.wav` |
+| `tr909_sd.flac` | Janne G:son Berg / altemark | [26702](https://freesound.org/people/altemark/sounds/26702/) | `26702__altemark__sn29.wav` |
+| `tr909_cp.flac` | Janne G:son Berg / altemark | [26552](https://freesound.org/people/altemark/sounds/26552/) | `26552__altemark__clp01.wav` |
+| `tr909_ch.flac` | Janne G:son Berg / altemark | [26520](https://freesound.org/people/altemark/sounds/26520/) | `26520__altemark__ch01.wav` |
+| `tr909_oh.flac` | Janne G:son Berg / altemark | [26643](https://freesound.org/people/altemark/sounds/26643/) | `26643__altemark__oh01.wav` |
+| `tr909_ride.flac` | Janne G:son Berg / altemark | [26658](https://freesound.org/people/altemark/sounds/26658/) | `26658__altemark__ride01.wav` |
+| `tr909_rs.flac` | Janne G:son Berg / altemark | [26670](https://freesound.org/people/altemark/sounds/26670/) | `26670__altemark__rs01.wav` |
+| `tr909_lt.flac` | Janne G:son Berg / altemark | [26596](https://freesound.org/people/altemark/sounds/26596/) | `26596__altemark__lt01.wav` |
+| `tr909_mt.flac` | Janne G:son Berg / altemark | [26620](https://freesound.org/people/altemark/sounds/26620/) | `26620__altemark__mt01.wav` |
+| `tr909_ht.flac` | Janne G:son Berg / altemark | [26574](https://freesound.org/people/altemark/sounds/26574/) | `26574__altemark__ht01.wav` |
+
+Reproduce with `python3 scripts/fetch-drum-machines.py`, or pass `--raw DIR` for
+local Freesound original downloads. Both modes require the pinned source SHA-256;
+a mismatch fails with the sound ID. Per-file source URLs, hashes, output hashes,
+durations and processing measurements are in
+[`scripts/drum-machine-samples.json`](../../scripts/drum-machine-samples.json).
+Output is 44.1 kHz / 16-bit mono FLAC. Only exact leading zero samples are removed,
+preserving every nonzero attack sample. A 221-frame (~5 ms) linear tail fade is
+applied only if the final sample exceeds 32 PCM units in magnitude (~−60 dBFS).
+No gain (0 dB), EQ, pitch change, attack fade, resampling or tail truncation is applied.
+The mirror's separate OGG crash is excluded. These assets are not wired into playback;
+808 and 707 are not included.
 
 ## Recorded S8 crowd vowels — CC0
 

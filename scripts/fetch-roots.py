@@ -21,6 +21,19 @@ BASE = 'https://raw.githubusercontent.com/sgossner/VSCO-2-CE/'
 NOTES = [55, 57, 60, 64, 67, 69, 72, 76, 79]
 PIANO = list(range(41, 86, 4))
 SR = 44100
+# The E5 fiddle's 5th harmonic (3.33 kHz) sits on the violin's body ring, 7 dB over its neighbours; a narrow notch brings it
+# back to the other partials.
+BODY_NOTCH = {'fiddle_76': ((3332.0, -11.0),)}
+
+
+def notch(x, bands, width=20.):
+    # Zero-padded so the filter's ring can't wrap the attack onto the file's end; the caller fades the tail afterwards.
+    n = 1 << int(np.ceil(np.log2(2 * len(x))))
+    X = np.fft.rfft(x, n)
+    f = np.fft.rfftfreq(n, 1 / SR)
+    for hz, db in bands:
+        X *= 10 ** (db / 20 * np.exp(-.5 * ((f - hz) / width) ** 2))
+    return np.fft.irfft(X, n)[:len(x)]
 
 
 def decode(path):
@@ -94,6 +107,8 @@ def main():
             target = -13.6 if prefix.startswith('upright') else -16
             gain = min(10 ** (target / 20) / rms, 10 ** (-6 / 20) / abs(x).max())
             x *= gain
+            if f'{prefix}_{midi}' in BODY_NOTCH:  # after the gain, so the notch can't raise the take's level
+                x = notch(x, BODY_NOTCH[f'{prefix}_{midi}'])
             x[:44] *= np.linspace(0, 1, 44)
             n = min(int(fade * SR), len(x) // 2)
             x[-n:] *= np.linspace(1, 0, n)

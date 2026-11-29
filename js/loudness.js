@@ -50,8 +50,9 @@ export const integratedLoudness = (channels, fs) => loudness(channels, fs).integ
 
 // 4x polyphase interpolator: Kaiser-windowed sinc cut at the original Nyquist. Phase 0 is the identity
 // (sinc zeros fall on every 4th tap), so the true peak is never below the sample peak.
-const TAPS = 16, UP = 4;
-const PHASES = (() => {
+export const TRUE_PEAK_TAPS = 16;
+const TAPS = TRUE_PEAK_TAPS, UP = 4;
+export const TRUE_PEAK_PHASES = (() => {
   const N = TAPS * UP, mid = N / 2, beta = 7;
   const i0 = (x) => { let s = 1, t = 1; for (let k = 1; k < 30; k++) { t *= (x / 2 / k) ** 2; s += t; } return s; };
   const out = [];
@@ -77,7 +78,7 @@ export function truePeak(channels) {
     for (let i = 0; i + 1 < n; i++) {
       // Between x[i] and x[i+1]; skip quiet stretches that cannot beat the running peak.
       if (Math.abs(x[i]) < peak * 0.3 && Math.abs(x[i + 1]) < peak * 0.3) continue;
-      for (const h of PHASES) {
+      for (const h of TRUE_PEAK_PHASES) {
         let s = 0;
         for (let k = 0; k < TAPS; k++) { const j = i + half - k; if (j >= 0 && j < n) s += h[k] * x[j]; }
         const a = Math.abs(s); if (a > peak) peak = a;
@@ -108,7 +109,7 @@ export const MAKEUP_DB = {
   ukg: 1.6, euphoric: 0.7, neosoul: 5.8, boombap: 3.7, breaks: 3.15, electro: 1.7, dnb: 1.75, trance: 1.4,
   ambient: 2.4, amapiano: 1.5, afrobeats: 0.8, reggaeton: 1.8, bailefunk: 2.5, trap: 1.4, drill: 3.3,
   jerseyclub: 1.5, hyperpop: 0.5, symphony: 6.5, concerto: 5.3, nocturne: 11.9, repertoire: 3.6,
-  pop: 3.2, rnb: 4.4, rock: 2.8, folk: 3.9, country: 1.6,
+  pop: 3.2, rnb: 4.4, rock: 2.8, folk: 3.9, country: 2.15,
   lofihiphop: 4.6, gfunk: 3.4, phonk: 3.7, electrohiphop: 3.65,
 };
 // REPERTOIRE masterworks differ from one another by several LU: a per-score trim (dB) on top of the style's make-up
