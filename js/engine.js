@@ -182,11 +182,11 @@ const altoRingNotches = (m, dur, drift = 0, held = {}) => {
 // Trap's string chords double voices at octaves and fifths, whose 2.4-3.3 kHz harmonics land on one another in
 // fixed lines, so each note dips only its octave and fifth harmonics (k = 2^n or 3 * 2^n) there.
 const TRAP_STR_RING = { db: -9, q: 24 };
-// A voice doubled an octave away in the chord, as played (folded into the instrument's range), also lands its
-// 5 * 2^n harmonics on its double's.
+// A chord voice doubled at the unison or an octave, as played (folded into the instrument's range), also lands
+// its 5 * 2^n harmonics on its double's.
 const trapStrNotches = (m, chord, { lo, hi }) => {
   const fold = (n) => { while (n > hi + 0.5) n -= 12; while (n < lo - 0.5) n += 12; return Math.round(n); };
-  const doubled = chord?.some((n) => fold(n) !== Math.round(m) && (fold(n) - Math.round(m)) % 12 === 0);
+  const doubled = chord?.filter((n) => (fold(n) - Math.round(m)) % 12 === 0).length > 1;
   return ringNotches(440 * 2 ** ((m - 69) / 12), TRAP_STR_RING.db, { ...ALTO_RING, ...TRAP_STR_RING, odd: doubled ? [1, 3, 5] : [1, 3] });
 };
 const SAX_TRIM = { pop: -2.4, neosoul: -5.7, boombap: 3.5, trap: 1.1, afrobeats: 6.5, reggaeton: 4.5, breaks: 7.1 };
