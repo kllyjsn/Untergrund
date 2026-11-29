@@ -5785,6 +5785,13 @@ function peakStep(s) {
   for (let i = 16; i < 32; i++) if (s[i] && s[i][1] >= 2 && (at < 0 || s[i][0] > s[at][0])) at = i;
   return at;
 }
+// Whether the lead sounds its motif step: it breathes in phrase three, plays only the call
+// in call-only mode, and drops out for the last half bar before a drop unless the style is smooth.
+function leadSounds(hk, hm, abs, bar, i16, dropNext, smooth) {
+  const hi = abs % 32, x = hk.x || { space: 0.4 };
+  const breathe = hm > 1 && Math.floor(bar / 2) % 4 === 2 && hi < 16 && hash(abs, 95) < 0.2 + x.space * 0.45;
+  return !!hk.s[hi] && (hm > 1 || hi < 16) && !breathe && !(dropNext && i16 >= 8 && !smooth);
+}
 function hookBusy(hk, hi, hm) {
   const plays = (j) => hk.s[j] && (hm > 1 || j < 16);
   for (let k = 0; k < 16; k++) { const j = (hi - k + 32) % 32; if (plays(j) && hk.s[j][1] > k) return true; }
@@ -6159,7 +6166,7 @@ export class Sequencer {
     const hk = sung ? null : pat.hook && !pat.hook.h && this.songBars ? (pat.sec === 'pre' ? this.climb(pat.hook, bar % 4, scale) : this.motif(pat.hook, motifPlan(bar, this.songBars, this.cur, pat.hook.s.filter(Boolean).length), scale)) : pat.hook;
     const leadOn = !s.mutes.stab && (!anySolo || s.solos.stab), busy = sung ? this.songBars && leadOn && sung.busy[i16] : this.songBars && hk && hm && leadOn && hookBusy(hk, abs % 32, hm);
     // A clap under a piano riff note the lead actually plays clears the band where the note's hammer speaks.
-    const underRiff = pat.hook?.v === 'deepkeys' && !!hm && leadOn && !!hk?.s[abs % 32];
+    const underRiff = pat.hook?.v === 'deepkeys' && !!hm && leadOn && !!hk && leadSounds(hk, hm, abs, bar, i16, this.dropNext, this.smooth);
     let kickAt;
     for (const id of TRACK_IDS) {
       const on = !held && (!alone || (alone === 'stab' && id === 'stab')) && !s.mutes[id] && (!anySolo || s.solos[id]);
@@ -6278,9 +6285,7 @@ export class Sequencer {
       // One remembered motif, played like a musician: breathe in phrase three,
       // lean into answers, then spend the octave leap only at the peak (in a song, only in the chorus).
       const ph = Math.floor(bar / 2) % 4;
-      const breathe = hm > 1 && ph === 2 && hi < 16 && hash(abs, 95) < 0.2 + x.space * 0.45;
-      // The lead also drops out for the last half bar before a drop, leaving the riser and snare roll alone; a smooth style keeps it playing.
-      if (st && (hm > 1 || hi < 16) && !breathe && !(this.dropNext && i16 >= 8 && !this.smooth)) {
+      if (leadSounds(hk, hm, abs, bar, i16, this.dropNext, this.smooth)) {
         const lift = (hm > 1 && hi >= 16 && (hk.up || (ph === 3 && x.risk >= 0.3)) && (!pat.sec || pat.sec === 'chorus') ? 12 : 0) + (this.keyLift || 0);
         const b = 0.58 + 0.42 * ((bar % 8) / 7);
         const answer = hi >= 16;
