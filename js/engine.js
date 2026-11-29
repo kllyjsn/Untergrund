@@ -2,7 +2,7 @@ import { TRACKS, TRACK_IDS, CHORDS, DELAY_TIMES, SCALES, HAND_KIT, KIT_BACKBEAT,
 import { PALETTE_INSTRUMENTS, PALETTE_DEFAULTS, instrumentFor } from './palette-defaults.js';
 import { getSample, hasUserSample, sungNote, SUNG_LEN, SUNG_LOW, SUNG_NOTES, SUNG_VOWEL_COUNT } from './sampler.js';
 import { vowelStyle, vowelVoxNote, vowelName, vowelHookDuration, playVowel, VOWEL_HOOK_DB, VOWEL_HOOK_EQ } from './vowels.js';
-import { VowelDuck, vowelWindows } from './vowel-duck.js';
+import { VowelDuck, VowelKeys } from './vowel-duck.js';
 import { getChops } from './voice.js';
 import { pickChop } from './hum.js';
 import { liveSet, loadLiveKit, loadKitExtra, loadSnare, BASS_NOTES, BOOMBAP_BASS_CENTERS, KIT_PITCH, bandKit, loadBand, loadHand, STAB_BAND, HOOK_BAND, SAX_HOOK, SAX_LO, saxRoot, SOFT_LAYER, TAKES, MUTE_LAYER, bandName, BAND_LAYER, RECORDED_ORGAN, playsAnalogBass, analogSet } from './livekit.js';
@@ -1182,6 +1182,7 @@ export class Engine {
     const ch = this.ch[tid];
     if (tid === 'stab' && id === 'voice') return this.applyOutputTrim(immediate);
     if (id === 'level') {
+      if (tid === 'vox') this.ukgVowelKeys?.audibility(this.jamAt ?? (this.at || this.ctx.currentTime));
       const trim = tid === 'ch' && this.playbackStyle === 'euphoric' ? 10 ** (-1 / 20) : 1;
       const gain = v * trim * (tid === 'stab' && this.smoothOn > 0 ? 10 ** (this.smoothOn / 20) : 1), fade = this.hardFade;
       if (tid === 'stab' && this.dubPadBus) this.setTo(this.dubPadBus.gain, this.state.artist?.style === 'dub' ? gain : 0, immediate);
@@ -1326,6 +1327,7 @@ export class Engine {
   }
 
   reviseHits(track, pattern) {
+    this.ukgVowelKeys?.audibility();
     if (!this.editableHits.length) return;
     const now = this.ctx.currentTime, ready = now + HIT_EDIT_GUARD;
     this.pruneEditableHits(now);
@@ -3498,16 +3500,22 @@ export class Engine {
   }
   ukgOrganOut(out) {
     const buses = this.ukgOrganBuses ||= new Map();
-    if (!buses.has(out)) buses.set(out, new VowelDuck(this, out));
+    if (!buses.has(out)) {
+      const bus = new VowelDuck(this, out);
+      buses.set(out, bus);
+      (this.ukgVowelKeys ||= new VowelKeys(this)).attach(bus);
+    }
     const bus = buses.get(out);
-    bus.schedule(this.ukgVowels || [], this.ctx.currentTime);
     return bus.input;
   }
 
-  keyUkgVowel(t, length, release) {
+  keyUkgVowel(t, length, release, source, track = 'hook') {
     if (!ukgVowelHook(this)) return;
-    this.ukgVowels = vowelWindows(this.ukgVowels || [], t, t + length + release * 5, this.ctx.currentTime, t + length + release * 2);
-    for (const bus of this.ukgOrganBuses?.values() || []) bus.schedule(this.ukgVowels, this.ctx.currentTime);
+    (this.ukgVowelKeys ||= new VowelKeys(this)).add(t, length, release, source, track);
+  }
+
+  flushUkgVowels() {
+    this.ukgVowelKeys?.flush();
   }
   // A guitar amp for the DRIVE GTR: tightened lows into an asymmetric tube-style clipper, then a 4x12 cab
   // (body bump, scooped fizz, steep top roll-off). One amp per destination, shared by every string.
@@ -3761,7 +3769,7 @@ export class Engine {
   vox(t, v, step) {
     if (vowelStyle(this.playbackStyle) && !hasUserSample()) {
       const note = vowelVoxNote(this.state, this.playbackStyle, step, this.stepDur, this.harmRoot());
-      if (playVowel(this, t, v, note.midi, note.duration, note.name, this.ch.vox.input, this.state.params.vox.tone, !['ukg', 'jerseyclub', 'bailefunk'].includes(this.playbackStyle), [], this.playbackStyle === 'ukg' ? (...args) => this.keyUkgVowel?.(...args) : undefined)) return;
+      if (playVowel(this, t, v, note.midi, note.duration, note.name, this.ch.vox.input, this.state.params.vox.tone, !['ukg', 'jerseyclub', 'bailefunk'].includes(this.playbackStyle), [], this.playbackStyle === 'ukg' ? (...args) => this.keyUkgVowel?.(...args, 'vox') : undefined)) return;
     }
     if (this.playbackStyle === 'bailefunk') return this.funkVox(t, v, step);
     // Saved set timelines omit song metadata, so never borrow the listener's project seed.
@@ -5737,6 +5745,7 @@ export class Sequencer {
   tick(abs, t, roomGridTime, editable = false, vocalSettling = false, crackleUntil = Infinity) {
     abs -= this.origin || 0;
     const s = this.s, e = this.e;
+    if (e.realtime === true) e.ukgVowelKeys?.audibility();
     this.advanceBar(abs, t);
     if (this.finished && this.songBars) return this.cur;
     const n = this.songBars || 0, pos = n ? (this.chainPos - 1) % n : -1, lf = this.liftFrom;

@@ -81,6 +81,6 @@ export function playVowel(engine, t, velocity, midi, duration, name, out, tone =
     played.s.loopStart = 0;
     played.s.loopEnd = buffer.duration;
   }
-  onPlayed?.(t, length, Math.min(release, length * 0.25));
+  onPlayed?.(t, length, Math.min(release, length * 0.25), played?.s);
   return true;
 }

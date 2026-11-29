@@ -73,6 +73,7 @@ export async function renderBars(state, bars, { sampleRate = 48000, tail, startB
   }
   schedule(steps);
   onScheduled?.(ctx);
+  engine.flushUkgVowels();
   flushSums();
   const buf = await ctx.startRendering();
   return trim ? trimTail(buf) : buf;

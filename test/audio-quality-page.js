@@ -78,6 +78,7 @@ export async function render(s, fromBar, toBar, { sampleRate = 48000, tail = 8, 
   const q = 128 / sampleRate, ahead = () => {
     const stop = Math.min(to, abs + 2 * per);
     for (; abs < stop; abs++) { seq.tick(abs, t); t += engine.stepDur; }
+    engine.flushUkgVowels();
     if (abs >= to) return;
     const at = Math.floor((t - 0.5) / q) * q;
     if (at > ctx.currentTime + q) ctx.suspend(at).then(() => { ahead(); ctx.resume(); }); else ahead();
