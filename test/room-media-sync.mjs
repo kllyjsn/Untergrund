@@ -91,7 +91,7 @@ function transport(mediaRoute, room = true, roomItem = item, bpm = 120) {
     seq: { origin: 0, cur: 0, chainPos: 1, songBars: 4, startAt: noop,
       tick: (abs, t, gridTime) => { hits.push({ abs, t, gridTime }); return 0; } },
     document: { hidden: false, body: { classList: { add: noop } }, querySelectorAll: () => [] },
-    clearPaused: noop, stopPreview: noop, closePractice: noop, ensureAudio: noop, markListeningClock: noop, finishListeningHandoff: noop,
+    clearPaused: noop, stopPreview: noop, closePractice: noop, ensureAudio: noop, markListeningClock: noop, finishListeningHandoff: noop, queue: null,
     recordPlayback: noop, pat: () => ({}), timer: { postMessage: noop },
     midiClockStart: noop, midiClockStep: noop, syncNowPlaying: noop, beginListen: noop, listenPos: noop,
     playStarted: noop, renderHome: noop, style: 'test',
