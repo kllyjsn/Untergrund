@@ -30,7 +30,7 @@ export function patternAt(pat, pos) {
 const sameJSON = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 // Writes `eff` (the edited pattern for chain position pos) back as a take on base, keeping only what differs.
-export function setTake(base, pos, eff) {
+export function setTake(base, pos, eff, { grid = false } = {}) {
   const take = { b: [pos, pos] };
   for (const id of TRACK_IDS) {
     if (!sameJSON(eff.steps[id], base.steps[id])) (take.steps ??= {})[id] = eff.steps[id];
@@ -45,9 +45,29 @@ export function setTake(base, pos, eff) {
     if (v.b[0] < pos) out.push({ ...v, b: [v.b[0], pos - 1] });
     if (v.b[1] > pos) out.push({ ...v, b: [pos + 1, v.b[1]] });
   }
-  if (Object.keys(take).length > 1) out.push(take);
+  if (Object.keys(take).length > 1) out.push(grid ? { ...take, grid: true } : take);
   base.at = compact(out);
   if (!base.at.length) delete base.at;
+}
+
+const gridTakeAt = (pat, pos) => pat.at?.findLast((t) => t.b[0] <= pos && pos <= t.b[1]);
+
+export function gridSteps(pat, id, chainOn, pos) {
+  if (!chainOn) return pat.steps[id];
+  const take = pos == null ? pat.at?.find((t) => t.grid && t.steps?.[id]) : gridTakeAt(pat, pos);
+  return (take?.grid && take.steps?.[id]) || pat.steps[id];
+}
+
+export function editGridStep(pat, id, i, target, pos) {
+  const takes = pos == null || gridTakeAt(pat, pos)?.grid ? pat.at || [] : [];
+  const rows = [pat.steps[id], ...takes.filter((t) => t.grid && t.steps?.[id]).map((t) => t.steps[id])];
+  for (const row of rows) {
+    if (id !== 'acid') row[i] = target;
+    else {
+      row[i][target.mode] = target.val;
+      if (target.val) row[i].on = true;
+    }
+  }
 }
 
 // Neighbouring takes with the same content become one range; oldest first so later edits still win.
@@ -138,7 +158,7 @@ export function cleanTakes(at, cleanSteps, cleanHook, cleanProg) {
     if (v.hook === null) x.hook = null; else if (v.hook && cleanHook) x.hook = cleanHook(v.hook);
     if (Array.isArray(v.prog) && cleanProg) x.prog = cleanProg(v.prog);
     if (PEAKS.has(v.peak)) x.peak = v.peak;
-    if (Object.keys(x).length > 1) out.push(x);
+    if (Object.keys(x).length > 1) out.push(v.grid === true ? { ...x, grid: true } : x);
   }
   return out.length ? out : null;
 }

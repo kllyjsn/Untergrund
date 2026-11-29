@@ -5,6 +5,7 @@ import { createListens, songFingerprint, promptHash, promptText, generationSetti
 import { TRACKS, TRACK_IDS, TRACK_BY_ID, MIX_PARAMS, MASTER_PARAMS, KEYS, SCALES, PATTERN_NAMES, STEPS, formatValue, VOICE_HIDDEN } from './params.js';
 import { Engine, Sequencer, parseChain } from './engine.js';
 import { setChain } from './chain.js';
+import { editGridStep, gridSteps } from './scope.js';
 import { defaultState, generate, mutate, arrangement, songChain, applySongPlan, songFeel, songScale, applyOverrides, clone, save, load, sanitize, STYLES, MAJOR_STYLES, emptyPattern, emptyAcidStep, fitLyrics, refreshSong } from './state.js';
 import { renderBars, bufferToWav } from './render.js';
 import { exportButtons } from './export-ui.js';
@@ -62,6 +63,7 @@ const heldPads = new Map(), keyPads = new Set();
 addEventListener('pointerup', (e) => { if (e.pointerType !== 'mouse' || !e.buttons) for (const k of [...heldPads.keys()]) if (!keyPads.has(k)) ui.perf?.[k]?.up(); });
 addEventListener('blur', () => { for (const k of [...heldPads.keys()]) ui.perf?.[k]?.up(); });
 let playing = false, abs = 0, nextTime = 0, lastPlayedPat = null;
+let lastPlayedPos = null;
 let transportOrigin = 0, roomJoinTimer = 0, clockOffset = null;
 let roomAudioClock = null;
 let roomLifecycleAt = -Infinity;
@@ -359,7 +361,7 @@ function schedule(lead) {
       const aligned = engine.vocal(t, pos, (abs - seq.origin) % 16, nextTime, true, false, gapSpan);
       vocalGridDirty = aligned === false;
     }
-    uiQueue.push({ abs: abs - seq.origin, t, pat });
+    uiQueue.push({ abs: abs - seq.origin, t, pat, pos });
     // A score breathes (rubato): the transport clock follows the stretched step, not the metronome.
     const sd = engine.stepDur;
     midiClockStep(ctx, abs, t, sd);
@@ -505,6 +507,7 @@ function landSong(t) {
   if (engine.recLock) engine.recLock = new Map();
   uiQueue.length = 0;
   lastPlayedPat = null;
+  lastPlayedPos = null;
   return () => { plan.finish(true); beginListen(listenPos(0)); syncNowPlaying(); };
 }
 
@@ -560,6 +563,7 @@ function start({ step = 0, delay = 0.06, startsAt = null, stepWall = null, room 
   const wallNow = Date.now(), audioNow = ctx.currentTime;
   if (startsAt !== null) ({ step, delay } = roomTransportPosition(startsAt, state.bpm, wallNow));
   uiQueue.length = 0;
+  lastPlayedPos = null;
   abs = Math.max(0, Math.floor(step));
   if (handoff) { handoff = null; engine.handoffCancel(); }
   const wait = stepWall === null ? Math.max(0.01, delay) : (stepWall - wallNow) / 1000;
@@ -641,9 +645,10 @@ function stop(playbackOutcome = 'stop') {
   midiClockStop();
   engine?.panic();
   uiQueue.length = 0;
+  lastPlayedPat = null;
+  lastPlayedPos = null;
   setPlayhead(null);
   timeline.frame(null);
-  lastPlayedPat = null;
   if (seq) seq.queued = null;
   if (artistLive) stopArtistLive(false);
   document.body.classList.remove('playing');
@@ -2616,8 +2621,10 @@ function stepKeys(e) {
   setStepFocus(ids[r], c);
 }
 
+const gridPosition = () => playing && state.chainOn && lastPlayedPat === state.current ? lastPlayedPos : null;
+
 function stepTarget(id, i, e) {
-  const cur = pat().steps[id][i];
+  const cur = gridSteps(pat(), id, state.chainOn, gridPosition())[i];
   const alt = e.shiftKey || e.button === 2;
   if (id === 'acid') {
     if (e.altKey) return { mode: 's', val: !(cur.on && cur.s) };
@@ -2642,13 +2649,8 @@ function toggleTrackFlag(key, id) {
 }
 
 function applyStep(id, i, target) {
-  const s = pat().steps[id];
-  if (id === 'acid') {
-    const st = s[i];
-    if (target.mode === 'on') st.on = target.val;
-    else { st[target.mode] = target.val; if (target.val) st.on = true; }
-    renderRoll();
-  } else s[i] = target;
+  editGridStep(pat(), id, i, target, gridPosition());
+  if (id === 'acid') renderRoll();
   reviseRoomHits(id, state.current);
   renderRow(id); renderPatterns(); persist();
 }
@@ -2669,8 +2671,9 @@ function renderRow(id) {
   r.l.setAttribute('aria-pressed', String(!!state.locks[id]));
   if (id === selected && ui.edMs) for (const [k, key] of [['m', 'mutes'], ['s', 'solos'], ['l', 'locks']]) { ui.edMs[k].classList.toggle('on', !!state[key][id]); ui.edMs[k].setAttribute('aria-pressed', String(!!state[key][id])); }
   const name = TRACK_BY_ID[id].name;
+  const steps = gridSteps(p, id, state.chainOn, gridPosition());
   r.cells.forEach((c, i) => {
-    const v = p.steps[id][i];
+    const v = steps[i];
     const out = i >= len;
     c.classList.toggle('out', out);
     let on, words;
@@ -2695,6 +2698,7 @@ function renderRow(id) {
 
 function setPlayhead(ev) {
   const p = pat();
+  if (!ev && p.at?.some((t) => t.grid)) renderAllRows();
   for (const id of TRACK_IDS) {
     const r = ui.rows[id]; if (!r) continue;
     const prev = r.ph;
@@ -2702,7 +2706,7 @@ function setPlayhead(ev) {
     if (prev != null && prev !== i) r.cells[prev]?.classList.remove('ph');
     if (i >= 0) {
       r.cells[i].classList.add('ph');
-      const v = p.steps[id][i];
+      const v = gridSteps(p, id, state.chainOn, gridPosition())[i];
       if ((id === 'acid' ? v.on : v) && trackActive(id) && ev.pat === state.current) {
         r.name.classList.remove('hit'); void r.name.offsetWidth; r.name.classList.add('hit');
       }
@@ -2991,12 +2995,15 @@ function frame() {
     let ev = null;
     while (uiQueue.length && uiQueue[0].t + lat <= ctx.currentTime) ev = uiQueue.shift();
     if (ev) {
+      const previousGridPos = gridPosition();
+      lastPlayedPos = ev.pos;
       if (ev.pat !== lastPlayedPat) {
         const followView = lastPlayedPat === null || state.current === lastPlayedPat || state.chainOn;
         lastPlayedPat = ev.pat;
         if (followView && state.current !== ev.pat) { state.current = ev.pat; build({ keepHeader: true }); }
         renderPatterns();
       }
+      if (previousGridPos !== gridPosition() && pat().at?.some((t) => t.grid)) renderAllRows();
       setPlayhead(ev);
       updateNowPlaying(ev);
       syncLyrics(Math.floor(ev.abs / 16));
