@@ -34,6 +34,11 @@ intervals. Each item uses a different seed, identical backing and one common
 playback gain. Private work files retain the original key, calibration snapshot,
 candidate measurements and exact treatment metadata. Existing attack items are
 never overwritten. Tests: `node test/attack-margin.mjs` and `python3 test/attack-margin.py`.
+Private work/key paths must remain outside listener folders (including symlink
+aliases). Publication stages folders and ZIPs next to the pack and the key next
+to its destination, so the work directory may be on another filesystem. All
+staging and ZIP checks finish before replacement; replacement errors trigger
+rollback, and README augmentation replaces its section rather than duplicating it.
 Both pack generation and attack-item ordering default to independent cryptographic
 seeds stored only in the private key, not derived from the public date. Use
 `--seed INTEGER` on either command to reproduce its private seed explicitly.
@@ -58,7 +63,7 @@ main, renders both revisions in disposable worktrees, and removes those worktree
 The default base is the newest key's recorded head commit, or the first-parent main
 revision 24 hours ago when no key exists. Override with `--base <ref>` or `--since <ISO time>`;
 `--head <ref>` overrides the fetched main head. `--genres a,b` adds style IDs or names.
-`--seed N` fixes the shuffle and per-style render seeds (default: a hash of the UTC date).
+`--seed N` fixes the shuffle and per-style render seeds (default: a private random uint32).
 The same seed and revisions reproduce the assignment; generation timestamps and measured
 audio values can differ between runs. Reuse `--base` for a repeat after recording a key.
 

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { withChrome } from '../test/chrome.mjs';
@@ -43,6 +43,31 @@ export function selectItems(candidates, seed) {
 
 export function attackSheet(items) {
   return '\n## Hook attack items\n\nListen to each item independently. For each item, answer the question below and give one short reason (one line).\n\n' + items.map((p) => `- **${p.item}:** Which interval has a distinct hook attack at bar 2 beat ${p.beat.toFixed(2)} of each interval: first, second, or no difference? Why: __________`).join('\n') + '\n';
+}
+
+export function augmentSheet(sheet, items) {
+  return sheet.split('\n## Hook attack items\n')[0].trimEnd() + '\n' + attackSheet(items);
+}
+
+export function publishStaged(entries, move = renameSync) {
+  const backups = [], installed = [];
+  try {
+    for (const { staged, target } of entries) {
+      const backup = staged + '.previous';
+      if (existsSync(target)) { move(target, backup); backups.push({ target, backup }); }
+      move(staged, target);
+      installed.push(target);
+    }
+  } catch (error) {
+    const failures = [error];
+    for (const target of installed.reverse()) {
+      try { rmSync(target, { recursive: true, force: true }); } catch (e) { failures.push(e); }
+    }
+    for (const { target, backup } of backups.reverse()) {
+      try { move(backup, target); } catch (e) { failures.push(e); }
+    }
+    throw new AggregateError(failures, 'Publication failed; rollback attempted; staging retained');
+  }
 }
 
 // Routed taps and scheduled onset capture follow genre-stems.mjs at 48166bf8.
@@ -167,25 +192,34 @@ export async function main(argv = process.argv.slice(2)) {
     method: '48 kHz stereo; hook versus sum of all other pre-master stems including effects; inclusive 2–5 kHz; 1440-frame Hann/rect; nine ERB filters; PR 463 adjacent-filter contrast',
     renderedSeeds: seeds, items: prepared };
   writeFileSync(join(work, 'attack-key.json'), JSON.stringify(key.attackMargin, null, 2) + '\n');
+  const stage = mkdtempSync(join(out, '.attack-stage-'));
+  const keyStage = mkdtempSync(join(dirname(options.key), '.attack-stage-'));
+  const publications = [];
   for (const folder of [mp3, flac]) {
     const sheet = join(folder, 'README.md');
     writeFileSync(join(work, folder === mp3 ? 'README-mp3-before.md' : 'README-flac-before.md'), readFileSync(sheet));
+    const staged = join(stage, basename(folder));
+    cpSync(folder, staged, { recursive: true });
     for (const p of prepared) {
       const format = folder === mp3 ? 'mp3' : 'flac';
-      writeFileSync(join(folder, `${p.item}.${format}`), readFileSync(join(work, `${p.item}.${format}`)));
+      copyFileSync(join(work, `${p.item}.${format}`), join(staged, `${p.item}.${format}`));
     }
-    writeFileSync(sheet, readFileSync(sheet, 'utf8') + attackSheet(prepared));
+    writeFileSync(join(staged, 'README.md'), augmentSheet(readFileSync(sheet, 'utf8'), prepared));
+    publications.push({ staged, target: folder });
   }
   for (const [folder, suffix] of [['blind-pilot', ''], ['blind-pilot-lossless', '-lossless']]) {
-    const name = `blind-rating-pack-${key.date}${suffix}.zip`, staged = join(work, name);
-    exec('zip', ['-q', '-r', staged, folder], { cwd: out });
+    const name = `blind-rating-pack-${key.date}${suffix}.zip`, staged = join(stage, name);
+    exec('zip', ['-q', '-r', staged, folder], { cwd: stage });
     console.log(exec('unzip', ['-t', staged]).trim().split('\n').at(-1));
-    renameSync(staged, join(out, name));
+    publications.push({ staged, target: join(out, name) });
   }
   assert.equal(readFileSync(options.key, 'utf8'), keyText, 'Key changed during generation');
-  const stagedKey = options.key + '.attack-staged';
+  const stagedKey = join(keyStage, 'key.json');
   writeFileSync(stagedKey, JSON.stringify(key, null, 2) + '\n', { flag: 'wx' });
-  renameSync(stagedKey, options.key);
+  publications.push({ staged: stagedKey, target: options.key });
+  publishStaged(publications);
+  rmSync(stage, { recursive: true, force: true });
+  rmSync(keyStage, { recursive: true, force: true });
   for (const [file, expected] of Object.entries(pairHashes)) assert.equal(digest(file), expected);
   console.log('Attack pack augmentation PASS: five items, both formats; existing pair hashes unchanged.');
 }
