@@ -8,8 +8,8 @@
 .feel-chip { flex: 0 0 auto; height: 30px; padding: 0 11px; border: 1px solid var(--hair2); border-radius: var(--r1); background: none; color: #a8a8b2; font: 600 12px var(--sans); letter-spacing: .01em; cursor: pointer; white-space: nowrap; transition: color .15s, border-color .15s, background .15s; }
 .feel-chip:hover { color: #fff; }
 .feel-chip.on { border-color: rgba(255,255,255,.6); background: rgba(255,255,255,.06); color: #fff; }
-.gen-wrap { position: relative; flex: 1 1 100%; display: flex; }
-.gen-wrap > .generate-primary { flex: 1 1 auto; padding-right: 84px; }
+.gen-wrap { position: relative; flex: 1 1 100%; display: flex; min-width: 0; }
+.gen-wrap > .generate-primary { flex: 1 1 auto; min-width: 0; padding-right: 84px; }
 .gen-wrap > .hum-cta { position: absolute; right: 16px; top: 50%; transform: translateY(-50%); flex: none; width: 48px; height: 48px; min-height: 0; padding: 0 0 0 16px; gap: 0; justify-content: flex-start; overflow: hidden; border: 0; border-radius: var(--r2, 4px); background: rgba(255,255,255,.22); color: #111; transition: width .28s cubic-bezier(.2,.8,.2,1), background .15s; }
 .gen-wrap .hum-ico { flex: none; width: 14px; height: 20px; margin-top: -6px; border-radius: 7px; }
 .gen-wrap > .hum-cta span { margin-left: 12px; white-space: nowrap; opacity: 0; font: 700 13px var(--sans); transition: opacity .2s; }
@@ -42,6 +42,15 @@ body:not(.studio-open) .generate-actions:not(.np-actions) > .btn:hover { backgro
 @media (prefers-reduced-motion: reduce) {
   .drop-peek i, .drop-card.drop-in, .generate-home.unlock * { animation: none !important; }
   .gen-wrap > .hum-cta { transition: none; }
+}
+/* At narrow browser zoom, give Generate and Hum their own full-width rows. */
+@media (max-width: 319px) {
+  .gen-wrap { flex-wrap: wrap; gap: var(--space-2); }
+  .gen-wrap > .generate-primary { padding: 14px 16px; }
+  .gen-wrap > .generate-primary span { font-size: 22px; }
+  .gen-wrap > .generate-primary small { white-space: normal; overflow-wrap: anywhere; }
+  .gen-wrap > .hum-cta { position: static; transform: none; flex: 1 1 100%; width: 100%; max-width: 100%; min-height: 44px; padding: 0 12px; justify-content: center; gap: var(--space-2); }
+  .gen-wrap > .hum-cta span { margin-left: 0; white-space: normal; opacity: 1; }
 }
 /* Quiet links at the foot of the home; never compete with GENERATE. */
 .home-foot-links { grid-column: 1 / -1; justify-self: start; display: flex; flex-wrap: wrap; gap: 6px 22px; }
