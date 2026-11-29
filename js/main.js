@@ -2315,7 +2315,7 @@ function buildGenerateHome() {
       h('span', {}, 'LOADING INSTRUMENTS'), h('small', {}, tuning.label))
     : h('button', { class: 'generate-primary' + (performance.now() - generatedAt < 900 ? ' fired' : '') + (wait || band ? ' gen-queued' : ''), ...(pendingListening ? { disabled: true } : {}), style: wait ? `--gen-wait:${Math.round(handoff.total)}ms;--gen-at:${Math.round(wait - handoff.total)}ms` : null, onclick: () => generateNow() },
       h('span', {}, playing || paused || state.artist?.title ? 'GENERATE NEXT' : 'GENERATE A TRACK'), h('small', {}, [STYLES[style].name, handoff ? 'replaces queued track' : feelAsked() && FEELS[feelAsked()].label, STYLES[style].family === 'CLASSICAL' ? 'full piece' : songLength === 'sketch' ? 'sketch' : 'full song'].filter(Boolean).join(' · ')));
-  const showNp = (playing || !!paused || !!state.artist?.title) && !studioOpen && (!dropCue || playing);
+  const showNp = (playing || !!paused || !!state.artist?.title) && !studioOpen;
   // First visit shows only the essentials; the rest unlocks once a track has been made.
   const made = hasMade();
   if (playing) localStorage.setItem('untergrund.made', '1');
@@ -2326,11 +2326,11 @@ function buildGenerateHome() {
   const hum = !made || STYLES[style].family === 'CLASSICAL' ? null : humButton(humApi);
   // Secondary like the length picker: first run keeps GENERATE the only choice.
   const feels = made && STYLES[style].family !== 'CLASSICAL' ? feelPicker() : null;
-  const left = showNp ? buildNowPlaying(primary, feels) : [
+  const left = showNp ? [dropCue && !playing ? dropPeek() : null, buildNowPlaying(primary, feels)] : [
     h('div', { class: 'generate-copy' },
       h('h1', {}, 'Press Generate. Hear a finished track.'),
       h('p', {}, made ? 'Change it in words, refine it in Studio, or play it live in the Club.' : 'One tap writes, arranges and plays a whole song. Pick a sound first, or describe the song you want.'),
-      made ? dropPeek() : null),
+      made || dropCue ? dropPeek() : null),
     h('div', { class: 'generate-actions' },
       studioOpen ? primary : h('div', { class: 'gen-wrap' }, primary, hum),
       feels,
