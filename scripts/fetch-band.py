@@ -96,22 +96,22 @@ KIT = {
     'hh_open_2': (['oh/hh/oh_hh_open_vl3_rr2.flac'], 1.2),
 }
 
-# A3's 13th harmonic (2.86 kHz) sits on the guitar's body ring and stands 11-19 dB over its neighbours in every take;
-# a narrow notch per take brings it back to the level of the other notes' partials.
-A3_NOTCH = {'agtr': -24.0, 'agtrb': -16.0}
+# A3's 13th (2.86 kHz) and 11th (2.42 kHz) harmonics sit on the guitar's body ring and stand 9-19 dB over their
+# neighbours in every take; a narrow notch per partial and take brings them back to the level of the other partials.
+A3_NOTCH = {'agtr': ((13 * 220.0, -24.0), (2424.0, -13.0)), 'agtrb': ((13 * 220.0, -16.0), (2424.0, -8.0))}
 
-def notch(x, hz, db, width=20.0):
+def notch(x, bands, width=20.0):
     # Zero-padded so the filter's ring can't wrap the attack onto the file's end, then faded out again like process().
     import numpy as np
     n = 1 << int(np.ceil(np.log2(2 * len(x))))
     X = np.fft.rfft(x, n); f = np.fft.rfftfreq(n, 1 / orch.SR)
-    X *= 10 ** (db / 20 * np.exp(-0.5 * ((f - hz) / width) ** 2))
+    for hz, db in bands: X *= 10 ** (db / 20 * np.exp(-0.5 * ((f - hz) / width) ** 2))
     y, fade = np.fft.irfft(X, n)[:len(x)], int(0.08 * orch.SR)
     y[-fade:] *= np.linspace(1, 0, fade)
     return y.astype(np.float32)
 
 def a3(prefix, m, x):
-    return notch(x, 13 * 220.0, A3_NOTCH[prefix]) if m == 57 and prefix in A3_NOTCH else x
+    return notch(x, A3_NOTCH[prefix]) if m == 57 and prefix in A3_NOTCH else x
 
 def onset(x, frac=0.1):
     import numpy as np
