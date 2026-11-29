@@ -167,20 +167,28 @@ const ALTO_RELEASE = 0.03;
 // whichever of its own harmonics land there by 9 dB, leaving the rest of the horn's tone intact. Notes of 0.2 s or
 // less, too short for vibrato to spread them, dip them by 15 dB.
 const ALTO_RING = { lo: 2400, hi: 3300, q: 24, db: -9, shortDb: -15 };
-const ringNotches = (f0, db, { lo, hi, q, octaves = false } = ALTO_RING) => {
+const ringNotches = (f0, db, { lo, hi, q, odd = null } = ALTO_RING) => {
   const out = [];
-  for (let k = Math.ceil(lo / f0); k * f0 <= hi; k++) if (!octaves || (k / (k & -k)) <= 3) out.push([k * f0, q, db]);
+  for (let k = Math.ceil(lo / f0); k * f0 <= hi; k++) if (!odd || odd.includes(k / (k & -k))) out.push([k * f0, q, db]);
   return out;
 };
 // Short notes' notches follow their scattered pitch (drift, in cents flat); held notes' vibrato spreads past it.
-// Breaks holds its alto notes over a sparse kit, so their notches go deeper but narrower, to keep the tone between.
+// Breaks holds its alto notes over a sparse kit, so its held notes' notches go deeper and narrower and follow the
+// note's drift and vibrato (vibPeaks), staying on the partials as they move instead of only lowering their average.
 const altoRingNotches = (m, dur, drift = 0, held = {}) => {
-  const short = dur <= 0.2, { db = ALTO_RING.db, q = ALTO_RING.q } = short ? {} : held;
-  return ringNotches(440 * 2 ** ((m - (short ? drift : 0) / 100 - 69) / 12), short ? ALTO_RING.shortDb : db, { ...ALTO_RING, q });
+  const short = dur <= 0.2, { db = ALTO_RING.db, q = ALTO_RING.q, follow = false } = short ? {} : held;
+  return ringNotches(440 * 2 ** ((m - (short || follow ? drift : 0) / 100 - 69) / 12), short ? ALTO_RING.shortDb : db, { ...ALTO_RING, q });
 };
 // Trap's string chords double voices at octaves and fifths, whose 2.4-3.3 kHz harmonics land on one another in
 // fixed lines, so each note dips only its octave and fifth harmonics (k = 2^n or 3 * 2^n) there.
 const TRAP_STR_RING = { db: -9, q: 24 };
+// A chord voice doubled at the unison or an octave, as played (folded into the instrument's range), also lands
+// its 5 * 2^n harmonics on its double's.
+const trapStrNotches = (m, chord, { lo, hi }) => {
+  const fold = (n) => { while (n > hi + 0.5) n -= 12; while (n < lo - 0.5) n += 12; return Math.round(n); };
+  const doubled = chord?.filter((n) => (fold(n) - Math.round(m)) % 12 === 0).length > 1;
+  return ringNotches(440 * 2 ** ((m - 69) / 12), TRAP_STR_RING.db, { ...ALTO_RING, ...TRAP_STR_RING, odd: doubled ? [1, 3, 5] : [1, 3] });
+};
 const SAX_TRIM = { pop: -2.4, neosoul: -5.7, boombap: 3.5, trap: 1.1, afrobeats: 6.5, reggaeton: 4.5, breaks: 7.1 };
 // Pop and Reggaeton hats live above 4 kHz, where the alto's breath otherwise fills the gaps between hits, so
 // those altos get a fixed high cut; the Afrobeats tenor's low register piles up at 220-260 Hz over the bass.
@@ -191,7 +199,7 @@ const SAX_FX = {
   pop: { cap: 3000, lpStages: 4, shelves: [[4000, -12]], scatter: 8, soft: 0.008 },
   reggaeton: { cap: 3000, lpStages: 4, shelves: [[4000, -14]], scatter: 8 },
   neosoul: { scatter: 8 },
-  breaks: { scatter: 8, ring: { db: -15, q: 48 } },
+  breaks: { scatter: 8, ring: { db: -15, q: 72, follow: true } },
   trap: { scatter: 8 },
   afrobeats: { peaks: [[245, 1.6, -8]] },
 };
@@ -1771,9 +1779,11 @@ export class Engine {
       const f = this.ctx.createBiquadFilter(); f.type = 'highshelf'; f.frequency.value = freq; f.gain.value = db;
       node = node.connect(f);
     }
+    const peakFilters = [];
     for (const [freq, q, db] of fx.peaks || []) {
       if (Math.abs(db) < 0.3) continue;
       const f = this.ctx.createBiquadFilter(); f.type = 'peaking'; f.frequency.value = freq; f.Q.value = q; f.gain.value = db;
+      peakFilters.push(f);
       node = node.connect(f);
     }
     if (fx.stop) for (const [feedforward, feedback] of stringStopSections(this.ctx.sampleRate, ...fx.stop)) {
@@ -1807,7 +1817,9 @@ export class Engine {
       lfo.frequency.value = 5.2 + hash(t, 31) * 0.8;
       const still = fx.bend ? BEND_HOLD + BEND_RISE + 0.05 : vibDelay, full = Math.min(vibFull, dur * vibShare);
       depth.gain.setValueAtTime(0, t + still); depth.gain.linearRampToValueAtTime(fx.vib, t + (fx.bend ? Math.max(still + 0.1, full) : full));
-      lfo.connect(depth).connect(s.detune); this.startSource(lfo, t); lfo.stop(t + dur + 0.5);
+      lfo.connect(depth).connect(s.detune);
+      if (fx.vibPeaks) for (const f of peakFilters) depth.connect(f.detune);
+      this.startSource(lfo, t); lfo.stop(t + dur + 0.5);
     }
     // Held orchestral notes outlast their recording: loop the sustained middle, after the attack.
     if (fx.loop && fx.loop !== 'analog' && dur > buf.duration / rate - 0.3) { const [a, b] = loopPoints(buf); s.loop = true; s.loopStart = a; s.loopEnd = b; }
@@ -3441,6 +3453,7 @@ export class Engine {
       }
       this.gripHeld = keep; this.lastGrip = grip;
     }
+    this.strChord = kind === 'str' ? notes.map((n) => n + R.shift) : null;
     outs.forEach((o, d) => {
       // The second take: a few ms late, a hair out of tune, its own stroke speed.
       const late = d ? 0.008 + 0.01 * hash(t, 27) : 0, cents = d ? (hash(t, 28) - 0.5) * 0.08 : 0, sp = d ? strum * (0.85 + 0.3 * hash(t, 29)) : strum;
@@ -3468,6 +3481,7 @@ export class Engine {
         if (h) { damp(h, end); Object.assign(h, { m, at: on, end, chick: true }); (this.gripHeld ||= []).push(h); }
       });
     }
+    this.strChord = null;
     if (hand?.play === 'chop') this.scratch(kind, base, t, v, grip.slice(-3), gap, outs, pk);
   }
 
@@ -3661,7 +3675,7 @@ export class Engine {
     }
     return this.playBuf(buf, t, level * touch, out, Math.pow(2, (m - c) / 12), dur, {
       hp: kind === 'org' && this.playbackStyle === 'gfunk' ? 110 : 0, hpQ: -3.01,
-      shelves: [[3000, tone]], peaks: [...(R?.peak ? [R.peak] : []), ...(kind === 'org' && this.playbackStyle === 'gfunk' ? [[2200, 1.2, -3], [3300, 0.8, -6]] : []), ...(kind === 'str' ? HIPHOP[this.state.artist?.style]?.strEq ?? [] : []), ...(kind === 'str' && this.playbackStyle === 'trap' ? ringNotches(440 * 2 ** ((m - 69) / 12), TRAP_STR_RING.db, { ...ALTO_RING, ...TRAP_STR_RING, octaves: true }) : []), ...(jazzStyle(this.state, this.playingPattern) === 'bossa' && (kind === 'jazz' || kind === 'nylon') ? jazzNotches(kind, c, Math.pow(2, (m - c) / 12)) : [])], stop: kind === 'str' ? HIPHOP[this.state.artist?.style]?.strStop : null, lp: R ? R.lp * (F ? F[1] : 1) * (0.4 + 0.6 * hv) : 0, ...(kind === 'upright' ? { lpStages: 2, lpQ: -6.0206 } : {}), lpFrom: F ? F[0] : R?.soft ?? 0, fade: R?.fade ?? 0, release: R ? R.rel : 0.05, vib: R?.vib || 0, bend,
+      shelves: [[3000, tone]], peaks: [...(R?.peak ? [R.peak] : []), ...(kind === 'org' && this.playbackStyle === 'gfunk' ? [[2200, 1.2, -3], [3300, 0.8, -6]] : []), ...(kind === 'str' ? HIPHOP[this.state.artist?.style]?.strEq ?? [] : []), ...(kind === 'str' && this.playbackStyle === 'trap' ? trapStrNotches(m, this.strChord, R) : []), ...(jazzStyle(this.state, this.playingPattern) === 'bossa' && (kind === 'jazz' || kind === 'nylon') ? jazzNotches(kind, c, Math.pow(2, (m - c) / 12)) : [])], stop: kind === 'str' ? HIPHOP[this.state.artist?.style]?.strStop : null, lp: R ? R.lp * (F ? F[1] : 1) * (0.4 + 0.6 * hv) : 0, ...(kind === 'upright' ? { lpStages: 2, lpQ: -6.0206 } : {}), lpFrom: F ? F[0] : R?.soft ?? 0, fade: R?.fade ?? 0, release: R ? R.rel : 0.05, vib: R?.vib || 0, bend,
       ...fx,
     });
   }
@@ -4115,7 +4129,7 @@ export class Engine {
         lp: Math.min(styleFx.cap ?? Infinity, lp + 2100 * touch + 650 * (air - 0.5)), lpStages: styleFx.lpStages, offset: offset + tongue * 0.012 + (voice === 'altosax' && dur <= 0.2 ? ALTO_SCOOP : 0),
         fade: (voice === 'tpt' ? 0.025 : strong ? 0.007 : 0.012) + 0.009 * (1 - tongue) + (styleFx.soft || 0),
         attackGain: ((strong ? 1.04 : 0.9) + (tongue - 0.5) * 0.24) * (styleFx.soft ? 0.9 : 1),
-        release: voice === 'altosax' ? ALTO_RELEASE : 0.055, ringOut: true, ...(voice === 'tpt' ? { vib: 6 } : voice === 'altosax' ? { vib: dur <= 0.2 ? ALTO_VIB : ALTO_VIB_HELD, vibOn: dur <= 0.2 ? ALTO_VIB_16TH_ON : ALTO_VIB_ON } : {}),
+        release: voice === 'altosax' ? ALTO_RELEASE : 0.055, ringOut: true, ...(voice === 'tpt' ? { vib: 6 } : voice === 'altosax' ? { vib: dur <= 0.2 ? ALTO_VIB : ALTO_VIB_HELD, vibOn: dur <= 0.2 ? ALTO_VIB_16TH_ON : ALTO_VIB_ON, vibPeaks: dur > 0.2 && !!styleFx.ring?.follow } : {}),
       });
   }
 
