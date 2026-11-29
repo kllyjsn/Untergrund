@@ -2,11 +2,16 @@
 import assert from 'node:assert/strict';
 import { analyzeMix, analyzeStems, ending, stereo, spectrum, loudnessRange, kHops, shaper, crest, limiter } from '../js/audio-quality.js';
 import { analyzePerceptual, PERCEPTUAL_METRICS } from '../js/perceptual-audio.js';
-import { clipCurve, satCurve } from '../js/dsp.js';
+import { clipCurve, satCurve, peakGuardCurve } from '../js/dsp.js';
 import { baselineOf, compare, report } from '../scripts/audio-benchmark.mjs';
 import { withChrome } from './chrome.mjs';
 import { stringStopSections } from '../js/hiphop.js';
 import './render-determinism.mjs';
+
+const fallbackGuard = peakGuardCurve();
+assert.equal(fallbackGuard[5120], 0.5, 'fallback guard preserves the linear range');
+assert.ok(Math.abs(fallbackGuard.at(-1) - 10 ** (-2.6 / 20)) < 1e-7, 'fallback guard caps the shaped samples at −2.6 dBFS before reconstruction');
+console.log('Jazz-Funk fallback guard preserves quiet samples and adds 0.4 dB of sample-ceiling headroom');
 
 const finalPeakGuard = await withChrome((run) => run(`(async () => {
   const { Engine } = await import('/js/engine.js');
@@ -223,13 +228,14 @@ const liveHandoffFixedTaps = await withChrome(run => run(`(async () => {
   const out = (await ctx.startRendering()).getChannelData(0);
   for (let i = delay; i < len; i++) {
     const blend = Math.max(0, Math.min(1, (i - enter + 1) / delay, 1 - (i - exit + 1) / delay));
-    const expect = input[i] * (1 - blend) + input[i - delay] * blend;
+    const angle = blend * Math.PI / 2;
+    const expect = input[i] * Math.cos(angle) + input[i - delay] * Math.sin(angle);
     if (Math.abs(out[i] - expect) > 1e-7)
       throw Error('Live handoff does not blend fixed-rate taps at frame ' + i + ': ' + out[i] + ' vs ' + expect);
   }
   return true;
 })()`));
-if (liveHandoffFixedTaps) console.log('Live Jazz-Funk handoffs crossfade fixed-rate taps without stretching audio');
+if (liveHandoffFixedTaps) console.log('Live Jazz-Funk handoffs use an equal-power crossfade of fixed-rate taps');
 
 for (const args of [[48000, 0, 4220], [48000, 4220, 1790], [8000, 1790, 4220], [NaN, 1790, 4220], [Infinity, 1790, 4220], [48000, 1790, 4220, 0], [48000, 1790, 4220, -16], [48000, 1790, 4220, NaN]]) {
   assert.throws(() => stringStopSections(...args), RangeError);

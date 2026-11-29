@@ -66,10 +66,12 @@ class FinalPeakLimiter extends AudioWorkletProcessor {
         : aligned ? Math.min(delay, this.delayBlend + 1) : Math.max(0, this.delayBlend - 1);
       const gain = 1 + this.mix * (this.gain - 1), delayed = (frame - delay) & mask;
       const blend = this.delayBlend / delay;
+      const fading = blend > 0 && blend < 1, angle = blend * Math.PI / 2;
+      const dry = fading ? Math.cos(angle) : 1 - blend, wet = fading ? Math.sin(angle) : blend;
       for (let c = 0; c < output.length; c++) {
         const s = samples[c];
-        output[c][i] = (blend === 0 ? s[index] : blend === 1 ? s[delayed]
-          : s[index] * (1 - blend) + s[delayed] * blend) * gain;
+        output[c][i] = (fading ? s[index] * dry + s[delayed] * wet
+          : blend ? s[delayed] : s[index]) * gain;
       }
       trace[i] = gain;
     }
