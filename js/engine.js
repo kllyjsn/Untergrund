@@ -5601,6 +5601,7 @@ export class Sequencer {
 
   startAt(abs, t) {
     this.e.voxPrev = undefined;
+    this.jazzWindTempo = null;
     const chain = this.s.chainOn ? parseChain(this.s.chain) : [];
     this.songBars = chain.length; this.chainArr = chain;
     this.chainEntries = cleanChainEntries(this.s.chain, this.s.chainEntries);
@@ -5627,6 +5628,7 @@ export class Sequencer {
 
   rewind(abs, t) {
     const step = abs - this.origin, bar = Math.floor(step / 16);
+    while (this.jazzWindTempo?.length > 1 && this.jazzWindTempo.at(-1).step >= step) this.jazzWindTempo.pop();
     this.chainPos = bar;
     if (step % 16 !== 0) this.advanceBar(bar * 16, t, step % 16);
   }
@@ -5788,6 +5790,13 @@ export class Sequencer {
   tick(abs, t, roomGridTime, editable = false, vocalSettling = false, crackleUntil = Infinity) {
     abs -= this.origin || 0;
     const s = this.s, e = this.e;
+    if (!this.jazzWindTempo || this.jazzWindOrigin !== this.origin) {
+      this.jazzWindTempo = [{ step: 0, bpm: s.bpm }];
+      this.jazzWindOrigin = this.origin;
+      delete this.jazzWindHistory;
+    } else if (this.jazzWindTempo.at(-1).bpm !== s.bpm) {
+      this.jazzWindTempo.push({ step: abs, bpm: s.bpm });
+    }
     this.advanceBar(abs, t);
     if (this.finished && this.songBars) return this.cur;
     const n = this.songBars || 0, pos = n ? (this.chainPos - 1) % n : -1, lf = this.liftFrom;
@@ -6135,15 +6144,16 @@ export class Sequencer {
     if (pat?.jazz?.style === 'jazzfunk' && hook.v !== 'harmon') return hook.x;
     if (!pat?.jazz || !isJazz(pat.jazz.style)) return { ...hook.x, take: windTake(notes, index, pitchIndex, bar) };
     const chain = s.chainOn ? parseChain(s.chain) : [];
-    const key = JSON.stringify([s.key, s.bpm, s.swing, s.master.swing8, s.feel, s.sing?.on, chain, s.chainEntries, s.ending, chain.length ? null : this.cur, s.patterns]);
+    const key = JSON.stringify([s.key, s.swing, s.master.swing8, s.feel, s.sing?.on, chain, s.chainEntries, s.ending, chain.length ? null : this.cur, s.patterns]);
     let history = this.jazzWindHistory;
     if (!history || history.key !== key || history.bar > bar) history = this.jazzWindHistory = { key, bar: 0, counts: new Map() };
     const noteKey = (p, note, placed, b, at) => {
       const pitch = note[placed ? 0 : 2];
       let bank = p.hook.v;
       if (bank === 'tpt') {
-        const sd = 60 / s.bpm / 4 * (chain.length ? feelTempo(s, chain, b % chain.length, at) : 1);
-        const duration = !placed && Number.isFinite(note[4]) ? note[4] : !placed && p.jazz.style === 'bossa' ? note[1] * sd : swingDuration(s, b * 16 + at, note[1], sd);
+        const step = b * 16 + at, bpm = this.jazzWindTempo?.findLast((change) => change.step <= step)?.bpm ?? s.bpm;
+        const sd = 60 / bpm / 4 * (chain.length ? feelTempo(s, chain, b % chain.length, at) : 1);
+        const duration = !placed && Number.isFinite(note[4]) ? note[4] : !placed && p.jazz.style === 'bossa' ? note[1] * sd : swingDuration(s, step, note[1], sd);
         const layer = trumpetStaccatoLayer(note[placed ? 2 : 3], duration);
         if (layer == null) return null;
         bank = `jts${layer}`;
