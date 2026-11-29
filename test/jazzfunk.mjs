@@ -13,9 +13,41 @@ import { stageScene } from '../js/club-stage.js';
 import { runComposition, compositionRegressions } from '../scripts/composition.mjs';
 import { songState } from '../js/song-spec.js';
 import { swingLate } from '../js/groove.js';
+import { rhodesVoicing, rhodesLoFiVoicing, rhodesRnBVoicing } from '../js/rhodes.js';
 
 const pc = (n) => (n % 12 + 12) % 12;
 const keysGain = (v) => ({ gain: { value: v }, connect() {} });
+{
+  const sounding = (style, notes, rhodesLine = false) => {
+    const state = freshSong(style, 42), samples = [];
+    const neutral = { neosoul: 14, rnb: 10, lofihiphop: 8, jazzfunk: 0.6 };
+    const node = () => ({ gain: { value: 1 }, pan: {}, frequency: {}, connect(n) { return n; }, stop() {} });
+    const e = { state, playbackStyle: style, step: 0, rec: () => [[60, {}]],
+      ctx: { createStereoPanner: node, createOscillator: node }, gain: node, filter: node, startSource() {},
+      playBuf: (...a) => samples.push(a) };
+    Engine.prototype.rhodesKeys.call(e, 0, 0.6, notes, 0, { ...state.params.stab, detune: neutral[style], rhodesLine }, node());
+    return samples.map((a) => Math.round(60 + 12 * Math.log2(a[4])));
+  };
+  for (const key of Array.from({ length: 12 }, (_, i) => i)) for (const prog of FUNK_PROGS) for (const [r, c] of prog) {
+    const state = freshSong('jazzfunk', 42); state.key = key;
+    const { root, iv } = stabPitches({ state, harm: { r, c }, step: 1 });
+    const notes = iv.map((n) => root + n), heard = sounding('jazzfunk', notes);
+    assert(notes.length >= 2 && notes.every((n) => n >= 64 && n <= 79), 'rootless comp register stays between E4 and G5');
+    assert.equal(new Set(notes).size, notes.length, 'raised voices do not collide');
+    assert(notes.every((n) => pc(n - key - r) !== 0), 'registered comp leaves roots to the bass');
+    assert.deepEqual(heard, notes, 'sample playback preserves registered comp pitches');
+  }
+  assert.deepEqual(sounding('jazzfunk', [64, 67, 70, 74]), [64, 67, 70, 74], 'sounding comp does not fold back below E4');
+  for (const [style, voice] of [['neosoul', rhodesVoicing], ['rnb', rhodesRnBVoicing], ['lofihiphop', rhodesLoFiVoicing]]) {
+    for (const notes of [[64, 67, 70, 74], [48, 52, 55, 59], []]) {
+      assert.deepEqual(sounding(style, notes), voice(notes) ?? [], `${style}: existing sampled voicing is unchanged`);
+      assert.deepEqual(sounding(style, notes, true), notes, `${style}: keys line keeps its existing register`);
+    }
+  }
+  assert.deepEqual(sounding('jazzfunk', [52, 55, 58, 62], true), [52, 55, 58, 62], 'Jazz-Funk keys line is not re-registered');
+  assert.deepEqual(sounding('jazzfunk', []), [], 'empty comp remains silent');
+  assert.deepEqual(sounding('jazzfunk', [NaN]), [], 'invalid comp is not scheduled');
+}
 {
   for (const bpm of [90, 120]) {
     const s = freshSong('jazzfunk', 42); s.bpm = bpm;
@@ -24,6 +56,7 @@ const keysGain = (v) => ({ gain: { value: v }, connect() {} });
     assert.equal(stabPitches(e).dur, hold, 'comp holds through four and a half sixteenths without changing its tone controls');
     e.trigger('stab', 0.05, 0.6);
     assert(e.notes.stab.length && e.notes.stab.every((n) => n.dur === hold), 'MIDI uses the scheduled comp hold');
+    assert(e.notes.stab.every((n) => n.m >= 64 && n.m <= 79), 'MIDI keeps the comp register floor and ceiling');
     const params = structuredClone(s.params.stab), calls = [];
     Engine.prototype.stab.call({ state: s, step: 0, stepDur: e.stepDur, harm: e.harm, ch: { stab: { input: {} } }, gain: keysGain, keys: (...a) => calls.push(a) }, 0.05, 0.6);
     assert.equal(calls[0][4].rhodesHold, hold, 'audio uses the same comp hold');
@@ -190,7 +223,7 @@ for (const seed of [1, 2, 3, 11, 42, 77, 1234, 12345, 0x12345678]) {
   assert.equal(recorded, 1, 'supporting horns answer the head breath');
   response.funkKeysGain = 0;
   Engine.prototype.stab.call(response, 0, 0.6);
-  assert(Math.abs(keyLevels[0] / keyLevels[1] - 10 ** (5 / 20)) < 1e-12, 'keys receive the head mix lift');
+  assert(Math.abs(keyLevels[0] / keyLevels[1] - 10 ** (-13 / 20)) < 1e-12, 'keys receive the head mix fader');
   assert.equal(hornLevels[0], hornLevels[1], 'keys-only fader never boosts the horn response');
   response.rec = () => null;
   Engine.prototype.stab.call(response, 0, 0.6);
@@ -323,7 +356,7 @@ for (const seed of [0, 42, 77, 12345, 1e9]) {
   for (const id of ['kick', 'acid', 'guitar']) assert(within(id, 0, 2).length, `${id}: rhythm section opens the song`);
   assert(within('hook', 4, 6).length, 'head phrase A enters at bar four');
   assert(within('stab', 32, 36).every((n) => n.v === 0.35) && within('stab', 36, 38).some((n) => n.v === 0.48), 'keys retain the written lay-back while their fader supports the second chorus');
-  for (const [from, to, db] of [[4, 16, 5], [16, 32, 6.3], [32, 36, 6.8], [36, 48, 6.3]]) {
+  for (const [from, to, db] of [[4, 16, -13], [16, 32, -5], [32, 36, -4.5], [36, 48, -5]]) {
     const levels = faders.filter((n) => step(n) >= from * 16 && step(n) < to * 16);
     assert(levels.length && levels.every((n) => n.db === db), 'head, solo and lay-back use keys-only faders');
   }

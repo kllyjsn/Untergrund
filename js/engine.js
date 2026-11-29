@@ -409,6 +409,15 @@ export function stabPitches(e) {
       return { root: notes[0], vo, iv: notes.map((n) => n - notes[0]), dur: e.bossaComp.dur };
     }
     let notes = pedal ? [48 + ((e.state.key + h.r) % 12 + 12) % 12] : jazzVoicing(h, e.state.key, jazz);
+    if (jazz === 'jazzfunk') {
+      while (notes[0] < 72) {
+        const raised = notes[0] + 12, fits = raised <= 79 && !notes.slice(1).some((n) => Math.abs(n - raised) < 2);
+        if (!fits && notes.length <= 2 && notes[0] >= 64) break;
+        notes.shift();
+        if (fits) notes.push(raised);
+        notes.sort((a, b) => a - b);
+      }
+    }
     if (jazz === 'bossa' && e.step % 8 === 0) {
       const thumb = 48 + ((e.state.key + h.r + (e.step % 16 === 8 ? 7 : 0)) % 12 + 12) % 12;
       notes = BOSSA_BATIDA[Math.floor(e.step / 16) % 2].includes(e.step % 16) ? [...new Set([thumb, ...notes])].sort((a, b) => a - b) : [thumb];
@@ -2456,7 +2465,7 @@ export class Engine {
     const requested = iv.map((n) => root + n);
     if (!requested.length || requested.some((n) => !Number.isFinite(n)) || !Number.isFinite(v) || v <= 0) return true;
     const style = jazzStyle(this.state, this.playingPattern) ?? this.playbackStyle, funk = style === 'jazzfunk';
-    const notes = p.rhodesLine ? requested : style === 'lofihiphop' ? rhodesLoFiVoicing(requested) : style === 'rnb' ? rhodesRnBVoicing(requested) : rhodesVoicing(requested);
+    const notes = p.rhodesLine ? requested : funk ? requested : style === 'lofihiphop' ? rhodesLoFiVoicing(requested) : style === 'rnb' ? rhodesRnBVoicing(requested) : rhodesVoicing(requested);
     if (notes === null) return false;
     if (!notes.length) return true;
     if (funk && !this.rhodesOutput) this.applyOutputTrim?.(false, t);
