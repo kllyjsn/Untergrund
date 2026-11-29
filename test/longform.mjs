@@ -7,7 +7,7 @@ import { STYLES, SONG_STYLES, songPlan, sanitize, freshSong, refreshSong } from 
 import { Recorder } from '../js/midi.js';
 import { realize, validateSpec, localSpec } from '../js/song-spec.js';
 import { planSections, formChain, formSeconds, developSong, developFinalDrop, finalPeak, writePeak, LENGTHS, MAX_SONG_BARS } from '../js/longform.js';
-import { patternAt } from '../js/scope.js';
+import { editGridStep, gridSteps, patternAt, setTake } from '../js/scope.js';
 import { Sequencer } from '../js/engine.js';
 import { isJazz } from '../js/jazz.js';
 import { buildSong, playSong, scoreSong, aggregateComposition, compositionRegressions, peakDevices, SEEDS, loopStyles, runComposition } from '../scripts/composition.mjs';
@@ -67,6 +67,29 @@ const hitsPerBar = (log, from, bars) => log.filter((L) => L.k === 'trigger' && L
   verse.steps.stab[chord] = 0;
   assert.equal(patternAt(intro, 0).steps.stab[chord], 1, 'editing the verse does not rewrite the opening comp');
   assert.equal(patternAt(fill, pickupBar).steps.stab[chord], 1, 'editing the verse does not rewrite the pickup comp');
+}
+
+{
+  const song = sanitize(freshSong('neosoul', 960733779));
+  const [intro, , , fill] = song.patterns, pickup = song.chain.indexOf('D');
+  assert.equal(gridSteps(intro, 'snare', true)[4], 1);
+  assert.equal(gridSteps(intro, 'snare', false)[4], 0);
+  const scoped = patternAt(intro, 1);
+  const snare = [...scoped.steps.snare]; snare[4] = 2;
+  setTake(intro, 1, { ...scoped, steps: { ...scoped.steps, snare } });
+  editGridStep(intro, 'snare', 4, 0);
+  assert.equal(patternAt(intro, 0).steps.snare[4], 0);
+  assert.equal(patternAt(intro, 1).steps.snare[4], 2, 'an explicitly scoped edit still wins');
+  assert.equal(patternAt(intro, 2).steps.snare[4], 0);
+  const chord = gridSteps(intro, 'stab', true).findIndex(Boolean);
+  editGridStep(intro, 'stab', chord, 0);
+  assert.equal(patternAt(intro, 0).steps.stab[chord], 0);
+  assert.equal(patternAt(fill, pickup).steps.stab[chord], 1, 'editing A does not rewrite D');
+  editGridStep(fill, 'snare', 15, 0);
+  assert.equal(patternAt(fill, pickup).steps.snare[15], 0);
+  const note = { mode: 'on', val: true };
+  editGridStep(fill, 'acid', 2, note);
+  assert.equal(patternAt(fill, pickup).steps.acid[2].on, true);
 }
 
 {

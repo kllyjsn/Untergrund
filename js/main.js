@@ -5,6 +5,7 @@ import { createListens, songFingerprint, promptHash, promptText, generationSetti
 import { TRACKS, TRACK_IDS, TRACK_BY_ID, MIX_PARAMS, MASTER_PARAMS, KEYS, SCALES, PATTERN_NAMES, STEPS, formatValue, VOICE_HIDDEN } from './params.js';
 import { Engine, Sequencer, parseChain } from './engine.js';
 import { setChain } from './chain.js';
+import { editGridStep, gridSteps } from './scope.js';
 import { defaultState, generate, mutate, arrangement, songChain, applySongPlan, songFeel, songScale, applyOverrides, clone, save, load, sanitize, STYLES, MAJOR_STYLES, emptyPattern, emptyAcidStep, fitLyrics, refreshSong } from './state.js';
 import { renderBars, bufferToWav } from './render.js';
 import { exportButtons } from './export-ui.js';
@@ -2617,7 +2618,7 @@ function stepKeys(e) {
 }
 
 function stepTarget(id, i, e) {
-  const cur = pat().steps[id][i];
+  const cur = gridSteps(pat(), id, state.chainOn)[i];
   const alt = e.shiftKey || e.button === 2;
   if (id === 'acid') {
     if (e.altKey) return { mode: 's', val: !(cur.on && cur.s) };
@@ -2642,13 +2643,8 @@ function toggleTrackFlag(key, id) {
 }
 
 function applyStep(id, i, target) {
-  const s = pat().steps[id];
-  if (id === 'acid') {
-    const st = s[i];
-    if (target.mode === 'on') st.on = target.val;
-    else { st[target.mode] = target.val; if (target.val) st.on = true; }
-    renderRoll();
-  } else s[i] = target;
+  editGridStep(pat(), id, i, target);
+  if (id === 'acid') renderRoll();
   reviseRoomHits(id, state.current);
   renderRow(id); renderPatterns(); persist();
 }
@@ -2669,8 +2665,9 @@ function renderRow(id) {
   r.l.setAttribute('aria-pressed', String(!!state.locks[id]));
   if (id === selected && ui.edMs) for (const [k, key] of [['m', 'mutes'], ['s', 'solos'], ['l', 'locks']]) { ui.edMs[k].classList.toggle('on', !!state[key][id]); ui.edMs[k].setAttribute('aria-pressed', String(!!state[key][id])); }
   const name = TRACK_BY_ID[id].name;
+  const steps = gridSteps(p, id, state.chainOn);
   r.cells.forEach((c, i) => {
-    const v = p.steps[id][i];
+    const v = steps[i];
     const out = i >= len;
     c.classList.toggle('out', out);
     let on, words;
@@ -2702,7 +2699,7 @@ function setPlayhead(ev) {
     if (prev != null && prev !== i) r.cells[prev]?.classList.remove('ph');
     if (i >= 0) {
       r.cells[i].classList.add('ph');
-      const v = p.steps[id][i];
+      const v = gridSteps(p, id, state.chainOn)[i];
       if ((id === 'acid' ? v.on : v) && trackActive(id) && ev.pat === state.current) {
         r.name.classList.remove('hit'); void r.name.offsetWidth; r.name.classList.add('hit');
       }
