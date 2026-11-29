@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { analyze, listensFrom, parseShape, sectionAt, compare, perArm, proposeExperiment, toMarkdown, METRICS } from '../api/_lib/improve.js';
+import { tasteReport, toMarkdown as tasteMarkdown } from '../api/_lib/taste.js';
 
 // Deterministic pseudo-random so the fixture is the same every run.
 let seed = 7;
@@ -195,6 +196,72 @@ assert.equal(analyze([]).totals.listens, 0);
   assert.ok('no_feeling' in fr.totals.reasons);
   const nf = proposeExperiment({ id: 'reason:pop:no_feeling', type: 'reason', reason: 'no_feeling', scope: { style: 'pop' }, metric: 'down', rate: 0.5, comparable: 0.25, direction: 'problem', n: 40 });
   assert.equal(nf.lever, 'feel', '"Didn\'t feel anything" points at the feeling');
+}
+
+{
+  const g1 = { bpm: 120, key: 0, scale: 'minor', swing: 0 };
+  const g2 = { bpm: 140, key: 9, scale: 'major', swing: 0.4 };
+  const withGen = (signals, gen, replay = false) =>
+    [{ ...signals[0], gen }, ...(replay ? [{ ...signals[0], kind: 'replay' }] : []), ...signals.slice(1)];
+  const fx = [
+    ...withGen(listen({ lid: 'taste1', love: true, bars: 32, feel: 'tender' }), g1),
+    ...withGen(listen({ lid: 'taste2', outcome: 'skip', end: 2, bars: 16, arr: 'aabb', down: true, why: 'boring', src: 'crate' }), g2, true),
+    ...withGen(listen({ lid: 'taste3', keep: true, bars: 32 }), g1),
+    ...withGen(listen({ lid: 'taste4', outcome: 'skip', end: 1 }), g2),
+    ...listen({ lid: 'taste5', style: 'house', outcome: 'skip', end: 1, bars: 0, arr: '' }),
+    ...listen({ lid: 'taste6', outcome: 'partial' }),
+  ];
+  const rows = listensFrom(fx);
+  assert.deepEqual(rows[0].gen, g1);
+  const report = tasteReport(rows, { minListens: 2 }), [acid, house] = report.genres;
+  assert.equal(acid.style, 'acid');
+  assert.equal(acid.listens, 5);
+  assert.deepEqual(acid.rates, { love: 0.2, replay: 0.2, complete: 0.4, skip: 0.4, down: 0.2 });
+  assert.deepEqual([acid.liked.count, acid.skipped.count, acid.delta.count], [3, 2, 1], 'replayed then skipped belongs to both groups; partial alone to neither');
+  assert.deepEqual(acid.liked.medians, { bpm: 120, swing: 0, sections: 3, bars: 32 });
+  assert.deepEqual(acid.skipped.medians, { bpm: 140, swing: 0.4, sections: 2.5, bars: 24 });
+  assert.deepEqual(acid.delta.medians, { bpm: -20, swing: -0.4, sections: 0.5, bars: 8 });
+  assert.deepEqual(acid.liked.mix.key, [{ value: 'C', count: 2 }, { value: 'A', count: 1 }]);
+  assert.deepEqual(acid.delta.mix.scale, [{ value: 'major', pp: -66.67 }, { value: 'minor', pp: 66.67 }]);
+  assert.deepEqual(acid.skipped.mix.reasons, [{ value: 'boring', count: 1 }]);
+  assert.deepEqual(acid.liked.mix.feel, [{ value: 'tender', count: 1 }]);
+  assert.equal(acid.liked.mix.src[0].value, 'generate');
+  assert.match(acid.hint, /^Lean toward 120 BPM/);
+  assert.equal(tasteReport(rows, { minListens: 3 }).genres[0].hint, null);
+  assert.equal(house.hint, null);
+  assert.equal(house.skipped.medians.swing, null, 'missing generation settings do not become zero');
+  assert.deepEqual(house.skipped.mix.key, []);
+  assert.deepEqual(tasteReport([]).genres, []);
+  assert.match(tasteMarkdown(report), /\| Median BPM \| 120 \| 140 \| -20 \|/);
+  assert.match(tasteMarkdown(tasteReport([])), /No genre listens/);
+  console.log('taste report passed');
+}
+
+{
+  const signal = (lis, lid, fp, kind, t, extra = {}) => ({ lis, lid, fp, kind, t, style: 'acid', ...extra });
+  const a = 'reaction-a', b = 'reaction-b', otherSong = 'reaction-c', otherListener = 'reaction-d', down = 'reaction-e';
+  const signals = [
+    signal(b, 'lid1', 'fp1', 'unlove', 12),
+    signal(a, 'lid1', 'fp1', 'start', 1),
+    signal(a, 'lid1', 'fp1', 'love', 4),
+    signal(a, 'lid1', 'fp1', 'complete', 5),
+    signal(b, 'lid1', 'fp1', 'start', 10),
+    signal(b, 'lid1', 'fp1', 'partial', 11),
+    signal(otherSong, 'lid1', 'fp2', 'love', 6),
+    signal(otherListener, 'lid2', 'fp1', 'love', 7),
+    signal(down, 'lid1', 'fp1', 'down', 20),
+    signal(down, 'lid1', 'fp1', 'why', 21, { why: 'boring' }),
+  ];
+  const read = (s) => tasteReport(listensFrom(s, { reconcileReactions: true })).genres[0];
+  const undone = read(signals.slice(0, -2));
+  assert.deepEqual([undone.listens, undone.liked.count, undone.rates.love], [4, 2, 0.5], 'later unlove clears earlier love for the same listener and song only');
+  const downed = read(signals);
+  assert.equal(downed.skipped.count, 3, 'the latest down applies to all listens of that song by that listener');
+  assert.deepEqual(downed.skipped.mix.reasons, [{ value: 'boring', count: 3 }]);
+  const cleared = read([...signals, signal('reaction-f', 'lid1', 'fp1', 'undown', 22)]);
+  assert.equal(cleared.skipped.count, 0, 'an undo-only listen still clears the earlier down');
+  assert.equal(listensFrom(signals).find((l) => l.lis === a).love, true, 'the improvement engine keeps the original per-listen reaction');
+  console.log('taste reaction reconciliation passed');
 }
 
 if (process.argv.includes('--print')) console.log(toMarkdown(r));

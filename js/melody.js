@@ -46,7 +46,9 @@ export const SING_PROFILES = {
   // Folk: a story, many syllables, almost all steps.
   folk: { song: 1, k: [4, 6], art: 0.8, off: 0.3, six: 0.05, leap: 0.1, hi: 0 },
   // Country: twang, leaps of a fourth or more, and pickups into nearly every line.
-  country: { song: 1, k: [4, 5], art: 0.75, off: 0.35, six: 0.1, leap: 0.5, hi: 0, pk: 0.9, jump: 0.8, pks: [[-2], [-4, -2], [-3, -2], [-4, -3, -2]] },
+  // Lines say a few words on one note and step to the next (rep; zz: no verse seesaw between two neighbours), and the chorus
+  // can open on any chord tone (cs). The chorus pushes words an 8th ahead of beats 1 and 3 (push).
+  country: { song: 1, k: [4, 5], art: 0.75, off: 0.35, six: 0.1, leap: 0.5, hi: 0, pk: 0.9, jump: 0.8, pks: [[-2], [-4, -2], [-3, -2], [-4, -3, -2]], rep: 0.15, zz: 1.6, cs: [0, 2, 4, 5], push: 3.5 },
 };
 export const sings = (style) => !!SING_PROFILES[style];
 
@@ -109,7 +111,7 @@ function phrasePitches(r, P, rh, plan, ctAt, forced, opt = {}) {
     return peak + (end - peak) * ((x - peakAt) / (1 - peakAt || 1));
   };
   const leapCost = (1.4 - P.leap) * (opt.leapMul || 1);
-  const step = (a) => [0.7, 0, 0.45, 2.4 * leapCost, 3 * leapCost, 4 * leapCost][a] ?? 12;
+  const step = (a) => [P.rep ?? 0.7, 0, 0.45, 2.4 * leapCost, 3 * leapCost, 4 * leapCost][a] ?? 12;
   const D = hi - lo + 1, INF = 1e9;
   // cost[d][m]: best cost ending on degree lo+d whose last move was m-7.
   let cost = Array.from({ length: D }, () => Array(15).fill(INF)), back = [];
@@ -138,6 +140,7 @@ function phrasePitches(r, P, rh, plan, ctAt, forced, opt = {}) {
         if (opt.jump?.has(j) && mv >= 3) c -= opt.jumpBonus;
         if (Math.abs(last) >= 3 && !(Math.abs(mv) >= 1 && Math.abs(mv) <= 2 && Math.sign(mv) === -Math.sign(last))) c += 6;
         if (mv === 0 && last === 0) c += 1.5;
+        if (P.zz && opt.zz && mv && last && Math.abs(mv) <= 2 && Math.abs(last) <= 2 && Math.sign(mv) !== Math.sign(last)) c += P.zz;
         if (c < nc[d][mv + 7]) { nc[d][mv + 7] = c; bk[d][mv + 7] = [p, m]; }
       }
     }
@@ -149,6 +152,16 @@ function phrasePitches(r, P, rh, plan, ctAt, forced, opt = {}) {
   const out = Array(J);
   for (let j = J - 1, s = best; j >= 0; j--) { out[j] = lo + s[0]; if (j) s = back[j - 1][s[0]][s[1]]; }
   return out;
+}
+
+// A feeling's register and contour on a phrase plan: the range moves by `lift` scale steps (the cadence note
+// stays, snapped to the chord later) and the peak moves later or earlier by `arc`. A low feeling sings its verses
+// and bridge low but keeps the chorus at home, so the title still rises above the band.
+function shapePlan(P, plan, chorus) {
+  if (!P.lift && !P.arc) return;
+  const k = chorus ? Math.max(0, P.lift || 0) : P.lift || 0;
+  Object.assign(plan, { lo: plan.lo + k, hi: plan.hi + k, start: plan.start + k, peak: plan.peak + k, peakAt: Math.max(0.2, Math.min(0.85, plan.peakAt + (P.arc || 0))) });
+  plan.lo = Math.min(plan.lo, plan.end - 1);
 }
 
 // Write one part (hook, verse or bridge): phrases of 4 bars (or one 8-bar phrase) over an 8-bar cycle.
@@ -168,6 +181,7 @@ function writePart(r, P, kind, deg, chordTones, hookHead) {
       : kind === 'b'
         ? { lo: -3, hi: top + 3, start: pick(r, [-1, 0, 1]), peak: last ? top + 2 : top, peakAt: 0.65 + r() * 0.2, end: last ? 4 : 2 }
         : { lo: -3, hi: top + 2, start: pick(r, [2, 4]), peak: ph ? top + (r() < 0.5 ? 1 : 0) : top, peakAt: ph ? 0.55 + r() * 0.2 : 0.4 + r() * 0.2, end: last ? pick(r, [0, 0, 2]) : pick(r, [4, 1]) };
+    shapePlan(P, plan, kind === 'n');
     const ctAt = (s, d) => chordTones(Math.floor(mod(bar0 * 16 + s, MELODY_BARS * 16) / 16)).has(mod(semi(d), 12));
     // Strong-beat peaks and endings move to the nearest chord tone so the plan itself is singable.
     const snap = (d, s) => [0, 1, -1, 2, -2].map((x) => d + x).find((q) => ctAt(s, q)) ?? d;
@@ -229,6 +243,7 @@ function lineRhythm(r, P, chorus, stress, { last, down = false, six = false, fro
     if (j === f && down && p !== 0) c += 40;
     if (j === f && !down && p > 4) c += 1;
     if (s && P.off && !chorus && mod(p, 4) === 2) c -= P.off;
+    if (s && P.push && chorus && j !== f && j < L - 1 && mod(p, 8) === 6) c -= P.push;
     if (j === L - 1 && !last.includes(p)) return Infinity;
     return c + r() * 0.35;
   };
@@ -241,7 +256,9 @@ function lineRhythm(r, P, chorus, stress, { last, down = false, six = false, fro
       if (lc === INF) continue;
       for (let k = 0; k < i; k++) {
         if (cost[k] === INF) continue;
-        const c = cost[k] + lc + gapCost(pos[i] - pos[k], stress[j], chorus);
+        let c = cost[k] + lc + gapCost(pos[i] - pos[k], stress[j], chorus);
+        // A pushed word is held over the beat it anticipates.
+        if (P.push && chorus && stress[j - 1] && mod(pos[k], 8) === 6 && pos[i] - pos[k] < 6) c += P.push + 1;
         if (c < nc[i]) { nc[i] = c; bk[i] = k; }
       }
     }
@@ -306,11 +323,12 @@ function setPart(r, P, kind, deg, chordTones, words, sig, ceil = Infinity) {
       ? { lo: -2, hi: 6, start: pick(r, [0, 1, 2]), peak: pick(r, [2, 3, 4]), peakAt: 0.35 + r() * 0.25, end: last ? pick(r, [4, 1]) : pick(r, [2, 0]) }
       : kind === 'b'
         ? { lo: -2, hi: top + 3, start: pick(r, [-1, 0, 1]), peak: last ? top + 1 : top, peakAt: 0.65 + r() * 0.2, end: last ? 4 : 2 }
-        : { lo: -1, hi: top + 2, start: pick(r, [2, 4]), peak: last ? top + 1 : top, peakAt: 0.5, end: last ? 0 : pick(r, [4, 1]) };
+        : { lo: -1, hi: top + 2, start: pick(r, P.cs || [2, 4]), peak: last ? top + 1 : top, peakAt: 0.5, end: last ? 0 : pick(r, [4, 1]) };
+    shapePlan(P, plan, kind === 'n');
     const ctAt = (s, d) => chordTones(Math.floor(mod(bar0 * 16 + s, MELODY_BARS * 16) / 16)).has(mod(semi(d), 12));
     const snap = (d, s) => [0, 1, -1, 2, -2].map((x) => d + x).find((q) => ctAt(s, q)) ?? d;
     plan.end = snap(plan.end, at.at(-1));
-    const forced = {}, opt = { strong: stress, colour: chorus ? 0.25 : 0.15, leapMul: P.jump ? 1 : 1.6 };
+    const forced = {}, opt = { strong: stress, colour: chorus ? 0.25 : 0.15, leapMul: P.jump ? 1 : 1.6, zz: kind === 'v' };
     // Pickup genres leap up from the pickup onto the line's first downbeat (country's "and-a HOME").
     if (P.jump) { const fa = lines[ia].indexOf(1), fb = lines[ib].indexOf(1); opt.jump = new Set([fa, la + fb].filter((j) => j > 0 && j !== la)); opt.jumpBonus = P.jump * 8; }
     if (chorus && ph === 0) {
@@ -365,18 +383,22 @@ function setPart(r, P, kind, deg, chordTones, words, sig, ceil = Infinity) {
 
 // The whole melody for a song. `prog` is the main changes (one chord per bar), `alt` the bridge's.
 // `words` ({ n, v, b }: up to 4 lyric lines each) sets the parts to those lines; the song genres always text-set.
-export function writeMelody(r, style, scale, { prog, alt, chord = 0, words = null, gainScale = 1 } = {}) {
+// `shape` ({ reg, leap, arousal } from the song's feeling, js/feel.js) moves the register (semitones, as scale steps),
+// the leap appetite and the signature leap, and where phrases peak: an aroused line climbs late, a low one sighs early.
+export function writeMelody(r, style, scale, { prog, alt, chord = 0, words = null, gainScale = 1, shape = null } = {}) {
   const profile = SING_PROFILES[style];
   if (!profile) return null;
   if (profile.instrumental) return jazzMelody(style, Math.floor(r() * 0x7fffffff), prog);
-  const P = gainScale === 1 ? profile : { ...profile, gain: (profile.gain ?? 1) * gainScale };
+  const base = gainScale === 1 ? profile : { ...profile, gain: (profile.gain ?? 1) * gainScale };
+  const P = shape ? { ...base, leap: Math.max(0.05, Math.min(0.95, base.leap + (shape.leap - 0.45) * 0.6)), lift: Math.round(shape.reg / 1.7), arc: 0.08 * (shape.arousal || 0) } : base;
   const deg = scale.length >= 7 ? scale.slice(0, 7) : scale.slice(0, scale.length - 1);
   const tones = (pr) => (bar) => {
     const h = pr?.length ? pr[mod(bar, pr.length)] : { r: 0, c: chord };
     return new Set((CHORDS[h.c] || CHORDS[0]).iv.map((x) => mod(h.r + x, 12)));
   };
   if (P.song || words) {
-    const sig = P.jump && r() < P.jump ? pick(r, [4, 5]) : pick(r, [2, 3, 3, 4]);
+    const sigs = !shape ? [2, 3, 3, 4] : shape.leap > 0.55 ? [3, 4, 4, 5] : shape.leap < 0.35 ? [2, 2, 3, 3] : [2, 3, 3, 4];
+    const sig = P.jump && r() < P.jump ? pick(r, [4, 5]) : pick(r, sigs);
     const n = setPart(r, P, 'n', deg, tones(prog), words?.n, sig), title = n.notes.filter((x) => x[4] === 0).map((x) => x[2]);
     const v = setPart(r, P, 'v', deg, tones(prog), words?.v, sig, title.length ? Math.max(...title) : Infinity);
     const b = setPart(r, P, 'b', deg, tones(alt?.length ? alt : prog), words?.b, sig);
@@ -385,7 +407,7 @@ export function writeMelody(r, style, scale, { prog, alt, chord = 0, words = nul
   const n = writePart(r, P, 'n', deg, tones(prog), null);
   const v = writePart(r, P, 'v', deg, tones(prog), null);
   const b = writePart(r, P, 'b', deg, tones(alt?.length ? alt : prog), null);
-  return { bars: MELODY_BARS, n: n.notes, v: v.notes, b: b.notes, ...(SING_PROFILES[style].comp ? { c: 1 } : {}) };
+  return { bars: MELODY_BARS, n: n.notes, v: v.notes, b: b.notes, ...(base.comp ? { c: 1 } : {}) };
 }
 
 // The chorus's first two bars in the 32-step hook format, for code that only knows hook.s.

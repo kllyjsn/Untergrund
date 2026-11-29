@@ -2,9 +2,329 @@
 import assert from 'node:assert/strict';
 import { analyzeMix, analyzeStems, ending, stereo, spectrum, loudnessRange, kHops, shaper, crest, limiter } from '../js/audio-quality.js';
 import { analyzePerceptual, PERCEPTUAL_METRICS } from '../js/perceptual-audio.js';
-import { clipCurve, satCurve } from '../js/dsp.js';
+import { clipCurve, satCurve, peakGuardCurve } from '../js/dsp.js';
 import { baselineOf, compare, report } from '../scripts/audio-benchmark.mjs';
 import { withChrome } from './chrome.mjs';
+import { stringStopSections } from '../js/hiphop.js';
+import './render-determinism.mjs';
+
+const fallbackGuard = peakGuardCurve();
+assert.equal(fallbackGuard[5120], 0.5, 'fallback guard preserves the linear range');
+assert.ok(Math.abs(fallbackGuard.at(-1) - 10 ** (-2.6 / 20)) < 1e-7, 'fallback guard caps the shaped samples at −2.6 dBFS before reconstruction');
+console.log('Jazz-Funk fallback guard preserves quiet samples and adds 0.4 dB of sample-ceiling headroom');
+
+const finalPeakGuard = await withChrome((run) => run(`(async () => {
+  const { Engine } = await import('/js/engine.js');
+  const { song } = await import('/test/audio-quality-page.js');
+  const { dbtp, samplePeakDb } = await import('/js/loudness.js');
+  const fs = 48000, len = fs / 2;
+  async function render(style, level) {
+    const ctx = new OfflineAudioContext(2, len, fs), e = new Engine(ctx, song(style, 42), { realtime: false });
+    await e.outputReady;
+    if (!e.finalPeakLimiter) throw Error('Final peak meter worklet did not load');
+    const source = ctx.createBufferSource(), buffer = ctx.createBuffer(2, len, fs);
+    for (let c = 0; c < 2; c++) {
+      const ch = buffer.getChannelData(c);
+      for (let i = 1000; i < 10000; i++) ch[i] = 0.2 * Math.sin(i * 2 * Math.PI * 500 / fs + c);
+      for (let i = 13000; i < 20000; i++) ch[i] = 0.89 * Math.sin(i * Math.PI / 2 + Math.PI / 4) * Math.min(1, (i-13000)/500, (20000-i)/500) / (c+1);
+    }
+    e.outputGain.gain.value = level;
+    source.buffer = buffer; source.connect(e.outputGain); source.start();
+    const out = await ctx.startRendering();
+    return [0, 1].map(c => [out.getChannelData(c), buffer.getChannelData(c)]);
+  }
+  const dry = await render('trap', 1);
+  if (dry.some(([out, input]) => out.some((v, i) => v !== input[i]))) throw Error('Final limiter changed non-Jazz-Funk PCM');
+  const boosted = await render('jazzfunk', 10 ** (1/20)), ch = boosted.map(([out]) => out);
+  const raw = dry.map(([, input]) => input.map(v => v * 10 ** (1/20)));
+  if (samplePeakDb(raw) >= -1.3 || dbtp(raw) < -0.2) throw Error('Fixture must have an intersample-only over');
+  const peak = dbtp(ch);
+  if (peak > -1.05 || peak < -2) throw Error('Post-gain intersample limiting: ' + peak);
+  const quiet = (a) => a.subarray(4000, 9000).reduce((s, x) => s + x*x, 0);
+  const gain = 10 * Math.log10(quiet(ch[0]) / quiet(raw[0]));
+  if (Math.abs(gain) > 0.03) throw Error('Final limiter changed quiet gain: ' + gain);
+  return true;
+})()`));
+if (finalPeakGuard) console.log('Jazz-Funk final limiter: transparent quiet gain, intersample peak after boost, and exact Trap bypass passed');
+
+const midiPeakLatency = await withChrome(run => run(`(async () => {
+  const { Engine } = await import('/js/engine.js');
+  const { song } = await import('/test/audio-quality-page.js');
+  const fs = 48000, ctx = new OfflineAudioContext(2, 4096, fs);
+  for (const [style, room] of [['trap', false], ['boombap', true]]) {
+    const dry = new OfflineAudioContext(2, 4096, fs);
+    const e = new Engine(dry, song(style, 42), { destination: room ? dry.destination : null });
+    await e.outputReady;
+    if (!e.finalPeakLimiter || e.finalPeakLatency !== 0) throw Error(style + ' must use zero-lookahead bypass');
+    const source = dry.createBufferSource(), start = 512;
+    source.buffer = dry.createBuffer(1, 1024, fs);
+    source.buffer.getChannelData(0)[0] = 0.5;
+    e.outputGain.gain.value = 1;
+    source.connect(e.outputGain);
+    source.start(start / fs);
+    const pcm = (await dry.startRendering()).getChannelData(0);
+    if (pcm.indexOf(0.5) !== start) throw Error(style + ' audio is late');
+  }
+  const e = new Engine(ctx, song('jazzfunk', 42));
+  if (e.finalPeakLatency !== 0) throw Error('Delay reported before the worklet loads');
+  await e.outputReady;
+  Object.defineProperties(ctx, { baseLatency: { value: 0.01 }, outputLatency: { value: 0.01 } });
+  const graphDelay = 152 / fs;
+  if (Math.abs(e.syncLatency - (0.02 + graphDelay)) > 1e-9 ||
+      Math.abs(e.audibleTime(1) - (0.98 - graphDelay)) > 1e-9)
+    throw Error('Sync latency omitted the actual lookahead');
+  const input = new EventTarget(), sent = [], aligned = [];
+  input.name = 'External clock';
+  const output = { name: 'Clock output', send: (bytes, time) => sent.push([bytes[0], time]) };
+  Object.defineProperty(navigator, 'requestMIDIAccess', { value: async () => ({
+    inputs: new Map([[0, input]]), outputs: new Map([[0, output]]),
+  }) });
+  Object.defineProperty(navigator.permissions, 'query', { value: async () => ({ state: 'granted' }) });
+  localStorage.setItem('untergrund.midi', '1');
+  localStorage.setItem('untergrund.midi.clock', JSON.stringify({ follow: input.name, out: output.name }));
+  const { initMidi, midiClockStart, midiClockStep } = await import('/js/midi-studio.js');
+  initMidi({ latency: () => e.syncLatency, graphLatency: () => e.finalPeakLatency, play() {}, align: (_, at) => aligned.push(at) });
+  await new Promise(r => setTimeout(r, 0));
+  Date.now = () => 8000;
+  Object.defineProperty(performance, 'now', { value: () => 1000 });
+  ctx.getOutputTimestamp = () => ({ contextTime: 1, performanceTime: 2000 });
+  if (Math.abs(e.audibleTime(1.1) - (1 - graphDelay)) > 1e-9)
+    throw Error('Output timestamp omitted the actual lookahead');
+  midiClockStart(ctx, 0, 2);
+  midiClockStep(ctx, 0, 2, 0.125);
+  for (const byte of [0xfa, 0xf8]) {
+    const event = new Event('midimessage');
+    Object.defineProperties(event, { data: { value: [byte] }, timeStamp: { value: 2000 } });
+    input.dispatchEvent(event);
+  }
+  const source = ctx.createBufferSource(), start = 512;
+  source.buffer = ctx.createBuffer(1, 1024, fs);
+  source.buffer.getChannelData(0)[0] = 0.5;
+  e.outputGain.gain.value = 1;
+  source.connect(e.outputGain);
+  source.start(start / fs);
+  const pcm = (await ctx.startRendering()).getChannelData(0);
+  const frames = pcm.indexOf(0.5) - start, ms = 1000 * frames / fs;
+  if (frames !== 152) throw Error('Expected live Jazz-Funk lookahead of 152 frames, got ' + frames);
+  if (sent[0]?.[0] !== 0xfa || sent[1]?.[0] !== 0xf8 ||
+      Math.abs(sent[0][1] - (2999 + ms)) > 1e-9 || Math.abs(sent[1][1] - (3000 + ms)) > 1e-9)
+    throw Error('MIDI Start and Tick precede live audio: ' + JSON.stringify({ frames, sent }));
+  if (aligned.length !== 1 || Math.abs(aligned[0] - (9000 - 20 - ms)) > 1e-9)
+    throw Error('MIDI clock follow omitted the live lookahead');
+  return true;
+})()`));
+if (midiPeakLatency) console.log('Live Trap and Room Boom Bap add zero delay; MIDI and sync account for Jazz-Funk lookahead only');
+
+const fixedRoomLatency = await withChrome(run => run(`(async () => {
+  const { Engine } = await import('/js/engine.js');
+  const { song } = await import('/test/audio-quality-page.js');
+  const ctx = new OfflineAudioContext(2, 4096, 48000), state = song('jazzfunk', 42);
+  const options = { destination: ctx.destination, fixedPeakLatency: true };
+  const add = ctx.audioWorklet.addModule.bind(ctx.audioWorklet);
+  let release;
+  const gate = new Promise(r => { release = r; });
+  ctx.audioWorklet.addModule = url => gate.then(() => add(url));
+  const warming = new Engine(ctx, state);
+  const cold = new Engine(ctx, state, options);
+  if (cold.finalPeakLatency !== 0) throw Error('A cold deck must schedule against the fallback');
+  release();
+  await warming.outputReady;
+  if (!warming.finalPeakLimiter || cold.finalPeakLimiter || cold.finalPeakLatency !== 0)
+    throw Error('Pending worklet must not change the latency of a queued deck');
+  const warm = new Engine(ctx, state, options);
+  if (!warm.finalPeakLimiter || warm.finalPeakLatency !== 152 / 48000)
+    throw Error('A fresh deck must expose the ready worklet delay before scheduling');
+  return true;
+})()`));
+if (fixedRoomLatency) console.log('Queued Room decks fix their latency before the first downbeat is scheduled');
+
+const roomLimiterRetired = await withChrome(run => run(`(async () => {
+  const { Engine } = await import('/js/engine.js');
+  const { song } = await import('/test/audio-quality-page.js');
+  const fs = 48000, ctx = new OfflineAudioContext(2, fs / 3, fs), sources = [];
+  const create = ctx.createConstantSource.bind(ctx);
+  ctx.createConstantSource = () => {
+    const node = create();
+    sources.push(node);
+    return node;
+  };
+  const options = { destination: ctx.destination, trackQueuedNotes: true };
+  let e = new Engine(ctx, song('trap', 42), options);
+  const retired = [];
+  for (const [at, style] of [[0.08, 'jazzfunk'], [0.16, 'trap']]) {
+    await e.outputReady;
+    const limiter = e.finalPeakLimiter, source = sources.find(s => s.offset === e.peakEnable);
+    if (!limiter || !source) throw Error('Room peak stage missing');
+    const ended = new Promise(resolve => source.addEventListener('ended', resolve, { once: true }));
+    const messages = [], post = limiter.port.postMessage.bind(limiter.port);
+    limiter.port.postMessage = data => { messages.push(data); post(data); };
+    retired.push({ e, ended, messages });
+    e.fadeRoomTail(at);
+    e = new Engine(ctx, song(style, 42), options);
+  }
+  await e.outputReady;
+  await ctx.startRendering();
+  await Promise.race([
+    Promise.all(retired.map(r => r.ended)),
+    new Promise((_, reject) => setTimeout(() => reject(Error('Room limiter source never ended')), 1000)),
+  ]);
+  if (retired.some(r => r.e.finalPeakLimiter || !r.messages.includes('retire')) || !e.finalPeakLimiter)
+    throw Error('Room did not retire exactly the outgoing limiter nodes');
+  return true;
+})()`));
+if (roomLimiterRetired) console.log('Room handoffs retire both outgoing peak limiter nodes and control sources');
+
+const mixedLimiterAligned = await withChrome(run => run(`(async () => {
+  const { Engine } = await import('/js/engine.js');
+  const { song } = await import('/test/audio-quality-page.js');
+  const fs = 48000, len = fs / 2, delay = Math.ceil(fs * 0.003) + 8;
+  const ctx = new OfflineAudioContext(2, len, fs), state = song('jazzfunk', 42);
+  const funk = state.patterns.find(p => p.jazz?.style === 'jazzfunk'), other = song('trap', 42).patterns[0];
+  state.patterns = [other, funk];
+  state.current = 0;
+  const e = new Engine(ctx, state, { realtime: false });
+  await e.outputReady;
+  if (!e.finalPeakLimiter) throw Error('Mixed peak stage missing');
+  for (const [pattern, at] of [[funk, 0.1], [other, 0.25]]) {
+    e.playingPattern = pattern;
+    e.applyOutputTrim(false, at);
+  }
+  const source = ctx.createBufferSource(), pcm = source.buffer = ctx.createBuffer(1, len, fs);
+  const input = pcm.getChannelData(0);
+  for (let i = 0; i < len; i++) input[i] = 0.2 * Math.cos(i * Math.PI / delay);
+  source.connect(e.finalPeakLimiter);
+  source.start();
+  const out = (await ctx.startRendering()).getChannelData(0);
+  if (out.subarray(delay).some((v, i) => v !== input[i]))
+    throw Error('Dry and limited paths do not emit the same sample on a quiet transition');
+  return true;
+})()`));
+if (mixedLimiterAligned) console.log('Jazz-Funk entry and exit preserve a sustained tone at unity gain');
+
+const liveHandoffFixedTaps = await withChrome(run => run(`(async () => {
+  const { Engine, Sequencer, parseChain } = await import('/js/engine.js');
+  const { finalPeakLookaheadFrames } = await import('/js/peak-limiter.js');
+  const { song } = await import('/test/audio-quality-page.js');
+  const fs = 48000, len = fs / 4, delay = finalPeakLookaheadFrames(fs);
+  const ctx = new OfflineAudioContext(2, len, fs), state = song('trap', 42);
+  const e = new Engine(ctx, state), source = ctx.createBufferSource();
+  await e.outputReady;
+  e.outputGain.disconnect(e.finalPeakLimiter);
+  const seq = new Sequencer(e, state);
+  seq.tick(0, 0.01);
+  const enter = 3840, exit = 7680;
+  for (const [style, frame] of [['jazzfunk', enter], ['trap', exit]]) {
+    Object.assign(state, song(style, 42));
+    state.current = parseChain(state.chain)[0] ?? state.current;
+    Object.assign(seq, { origin: style === 'jazzfunk' ? 16 : 32, chainPos: 0, cur: state.current, queued: null });
+    e.handoffIn(frame / fs);
+    seq.tick(seq.origin, frame / fs);
+  }
+  source.buffer = ctx.createBuffer(1, len, fs);
+  const input = source.buffer.getChannelData(0);
+  for (let i = 0; i < len; i++) input[i] = 0.2 * Math.sin(i * 2 * Math.PI * 1000 / fs);
+  source.connect(e.finalPeakLimiter);
+  source.start();
+  const out = (await ctx.startRendering()).getChannelData(0);
+  for (let i = delay; i < len; i++) {
+    const blend = Math.max(0, Math.min(1, (i - enter + 1) / delay, 1 - (i - exit + 1) / delay));
+    const angle = blend * Math.PI / 2;
+    const expect = input[i] * Math.cos(angle) + input[i - delay] * Math.sin(angle);
+    if (Math.abs(out[i] - expect) > 1e-7)
+      throw Error('Live handoff does not blend fixed-rate taps at frame ' + i + ': ' + out[i] + ' vs ' + expect);
+  }
+  return true;
+})()`));
+if (liveHandoffFixedTaps) console.log('Live Jazz-Funk handoffs use an equal-power crossfade of fixed-rate taps');
+
+for (const args of [[48000, 0, 4220], [48000, 4220, 1790], [8000, 1790, 4220], [NaN, 1790, 4220], [Infinity, 1790, 4220], [48000, 1790, 4220, 0], [48000, 1790, 4220, -16], [48000, 1790, 4220, NaN]]) {
+  assert.throws(() => stringStopSections(...args), RangeError);
+}
+const stringsStop = await withChrome((run) => run(`(async () => {
+  const { HIPHOP, stringStopSections } = await import('/js/hiphop.js');
+  const { Engine } = await import('/js/engine.js');
+  const { defaultState, STYLES } = await import('/js/state.js');
+  const { withStableAudioSums } = await import('/test/stable-audio-sums.js');
+  const edges = HIPHOP.gfunk.strStop;
+  for (const fs of [22050, 44100, 48000, 96000, 192000]) {
+    const ctx = new OfflineAudioContext(1, fs, fs), frequencies = Float32Array.from({ length: 7981 }, (_, i) => i + 20);
+    const gain = new Float64Array(frequencies.length), phase = new Float32Array(frequencies.length), magnitude = new Float32Array(frequencies.length);
+    const sections = stringStopSections(fs, ...edges);
+    for (const [b, a] of sections) {
+      ctx.createIIRFilter(b, a).getFrequencyResponse(frequencies, magnitude, phase);
+      gain.forEach((v, i) => { gain[i] = v + 20 * Math.log10(magnitude[i]); });
+    }
+    for (let hz = 800; hz <= 1700; hz++) if (gain[hz - 20] < -1.5 || gain[hz - 20] > 0.001) throw Error('Strings body response at ' + fs);
+    if ([...gain].some(v => !Number.isFinite(v) || v > 0.001 || v < -16.001)) throw Error('Strings stop-band boost, excessive depth or invalid response');
+    if (Math.min(...gain.slice(1980, 3981)) > -15.9) throw Error('Strings stop band did not reach its depth cap');
+    const old = new Float64Array(frequencies.length);
+    for (const [frequency, Q, db] of [[2200, 1, -6], [3000, .6, -12]]) {
+      const bell = ctx.createBiquadFilter(); bell.type = 'peaking'; bell.frequency.value = frequency; bell.Q.value = Q; bell.gain.value = db;
+      bell.getFrequencyResponse(frequencies, magnitude, phase);
+      old.forEach((v, i) => { old[i] = v + 20 * Math.log10(magnitude[i]); });
+    }
+    for (let hz = 5000; hz <= 8000; hz++) if (gain[hz - 20] < old[hz - 20] - .001) throw Error('Strings air response at ' + fs);
+    const source = ctx.createBufferSource(); source.buffer = ctx.createBuffer(1, fs, fs); source.buffer.getChannelData(0)[0] = 1;
+    let node = source;
+    for (const [b, a] of sections) node = node.connect(ctx.createIIRFilter(b, a));
+    node.connect(ctx.destination); source.start();
+    if ([...(await ctx.startRendering()).getChannelData(0)].some(v => !Number.isFinite(v))) throw Error('Unstable strings impulse at ' + fs);
+  }
+  const ctx = new OfflineAudioContext(1, 1024, 48000), state = defaultState(), engine = new Engine(ctx, state, { realtime: false });
+  let fx;
+  engine.playBuf = (...args) => { fx = args[6]; };
+  for (const style of Object.keys(STYLES)) for (const kind of ['str', 'piano', null]) {
+    state.artist = { style };
+    engine.recordedNote([[60, {}]], .05, .8, 60, .5, ctx.destination, 0, kind);
+    if (Boolean(fx.stop) !== (style === 'gfunk' && kind === 'str')) throw Error('Strings stop-band scope: ' + style + '/' + kind);
+  }
+  async function pcm(stop, silent = false) {
+    return withStableAudioSums(async () => {
+      const ctx = new OfflineAudioContext(1, 8192, 48000), e = new Engine(ctx, defaultState(), { realtime: false }); e.out.disconnect();
+      const buffer = ctx.createBuffer(1, 8192, 48000);
+      if (!silent) buffer.getChannelData(0)[0] = .25;
+      e.playBuf(buffer, 0, 1, ctx.destination, 1, 0, { stop });
+      return [...(await ctx.startRendering()).getChannelData(0)];
+    });
+  }
+  const plain = await pcm(), empty = await pcm(null), filtered = await pcm(edges), silent = await pcm(edges, true);
+  if (plain.some((v, i) => v !== empty[i])) throw Error('Empty stop band changed PCM');
+  if (!filtered.some((v, i) => Math.abs(v - plain[i]) > 1e-4)) throw Error('Strings stop band did not process PCM');
+  if (silent.some(v => v !== 0)) throw Error('Strings stop band changed silence');
+  return true;
+})()`));
+if (stringsStop) console.log('G-Funk strings stop band: 16 dB cap without boosts, body/air at 22.05–192 kHz, finite impulses, genre/instrument scope, empty and silent PCM passed');
+
+const velvetWhistle = await withChrome((run) => run(`(async () => {
+  const { Engine, paletteColor } = await import('/js/engine.js');
+  const { song } = await import('/test/audio-quality-page.js');
+  const s = song('deephouse', 42), ctx = new OfflineAudioContext(2, 48000, 48000);
+  const engine = new Engine(ctx, s, { realtime: false }), out = ctx.createGain(), filters = [];
+  const filter = engine.filter;
+  engine.filter = function (...args) { const f = filter.apply(this, args); filters.push(f); return f; };
+  engine.paletteChord(0, 0.5, [], 60, s.params.stab, out, paletteColor(s));
+  const empty = filters.length === 0;
+  const input = engine.paletteWhistleOut(out), cached = input === engine.paletteWhistleOut(out);
+  const frequencies = new Float32Array([1000, 2000, 2600, 2640, 2750, 2800, 2965, 3000, 4000, 6000]);
+  const db = new Float32Array(frequencies.length);
+  for (const f of filters) {
+    const mag = new Float32Array(frequencies.length), phase = new Float32Array(frequencies.length);
+    f.getFrequencyResponse(frequencies, mag, phase);
+    mag.forEach((x, i) => db[i] += 20 * Math.log10(x));
+  }
+  engine.replay808Style = 'dnb';
+  const foreign = engine.paletteWhistleOut(out) === out;
+  s.artist.style = 'dnb'; engine.replay808Style = 'deephouse';
+  const replay = engine.paletteWhistleOut(out) === input;
+  return { empty, cached, foreign, replay, db: Array.from(db) };
+})()`));
+if (velvetWhistle) {
+  assert(velvetWhistle.empty && velvetWhistle.cached, 'empty chords allocate nothing; notes share the whistle filter');
+  assert(velvetWhistle.foreign && velvetWhistle.replay, 'whistle suppression follows playback style, not listener style');
+  assert(velvetWhistle.db.slice(2, 8).every(db => db < -30), 'the detuned whistle band is suppressed by at least 30 dB');
+  assert([0, 1, 8, 9].every(i => velvetWhistle.db[i] > -2), 'body and upper air stay within 2 dB');
+  console.log('Velvet whistle: >30 dB rejection at 2.6–3 kHz; body and air within 2 dB; cached and playback-scoped');
+}
 
 const deepHouseBuild = await withChrome((run) => run(`(async () => {
   const { Engine, Sequencer } = await import('/js/engine.js');
@@ -356,6 +676,41 @@ for (const pcm of [tone(800, 0.04), tone(800, 2, 1e-6), new Float32Array(sec(2))
 }
 
 console.log('audio quality metrics: synthetic checks passed');
+
+const vowelAutomation = await withChrome(run => run(`(async () => {
+  const { song } = await import('/test/audio-quality-page.js');
+  const { renderBars } = await import('/js/render.js');
+  const { VowelDuck } = await import('/js/vowel-duck.js');
+  const schedule = VowelDuck.prototype.schedule, watched = new WeakSet(), calls = new Map();
+  const methods = ['setValueAtTime', 'linearRampToValueAtTime', 'cancelScheduledValues'];
+  const original = Object.fromEntries(methods.map(k => [k, AudioParam.prototype[k]]));
+  let writes = 0, started = false;
+  try {
+    for (const k of methods) AudioParam.prototype[k] = function (...args) {
+      if (watched.has(this)) writes++;
+      return original[k].apply(this, args);
+    };
+    VowelDuck.prototype.schedule = function (...args) {
+      if (started) throw Error('Vowel automation was deferred until after rendering started');
+      for (const f of this.filters) watched.add(f.gain);
+      calls.set(this, (calls.get(this) || 0) + 1);
+      return schedule.apply(this, args);
+    };
+    await renderBars(song('ukg', 1), 64, { tail: 0, onContext(ctx) {
+      ctx.startRendering = async () => {
+        started = true;
+        if (!calls.size || [...calls.values()].some(n => n !== 1)) throw Error('Expected one merged timeline per organ bus: ' + [...calls.values()]);
+        return ctx.createBuffer(2, 128, 48000);
+      };
+    }});
+    if (writes >= 10000) throw Error('Excessive vowel automation writes: ' + writes);
+    return { buses: calls.size, schedules: [...calls.values()], writes };
+  } finally {
+    VowelDuck.prototype.schedule = schedule;
+    for (const k of methods) AudioParam.prototype[k] = original[k];
+  }
+})()`));
+if (vowelAutomation) console.log('UKG 64-bar offline vowel automation: ' + JSON.stringify(vowelAutomation));
 
 const drill = await withChrome(async (run) => {
   const paletteControls = await run(`(async () => {

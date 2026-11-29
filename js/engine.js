@@ -2,18 +2,21 @@ import { TRACKS, TRACK_IDS, CHORDS, DELAY_TIMES, SCALES, HAND_KIT, KIT_BACKBEAT,
 import { PALETTE_INSTRUMENTS, PALETTE_DEFAULTS, instrumentFor } from './palette-defaults.js';
 import { getSample, hasUserSample, sungNote, SUNG_LEN, SUNG_LOW, SUNG_NOTES, SUNG_VOWEL_COUNT } from './sampler.js';
 import { vowelStyle, vowelVoxNote, vowelName, vowelHookDuration, playVowel, VOWEL_HOOK_DB, VOWEL_HOOK_EQ } from './vowels.js';
+import { VowelDuck, VowelKeys } from './vowel-duck.js';
 import { getChops } from './voice.js';
 import { pickChop } from './hum.js';
-import { liveSet, loadLiveKit, loadKitExtra, loadSnare, BASS_NOTES, BOOMBAP_BASS_CENTERS, KIT_PITCH, bandKit, loadBand, loadHand, STAB_BAND, HOOK_BAND, SAX_HOOK, SAX_LO, saxRoot, SOFT_LAYER, TAKES, MUTE_LAYER, bandName, BAND_LAYER, RECORDED_ORGAN, playsAnalogBass } from './livekit.js';
+import { liveSet, loadLiveKit, loadKitExtra, loadSnare, BASS_NOTES, BOOMBAP_BASS_CENTERS, KIT_PITCH, bandKit, loadBand, loadHand, STAB_BAND, HOOK_BAND, SAX_HOOK, SAX_LO, saxRoot, SOFT_LAYER, TAKES, MUTE_LAYER, bandName, BAND_LAYER, RECORDED_ORGAN, playsAnalogBass, analogSet } from './livekit.js';
 import { compose, PART_SECTION } from './classical.js';
 import { pocketOf, pocketLate, pocketVel, swingLate, swingDuration } from './groove.js';
 import { isJazz, jazzStyle, jazzHarmony, jazzBass, jazzVoicing, jazzNotes, jazzNotches, JAZZ_MIX, BOSSA_RIM, BOSSA_BATIDA, bossaBass } from './jazz.js';
-import { funkBass, FUNK_KICK, FUNK_SNARE, FUNK_COMP } from './jazzfunk.js';
+import { funkBass, funkGroove, funkNotes, FUNK_KICK, FUNK_SNARE, FUNK_COMP, FUNK_GUITAR } from './jazzfunk.js';
+import { recordedJazzWind, HARMON_BANKS, trumpetStaccatoLayer } from './jazz-winds.js';
 import { bossaGrip, bossaLine, bossaPocket, bossaRhythm, BOSSA_KICK, BOSSA_HAT, BOSSA_BASS } from './bossa.js';
 import { leadPreset, dbGain, STAB_TRIM_DB, HOOK_TRIM_DB, HOOK_LOW_DB, STAB_SHELF_HZ, TECHNO_HOOK_SPACE } from './lead.js';
 import { lowEnd } from './lowend.js';
-import { HIPHOP } from './hiphop.js';
-import { midiHz, makeNoise, makeIR, driveCurve, clipCurve, satCurve, SAT_HEADROOM } from './dsp.js';
+import { HIPHOP, stringStopSections } from './hiphop.js';
+import { midiHz, makeNoise, makeIR, driveCurve, clipCurve, satCurve, SAT_HEADROOM, peakGuardCurve } from './dsp.js';
+import { finalPeakLookaheadFrames, loadFinalPeakLimiter } from './peak-limiter.js';
 import { biquad, filter as filterVocal, processedStem } from './vocal-chain.js';
 import { makeupGain } from './loudness.js';
 import { harmRoot, chordIv, stabNotes, hookSnap, voiceLead } from './harmony.js';
@@ -24,9 +27,11 @@ import { FEELS } from './feel.js';
 import { cleanChainEntries } from './chain.js';
 import { funkHand } from './baile.js';
 import { festivalTrap, festivalBuilds, festivalBuildStep } from './festival-build.js';
+import { RHODES_STYLES, rhodesVoicing, rhodesFunkVoicing, rhodesLineOctave, rhodesLoFiVoicing, rhodesLoFiPhrase, rhodesRnBVoicing } from './rhodes.js';
 import { rootsFor, fiddleRole, fiddlePitch, fiddleDuration, fiddleAnswerRoll, uprightNotes } from './roots.js';
 
 const DUCKED = new Set(['acid', 'stab', 'vox']);
+const PARAM_FADE = 0.015, HANDOFF_FADE = 0.004;
 const dampedChord = (e) => (e.state.artist?.style === 'breaks' && Math.round(e.state.params.stab.voice) === 1)
   || (e.state.artist?.style === 'reggaeton' && Math.round(e.state.params.stab.voice) === 3);
 const BASS_COLOR = {
@@ -48,8 +53,8 @@ const GENRE_PALETTES = {
       3: { ...DEEP_CHORD, wave: 'sine', organ: 0.35, level: 1.65, attack: 0.005, fm: 0, release: 0.42, cutoff: 1900, presence: 'organ' },
       2: { ...DEEP_CHORD, level: 1.5, attack: 0.025, release: 0.6, fm: 0.28, cutoff: 1450, presence: 'pad' },
     },
-    hook: { ...DEEP_CHORD, wave: 'sawtooth', harmonics: 4500, level: 0.42, attack: 0.012, release: 0.18, cutoff: 4000, spread: 6, width: 0.55, fm: 0.35, presence: false, eq: [], airBand: 1, breath: 0.08, breathDecay: 0.05, transpose: 24, range: [79, 91] },
-    bass: { type: 'round', wave: 'triangle', fm: 0.65, level: 1, sub: 0.72, body: 0.8, cutoff: 760, decay: 0.16, grit: 0.5, sustain: 0.55, length: 0.88, balance: true, lowBand: { cutoff: 120, trim: -6, duck: 6 } },
+    hook: { ...DEEP_CHORD, wave: 'sawtooth', harmonics: 4500, level: 0.42, attack: 0.012, release: 0.18, cutoff: 4000, spread: 6, width: 0.55, fm: 0.35, presence: false, eq: [[1200, 0.8, 1.5], [4800, 0.9, -3]], airBand: 0, breath: 0.08, breathDecay: 0.05, transpose: 24, range: [79, 91] },
+    bass: { type: 'round', wave: 'triangle', fm: 0.65, level: 1.25, sub: 0.72, subHigh: 43, body: 0.8, cutoff: 760, decay: 0.16, grit: 0.9, sustain: 0.55, length: 0.88, balance: true, lowBand: { cutoff: 120, trim: -3, duck: 18, lead: 0.015, hold: 0.08, duckCutoff: 250 } },
   },
   euphoric: {
     name: 'uplift',
@@ -97,6 +102,8 @@ export const paletteHookPitch = (state, pitch, voice, style) => {
 // Chords sit under a sung line the way a mix rides the keys under a vocal: a little in the chorus, more in the verse
 // and most in the breakdown, so the drop still lands over it. Songs with sections already set the verse level.
 const STAB_UNDER_VOICE = { n: 0.84, v: 0.78, b: 0.45 };
+// The final chorus's entering voice, against the lead it doubles.
+const PEAK_ENTRY = 0.5;
 // Lead voices balanced for a sung line, so the voice sits at the same level over the band whichever one sings it
 // (the reed is forward, the flute sits back). Songs with sections drop the verse by its section level, so
 // the verse is sung a little forward to stay on top of the band.
@@ -136,17 +143,35 @@ const WIND_HOOK = {
     second: { 60: [-36, 0.145, 3.8], 64: [-12, 0.105, 3], 69: [-2, 0.061, 0.8], 72: [2, 0.092, 3], 76: [0, 0.088, -0.5], 81: [0, 0.098, 0], 84: [0, 0.105, -3.2] },
   },
 };
+WIND_HOOK.harmon = WIND_HOOK.tpt;
 // Each genre's sax, in dB, matched to the synth reed it replaces (hook stem loudness over seeds): the recorded
 // tongued attack carries less energy on the short riffs of Afrobeats, Reggaeton and Breaks than on sung lines.
 // Held alto notes sat dead straight, so their 8th-15th harmonics rang as fixed 2.5-3.1 kHz lines over the mix;
 // a player's 20-cent vibrato, leaned into after the attack, spreads them.
 const ALTO_VIB = 20;
+// Vibrato timing: shortest note that gets it, onset delay, and when it reaches full depth (cap, share of note).
+const VIB_ON = [0.2, 0.12, 0.45, 0.6];
+// The alto's quarter-note riff repeats are mostly shorter than VIB_ON's ramp, so its vibrato starts sooner.
+const ALTO_VIB_ON = [0.15, 0.06, 0.3, 0.5];
+// Notes the alto repeats or holds still stack their 4th-8th harmonics in 2.4-3.3 kHz, so each note dips
+// whichever of its own harmonics land there by 9 dB, leaving the rest of the horn's tone intact.
+const ALTO_RING = { lo: 2400, hi: 3300, q: 24, db: -9 };
+const altoRingNotches = (m) => {
+  const f0 = 440 * 2 ** ((m - 69) / 12), { lo, hi, q, db } = ALTO_RING, out = [];
+  for (let k = Math.ceil(lo / f0); k * f0 <= hi; k++) out.push([k * f0, q, db]);
+  return out;
+};
 const SAX_TRIM = { pop: -2.4, neosoul: -5.7, boombap: 3.5, trap: 1.1, afrobeats: 6.5, reggaeton: 4.5, breaks: 7.1 };
 // Pop and Reggaeton hats live above 4 kHz, where the alto's breath otherwise fills the gaps between hits, so
 // those altos get a fixed high cut; the Afrobeats tenor's low register piles up at 220-260 Hz over the bass.
+// Every alto repeats riff notes, many too brief for vibrato, so each note lands within 8 cents of the last,
+// as a player's would, instead of stacking the same harmonics into fixed 2.4-3.3 kHz lines.
 const SAX_FX = {
-  pop: { cap: 3000, lpStages: 4, shelves: [[4000, -12]] },
-  reggaeton: { cap: 3000, lpStages: 4, shelves: [[4000, -14]] },
+  pop: { cap: 3000, lpStages: 4, shelves: [[4000, -12]], scatter: 8 },
+  reggaeton: { cap: 3000, lpStages: 4, shelves: [[4000, -14]], scatter: 8 },
+  neosoul: { scatter: 8 },
+  breaks: { scatter: 8 },
+  trap: { scatter: 8 },
   afrobeats: { peaks: [[245, 1.6, -8]] },
 };
 // Knob values the NEO-SOUL live-kit preset uses; the recorded samples play unaltered at these settings
@@ -169,6 +194,9 @@ const SAMPLE_FADE = 1;
 const WAKE_FLUSH = 0.024;
 const WAKE_FADE = 0.002;
 const ANALOG_BASS_GAIN = 4.4;
+const ukgVowelHook = (e) => e.playbackStyle === 'ukg' && e.playingPattern?.hm && ['vocal', 'chop'].includes(e.playingPattern.hook?.v)
+  && (e.playingPattern.hook.v !== 'chop' || !getChops()) && !hasUserSample()
+  && (e.playingPattern.hook.s?.some(Boolean) || e.playingPattern.hook.m?.n?.length);
 const ANALOG_TONE = { ukg: { close: 2.2, open: 3, env: 8 }, gfunk: { close: 0.4, open: 0.7, env: 1, hp: 35, hpStages: 4, hpQ: -3.01, lp: 1000, gain: { 1: 3.35, 7: 3.4 }, organGain: 1.27, release: 0.03, organRelease: 0.018 } };
 // Chord voices that sustain fill a breakdown on their own, so a smooth style only lifts the ones that decay.
 const HELD_CHORDS = new Set(['pad', 'organ', 'strings', 'cello']);
@@ -203,6 +231,32 @@ export function scoreKinds(spec) { return kindsOf([...new Set(compose(spec).note
 // Sustain loop for a held orchestral note: the steady middle of the recording, cut at rising zero crossings
 // so the seam does not click.
 const LOOPS = new WeakMap();
+const ANALOG_LOOPS = new WeakMap();
+const ANALOG_LEVEL = {
+  hypnotic: { 2: 0.695 }, ambient: { 2: 0.661 }, peak: { 2: 0.625, 4: 0.82 },
+  hardtechno: { 2: 0.485 }, trance: { 2: 0.51, 4: 0.662 }, industrial: { 4: 0.823 },
+  electro: { 4: 0.892 }, electrohiphop: { 4: 0.88 },
+};
+const DUB_PAD_LEVEL = { 0: 1.55, 2: 1.28, 3: 1.96, 5: 1.26 };
+function analogLoop(ctx, buf) {
+  if (ANALOG_LOOPS.has(buf)) return ANALOG_LOOPS.get(buf);
+  const sr = buf.sampleRate, n = buf.length, fade = Math.floor(sr * 0.04), a = Math.floor(n * 0.55);
+  const data = Array.from({ length: buf.numberOfChannels }, (_, k) => buf.getChannelData(k));
+  let b = Math.floor(n * 0.88), best = Infinity;
+  for (let j = Math.floor(n * 0.84); j < Math.floor(n * 0.92); j += 4) {
+    let error = 0;
+    for (const d of data) for (let k = 0; k < fade; k += 32) error += (d[j - fade + k] - d[a - fade + k]) ** 2;
+    if (error < best) { best = error; b = j; }
+  }
+  const loop = ctx.createBuffer(buf.numberOfChannels, n, sr);
+  data.forEach((d, k) => {
+    const out = loop.getChannelData(k); out.set(d);
+    for (let i = 0; i < fade; i++) { const w = i / (fade - 1); out[b - fade + i] = d[b - fade + i] * (1 - w) + d[a - fade + i] * w; }
+  });
+  const result = { buffer: loop, start: a / sr, end: b / sr };
+  ANALOG_LOOPS.set(buf, result);
+  return result;
+}
 function loopPoints(buf) {
   if (LOOPS.has(buf)) return LOOPS.get(buf);
   const d = buf.getChannelData(0), sr = buf.sampleRate, rise = (i) => { for (let k = i; k < d.length - 1; k++) if (d[k] <= 0 && d[k + 1] > 0) return k; return i; };
@@ -217,13 +271,25 @@ function loopPoints(buf) {
 export function guitarHand(kind, pocket, chorus) {
   const funk = pocket === 'R&B' || pocket === 'SOUL' || pocket === 'AFRO';
   const play = kind === 'banjo' && (pocket === 'FOLK' || pocket === 'COUNTRY') ? 'roll'
+    : pocket === 'COUNTRY' && (kind === 'agtr' || kind === 'gtr') ? 'boom'
     : pocket === 'FOLK' && !chorus && (kind === 'agtr' || kind === 'gtr') ? 'pick'
       : funk && (kind === 'gtr' || kind === 'jazz') ? 'chop' : 'strum';
   const double = (kind === 'drive' && pocket === 'ROCK') || ((pocket === 'POP' || pocket === 'FOLK') && chorus && (kind === 'gtr' || kind === 'agtr'));
-  const fx = funk && kind === 'gtr' ? 'chorus' : kind === 'gretsch' && pocket === 'COUNTRY' ? 'trem' : null;
+  const fx = funk && kind === 'gtr' ? 'chorus' : (kind === 'gretsch' || kind === 'gretschc') && pocket === 'COUNTRY' ? 'trem' : null;
   return { play, double, fx };
 }
 
+// A single-note fill on the chord guitar rings this long at most (seconds).
+export const FILL_RING = 0.9;
+// The verse Fender's low-mid body (peaking EQ: Hz, Q, dB).
+export const TELE_VERSE_BODY = [420, 0.9, 5];
+// The country acoustic's EQ: narrow notches where the high samples' ringing partials pile up near 5.5 and 7.1 kHz, too
+// narrow to dull the strings, and a gentle 3 kHz dip under the singer that the breakdown, with no singer, leaves out.
+export function countryAcousticEq(brk) {
+  return [...(brk ? [] : [[3050, 0.95, -2]]), [320, 1, -1.5], [5520, 6, -8], [7110, 6, -12]];
+}
+// The breakdown harmonica: a broad cut above 2 kHz, plus a narrow notch on the reed's ringing line at 2.8 kHz.
+export const HARP_BREAK_SOFT = [2800, 0.7, -5], HARP_BREAK_LINE = [2795, 6, -6];
 // Two strings a step apart, or a minor ninth, grate against each other while both ring.
 const rubs = (a, b) => { const d = Math.abs(a - b); return d > 0 && (d <= 2 || d === 13); };
 
@@ -308,7 +374,10 @@ export const MASTER_TONE = {
   folk: [3, -3, 0.5, 4, 0.5], country: [2, -3, 2.5, 4, 0.6],
 };
 
-const REGGAETON_GUITAR_HOOK_EQ = [[2930, 5, -12], [2645, 64, -9], [2777, 64, -9], [2962, 64, -8]];
+const REGGAETON_GUITAR_HOOK_EQ = [
+  [2643.88, 33.41, -12.32], [2792, 32, -21],
+  [2958.34, 18.65, -18.9], [3085.16, 75.05, -20.79],
+];
 const BAND_PLAY = {
   marimba: { gain: 1.35, len: 0.9, min: 0.15, max: 0.44, strum: 0.0015, shift: 0, lo: 48, hi: 84, lp: 7000, fade: 0.002, rel: 0.07, even: 0.35 },
   upright: { gain: 4, lo: 45, hi: 79, lp: 2800, rel: .18, even: .25 },
@@ -334,10 +403,41 @@ const BAND_PLAY = {
   // UK Garage's organ stab: the tonewheel organ keyed hard and let go, every note of the chord at once.
   org: { gain: 1.9, len: 1.6, min: 0.12, max: 0.8, strum: 0, shift: 0, lo: 52, hi: 79, lp: 5600, fade: 0.003, rel: 0.05, even: 0.15, room: 1800 },
 };
-// Country lead: the same guitar clean and bright off the bridge pickup, single notes with a slapback.
+// Country lead: a Fender clean off the bridge pickup through a small tube combo (teleFor), single notes with a slapback,
+// bends into the long notes and vibrato on the held ones.
+// A country bend: picked on the scale tone below, held a moment, then pushed up on an S-curve that lands exactly on
+// the note. Only notes held long enough to hear it land are bent, from a whole step below or a half step when that is
+// the scale tone.
+export const BEND_HOLD = 0.02, BEND_RISE = 0.12;
+// Harmonica fills between the Telecaster's sung lines, breathed 8ths down or up the major pentatonic over the chord
+// root: [16th, semitone, length in 16ths, velocity].
+export const HARP_RUNS = [[9, 7, 4], [4, 2, 0], [12, 9, 7], [2, 4, 7], [7, 9, 12]].map((r) => r.map((d, j) => [j * 2, d, j === 2 ? 4 : 1.8, j === 2 ? 0.62 : 0.5]));
+export function bendCurve(semis, n = 32) {
+  const c = new Float32Array(n);
+  for (let i = 0; i < n; i++) { const x = i / (n - 1); c[i] = 100 * semis * (x * x * (3 - 2 * x) - 1); }
+  return c;
+}
+export function teleBend(m, dur, strong, inKey, r) {
+  if (!strong || dur < 0.5 || r >= 0.4) return 0;
+  return inKey(m - 2) ? 2 : inKey(m - 1) ? 1 : 0;
+}
 BAND_PLAY.twang = { ...BAND_PLAY.gtr, gain: 3, len: 1.4, min: 0.25, softBelow: 0, lo: 52, hi: 84, lp: 6800, grip: false, even: 0.4, rel: 0.12, oct: 0, slap: true };
+// Country's rhythm Gretsch sits under the Telecaster: rolled off above 3.4 kHz so the band's 2-5 kHz stays near main's.
+BAND_PLAY.gretschc = { ...BAND_PLAY.gretsch, set: 'gretsch', lp: 3400, peak: [3400, 1.2, -9] };
+BAND_PLAY.tele = { set: 'tele', gain: 3, len: 1.6, min: 0.3, strum: 0, shift: 0, lo: 52, hi: 74, lp: 4000, fade: 0.004, rel: 0.15, grip: false, even: 0.4, oct: -1, slap: true, tele: true, vib: 18 };
+// A hammer-on's grace note: the step below, cut off by the finger landing on the note.
+BAND_PLAY.grace = { ...BAND_PLAY.tele, rel: 0.015, fade: 0.003, vib: 0 };
+// Its answer: a diatonic harmonica in C breathing held notes an octave under the line, folded up above the harp's low C.
+BAND_PLAY.hca = { gain: 2.2, len: 1.2, min: 0.3, strum: 0, shift: 0, lo: 60, hi: 84, lp: 3000, peak: [4400, 0.9, -9], fade: 0.03, rel: 0.12, even: 0.5, oct: -1, hold: true };
 // The rock band's riff guitar: the rhythm amp, double-stops up the neck.
 BAND_PLAY.lead = { ...BAND_PLAY.drive, lo: 45, hi: 79, grip: false, even: 0.4, gain: 2.2, lp: 4400, soft: 1600, vib: 8, rel: 0.16, oct: -1, dyad: true };
+// The country lead amp's tube stage: a gentle tanh, biased so it adds even harmonics, normalised to +-1.
+const TELE_CURVE = (() => {
+  const n = 2048, c = new Float32Array(n), d = 1.8, b = 0.08, o = Math.tanh(d * b), top = Math.tanh(d * (1 + b)) - o;
+  for (let i = 0; i < n; i++) c[i] = (Math.tanh(d * ((i / (n - 1)) * 2 - 1 + b)) - o) / top;
+  return c;
+})();
+const TELE_OUT = 1.3;
 // The pitch a non-gripped recorded chord voice sounds: shifted and kept in the register its samples were played in.
 const REC_KIND = { piano: 'piano', horns: 'horn', strings: 'str', cello: 'cello', clarinet: 'cl', marimba: 'marimba' };
 export function soundingPitch(voice, m) {
@@ -651,7 +751,7 @@ export class Engine {
   get minimal() { return (jazzStyle(this.state, this.playingPattern) ?? this.playbackStyle) === 'minimal'; }
   get playbackSeed() { return this.replaySeed ?? this.state.artist?.seed; }
   get hardTechno() { return this.state.artist?.style === 'hardtechno'; }
-  constructor(ctx, state, { realtime = true, vocal = null, trackQueuedNotes = false, destination = null } = {}) {
+  constructor(ctx, state, { realtime = true, vocal = null, trackQueuedNotes = false, destination = null, fixedPeakLatency = false } = {}) {
     this.ctx = ctx;
     this.state = state;
     this.realtime = realtime;
@@ -663,7 +763,7 @@ export class Engine {
     this.gatedBasses = new Map();
     this.continuousSources = [];
     this.noise = makeNoise(ctx, 2);
-    this.buildMaster(destination);
+    this.buildMaster(destination, fixedPeakLatency);
     this.buildFx();
     this.buildChannels();
     if (state.artist?.style === 'dub') this.dubPadOut();
@@ -672,6 +772,13 @@ export class Engine {
   }
 
   get stepDur() { return (60 / this.state.bpm / 4) * (this.stepScale || 1); }
+  alignsFinalPeakFor(state) {
+    return state.artist?.style !== 'hardtechno' && (jazzStyle(state) === 'jazzfunk' ||
+      !!state.patterns?.some(p => p.jazz?.style === 'jazzfunk'));
+  }
+  get alignsFinalPeak() { return this.alignsFinalPeakFor(this.state); }
+  get finalPeakLatency() { return this.finalPeakLimiter && this.alignsFinalPeak ? this.peakLookahead : 0; }
+  get syncLatency() { return (this.ctx.outputLatency || 0) + (this.ctx.baseLatency || 0) + this.finalPeakLatency; }
   get vocalStepDur() { return 60 / this.state.bpm / 4; }
   get vocalRubato() { return this.variableScoreTempo || this.stepDur !== this.vocalStepDur; }
 
@@ -686,7 +793,7 @@ export class Engine {
     return c;
   }
 
-  buildMaster(destination) {
+  buildMaster(destination, fixedPeakLatency) {
     const c = this.ctx;
     this.mix = this.gain(1);
     this.duck = this.gain(1);
@@ -715,7 +822,36 @@ export class Engine {
     this.limTrim = this.gain(LIM_TRIM / CLIP_HEADROOM);
     this.secPreGain = this.gain(1);
     this.clip = c.createWaveShaper(); this.clip.curve = clipCurve(CLIP_HEADROOM); this.clip.oversample = '4x';
-    this.out = this.gain(OUT_TRIM);
+    this.outputGain = this.gain(OUT_TRIM);
+    this.out = this.gain();
+    this.peakDry = this.gain();
+    this.peakWet = this.gain(0);
+    this.peakGuardIn = this.gain(0.5);
+    const peakGuard = c.createWaveShaper(); peakGuard.curve = peakGuardCurve(); peakGuard.oversample = '4x';
+    this.outputGain.connect(this.peakDry).connect(this.out);
+    this.outputGain.connect(this.peakGuardIn).connect(peakGuard).connect(this.peakWet).connect(this.out);
+    const enable = c.audioWorklet && c.createConstantSource ? c.createConstantSource() : null;
+    if (enable) {
+      enable.offset.value = 0;
+      this.startContinuous(enable);
+      this.peakEnable = enable.offset;
+      this.peakLookahead = finalPeakLookaheadFrames(c.sampleRate) / c.sampleRate;
+      const attach = node => {
+        if (!node) return;
+        if (this.roomTailEnded) {
+          node.port.postMessage('retire');
+          return;
+        }
+        this.finalPeakLimiter = node;
+        enable.connect(node.parameters.get('enable'));
+        this.outputGain.disconnect(this.peakDry);
+        this.outputGain.disconnect(this.peakGuardIn);
+        this.outputGain.connect(node).connect(this.out);
+      };
+      const node = loadFinalPeakLimiter(c, fixedPeakLatency);
+      if (node?.then) this.outputReady = node.then(attach);
+      else { attach(node); this.outputReady = Promise.resolve(); }
+    }
     // Euphoric sections lift into the clipper; other genres keep their post-clipper contrast.
     this.secGain = this.gain(1);
     // While the neural singer sings, the band dips under it (bandDuck) so the sung mix stays on the loudness target.
@@ -730,8 +866,8 @@ export class Engine {
       .connect(this.warm).connect(this.master).connect(this.limIn).connect(this.limiter).connect(this.limTrim).connect(this.secPreGain).connect(this.clip).connect(this.secGain).connect(this.singTrim).connect(this.festivalGate);
     if (this.queuedNotes) {
       this.wakeGain = this.gain();
-      this.festivalGate.connect(this.wakeGain).connect(this.out);
-    } else this.festivalGate.connect(this.out);
+      this.festivalGate.connect(this.wakeGain).connect(this.outputGain);
+    } else this.festivalGate.connect(this.outputGain);
     if (destination) {
       this.tailGain = this.gain();
       this.out.connect(this.tailGain).connect(destination);
@@ -905,12 +1041,11 @@ export class Engine {
     this.acidNodes = a;
   }
 
-  // One sound per part for a whole song: while `recLock` is set (main.js sets it per song), a recording is used from
-  // the first note that needs it or not at all, so a slow download never swaps a synth stand-in for it mid-song.
+  // Ordinary parts keep their initial fallback; rooms and selectable Harmon banks can adopt decoded recordings.
   rec(name, lockOnUse = true) {
     const got = liveSet(name), lock = this.recLock;
     if (!lock || (!lockOnUse && !lock.has(name))) return got;
-    if (!lock.has(name)) lock.set(name, !!got);
+    if (!lock.has(name) || ((this.roomRecordings || HARMON_BANKS.includes(name)) && !lock.get(name) && got)) lock.set(name, !!got);
     return lock.get(name) ? got : null;
   }
 
@@ -927,9 +1062,9 @@ export class Engine {
       }
       param.setValueAtTime(v, this.jamAt);
       this.jamParams.add(param);
-    } else if (this.at) param.setTargetAtTime(v, this.at, 0.004);
+    } else if (this.at) param.setTargetAtTime(v, this.at, HANDOFF_FADE);
     else if (immediate) param.value = v;
-    else param.setTargetAtTime(v, this.ctx.currentTime, 0.015);
+    else param.setTargetAtTime(v, this.ctx.currentTime, PARAM_FADE);
   }
 
   // Where a running Hard Techno section fade has a track level at t, for browsers without cancelAndHoldAtTime.
@@ -1050,9 +1185,15 @@ export class Engine {
     const mix = JAZZ_MIX[jazzStyle(this.state, this.playingPattern)];
     const trim = this.minimal ? 0.32 : this.playbackStyle === 'trap' ? TRAP_OUTPUT_DB[voice] ?? 0 : jazzStyle(this.state, this.playingPattern) === 'bossa' ? voice === 7 ? mix.pianoOutput : voice === 8 ? mix.guitarOutput : mix.output : mix?.output ?? STYLE_OUTPUT_DB[this.playbackStyle] ?? 0;
     const level = this.hardTechno ? 0.89 : OUT_TRIM * dbGain(trim);
-    if (Number.isFinite(time)) this.out.gain.setValueAtTime(level, time);
-    else this.setTo(this.out.gain, level, immediate);
-    const clipTrim = this.playbackStyle === 'neosoul' ? dbGain(-2.5) : jazzStyle(this.state, this.playingPattern) === 'jazzfunk' ? dbGain(-1.5) : 1;
+    const funk = jazzStyle(this.state, this.playingPattern) === 'jazzfunk';
+    const peakLimit = funk && !this.hardTechno && this.playbackStyle !== 'trap' ? 1 : 0;
+    const stage = this.finalPeakLimiter ? [] : [[this.peakDry.gain, 1 - peakLimit], [this.peakWet.gain, peakLimit]];
+    if (this.peakEnable) stage.push([this.peakEnable, peakLimit || (this.alignsFinalPeak ? 0.5 : 0)]);
+    for (const [param, value] of [[this.outputGain.gain, level], ...stage]) {
+      if (Number.isFinite(time)) param.setValueAtTime(value, time);
+      else this.setTo(param, value, immediate);
+    }
+    const clipTrim = this.playbackStyle === 'neosoul' ? dbGain(-2.5) : funk ? dbGain(-1.5) : 1;
     const clipLevel = clipTrim * (this.hardTechno ? 1 : LIM_TRIM) / CLIP_HEADROOM;
     if (Number.isFinite(time)) this.limTrim.gain.setValueAtTime(clipLevel, time);
     else this.setTo(this.limTrim.gain, clipLevel, immediate);
@@ -1128,6 +1269,10 @@ export class Engine {
     const ch = this.ch[tid];
     if (tid === 'stab' && id === 'voice') return this.applyOutputTrim(immediate);
     if (id === 'level') {
+      if (tid === 'vox') {
+        const fade = this.jamAt != null || (!this.at && immediate) ? 0 : this.at ? HANDOFF_FADE : PARAM_FADE;
+        this.ukgVowelKeys?.audibility(this.jamAt ?? (this.at || this.ctx.currentTime), fade * 5);
+      }
       const trim = tid === 'ch' && this.playbackStyle === 'euphoric' ? 10 ** (-1 / 20) : 1;
       const gain = v * trim * (tid === 'stab' && this.smoothOn > 0 ? 10 ** (this.smoothOn / 20) : 1), fade = this.hardFade;
       if (tid === 'stab' && this.dubPadBus) this.setTo(this.dubPadBus.gain, this.state.artist?.style === 'dub' ? gain : 0, immediate);
@@ -1207,7 +1352,7 @@ export class Engine {
   // ---------- helpers ----------
   audibleTime(now) {
     const t = this.ctx.getOutputTimestamp?.()?.contextTime;
-    return t > 0 && t <= now ? t : now - ((this.ctx.baseLatency || 0) + (this.ctx.outputLatency || 0));
+    return t > 0 && t <= now ? t - this.finalPeakLatency : now - this.syncLatency;
   }
 
   startSource(src, t, ...args) {
@@ -1244,6 +1389,14 @@ export class Engine {
     endSignal.offset.value = 0;
     endSignal.connect(this.tailGain);
     endSignal.onended = () => {
+      this.roomTailEnded = true;
+      const limiter = this.finalPeakLimiter;
+      if (limiter) {
+        this.outputGain.disconnect(limiter);
+        limiter.disconnect();
+        limiter.port.postMessage('retire');
+        this.finalPeakLimiter = null;
+      }
       this.tailGain.disconnect();
       this.out.disconnect();
     };
@@ -1272,10 +1425,11 @@ export class Engine {
   }
 
   reviseHits(track, pattern) {
+    this.ukgVowelKeys?.audibility();
     if (!this.editableHits.length) return;
     const now = this.ctx.currentTime, ready = now + HIT_EDIT_GUARD;
     this.pruneEditableHits(now);
-    const removed = new Set();
+    const removed = new Set(), removedDucks = [];
     let duckFrom = Infinity;
     this.revisingHits = true;
     try {
@@ -1290,6 +1444,7 @@ export class Engine {
           removed.add(note);
         }
         for (const { t } of hit.ducks) duckFrom = Math.min(duckFrom, t);
+        removedDucks.push(...hit.ducks);
         this.ducks = this.ducks.filter(d => !hit.ducks.includes(d));
         Object.assign(hit, { note: next, sources: [], ducks: [] });
         if (next) this.renderHit(hit);
@@ -1298,7 +1453,7 @@ export class Engine {
     } finally {
       this.revisingHits = false;
       if (removed.size) this.queuedNotes = this.queuedNotes.filter(note => !removed.has(note));
-      if (Number.isFinite(duckFrom)) this.rebuildDucks(duckFrom);
+      if (Number.isFinite(duckFrom)) this.rebuildDucks(duckFrom, removedDucks);
     }
   }
 
@@ -1374,11 +1529,11 @@ export class Engine {
     const low = paletteFor(this.state, this.playbackStyle)?.bass.lowBand;
     if (low) {
       this.pocketBassOut(low);
-      parts.push([this.pocketLow.duck.gain, low.duck * Math.min(1, v * 1.25), 0.07, 0.002, 0.03, 0]);
+      parts.push([this.pocketLow.duck.gain, low.duck * Math.min(1, v * 1.25), 0.07, 0.002, low.hold ?? 0.03, 0, low.lead || 0]);
     }
     const duck = { t, parts };
     if (this.queuedNotes) {
-      this.ducks = this.ducks.filter(d => d.t + 0.03 >= this.ctx.currentTime);
+      this.ducks = this.ducks.filter(d => d.t + Math.max(0.03, ...d.parts.map(p => p[4])) >= this.ctx.currentTime);
       this.ducks.push(duck);
       this.editingHit?.ducks.push(duck);
     }
@@ -1386,28 +1541,36 @@ export class Engine {
   }
 
   scheduleDuck({ t, parts }) {
-    for (const [param, depth, release, attack, hold, rest = 1] of parts) {
-      param.cancelScheduledValues(t);
-      param.setTargetAtTime(rest - depth, t, attack);
+    for (const [param, depth, release, attack, hold, rest = 1, lead = 0] of parts) {
+      if (lead) (this.duckLeads ??= new WeakMap()).set(param, Math.max(lead, this.duckLeads.get(param) || 0));
+      param.cancelScheduledValues(t - lead);
+      param.setTargetAtTime(rest - depth, t - lead, attack);
       param.setTargetAtTime(rest, t + hold, release);
     }
   }
 
   // Rebuild only future ducking; a hit already sounding keeps its current pump.
-  rebuildDucks(from) {
+  rebuildDucks(from, removed = []) {
+    const now = this.ctx.currentTime;
     this.ducks.sort((a, b) => a.t - b.t);
     for (const param of [this.duck.gain, this.rumbleDuck.gain, this.ch.acid.sc?.gain, this.windDuck?.gain, this.pocketLow?.duck.gain]) {
       if (!param) continue;
-      param.cancelScheduledValues(from);
+      // A duck that leads its hit starts before `from`, so cancel from its lead too.
+      const at = from - (this.duckLeads?.get(param) || 0);
+      param.cancelScheduledValues(at);
       let previous;
       for (const duck of this.ducks) {
         if (duck.t >= from) break;
         if (duck.parts.some(p => p[0] === param)) previous = duck;
       }
+      let released = false;
       if (previous) {
         const [, , release, , hold, rest = 1] = previous.parts.find(p => p[0] === param);
-        if (previous.t + hold >= from) param.setTargetAtTime(rest, previous.t + hold, release);
+        if ((released = previous.t + hold >= at)) param.setTargetAtTime(rest, previous.t + hold, release);
       }
+      // A removed hit whose lead already started has pulled the param down; let it go now.
+      const cut = !released && at <= now && removed.flatMap(d => d.parts).find(p => p[0] === param);
+      if (cut) param.setTargetAtTime(cut[5] ?? 1, now, cut[2]);
     }
     for (const duck of this.ducks) if (duck.t >= from) this.scheduleDuck(duck);
   }
@@ -1567,7 +1730,14 @@ export class Engine {
   }
   playBuf(buf, t, level, out, rate = 1, dur = 0, fx = {}) {
     const s = this.ctx.createBufferSource();
-    s.buffer = buf; s.playbackRate.value = rate;
+    s.playbackRate.value = rate;
+    if (fx.loop === 'analog') {
+      const loop = analogLoop(this.ctx, buf);
+      s.buffer = loop.buffer; s.loop = true; s.loopStart = loop.start; s.loopEnd = loop.end;
+    } else s.buffer = buf;
+    const detune = fx.detune || 0;
+    s.detune.value = detune;
+    if (fx.pitchAttack) { s.detune.setValueAtTime(240 + detune, t); s.detune.setTargetAtTime(detune, t + 0.008, 0.014); }
     const g = this.gain(level);
     let node = s;
     if (fx.drive > 0.01) {
@@ -1583,6 +1753,9 @@ export class Engine {
       if (Math.abs(db) < 0.3) continue;
       const f = this.ctx.createBiquadFilter(); f.type = 'peaking'; f.frequency.value = freq; f.Q.value = q; f.gain.value = db;
       node = node.connect(f);
+    }
+    if (fx.stop) for (const [feedforward, feedback] of stringStopSections(this.ctx.sampleRate, ...fx.stop)) {
+      node = node.connect(this.ctx.createIIRFilter(feedforward, feedback));
     }
     for (let i = 0; fx.hp && i < (fx.hpStages || 1); i++) node = node.connect(this.filter('highpass', fx.hp, fx.hpQ ?? 0.7));
     for (let i = 0; fx.lp && i < (fx.lpStages || 1); i++) {
@@ -1603,15 +1776,19 @@ export class Engine {
       g.gain.linearRampToValueAtTime(level, t + 0.118);
     }
     node.connect(g).connect(out);
+    // A bent note: the string is pushed up from below and lands on the pitch.
+    if (fx.bend) { s.detune.setValueAtTime(-100 * fx.bend, t); s.detune.setValueCurveAtTime(bendCurve(fx.bend), t + BEND_HOLD, BEND_RISE); }
     // A held lead note: vibrato that the player leans into after the pick attack.
-    if (fx.vib && dur > 0.2) {
+    const [vibMin, vibDelay, vibFull, vibShare] = fx.vibOn || VIB_ON;
+    if (fx.vib && dur > vibMin) {
       const lfo = this.ctx.createOscillator(), depth = this.gain(0);
       lfo.frequency.value = 5.2 + hash(t, 31) * 0.8;
-      depth.gain.setValueAtTime(0, t + 0.12); depth.gain.linearRampToValueAtTime(fx.vib, t + Math.min(0.45, dur * 0.6));
+      const still = fx.bend ? BEND_HOLD + BEND_RISE + 0.05 : vibDelay, full = Math.min(vibFull, dur * vibShare);
+      depth.gain.setValueAtTime(0, t + still); depth.gain.linearRampToValueAtTime(fx.vib, t + (fx.bend ? Math.max(still + 0.1, full) : full));
       lfo.connect(depth).connect(s.detune); this.startSource(lfo, t); lfo.stop(t + dur + 0.5);
     }
     // Held orchestral notes outlast their recording: loop the sustained middle, after the attack.
-    if (fx.loop && dur > buf.duration / rate - 0.3) { const [a, b] = loopPoints(buf); s.loop = true; s.loopStart = a; s.loopEnd = b; }
+    if (fx.loop && fx.loop !== 'analog' && dur > buf.duration / rate - 0.3) { const [a, b] = loopPoints(buf); s.loop = true; s.loopStart = a; s.loopEnd = b; }
     if (fx.offset || fx.fade) {
       g.gain.setValueAtTime(0, t);
       g.gain.linearRampToValueAtTime(level * (fx.attackGain ?? 1), t + (fx.fade || 0.006));
@@ -1760,11 +1937,12 @@ export class Engine {
     if (chop) center = BOOMBAP_BASS_CENTERS[name][take];
     this.playBuf(kit[`bass_${name}_${take ? 'b' : 'a'}`], t, (accent ? 1.2 : 1) * (this.noteVel ?? 1) * (chop ? 1.2 : 1) * dbGain(trim), out, Math.pow(2, (m - center) / 12), len, fx);
     if (jazzStyle(this.state, this.playingPattern)) return;
+    const folk = this.playbackStyle === 'folk';
     const sub = this.ctx.createOscillator(); sub.frequency.value = midiHz(m);
     const sg = this.gain(0);
     sg.gain.setValueAtTime(EPS, t);
-    sg.gain.linearRampToValueAtTime(0.12, t + 0.01);
-    sg.gain.setTargetAtTime(0.07, t + 0.05, 0.2);
+    sg.gain.linearRampToValueAtTime(folk ? 0.12 * dbGain(-3) : 0.12, t + 0.01);
+    sg.gain.setTargetAtTime(folk ? 0.07 * dbGain(-9) : 0.07, t + 0.05, folk ? this.stepDur * 0.8 : 0.2);
     sg.gain.setTargetAtTime(0, t + len, 0.04);
     sub.connect(this.filter('lowpass', 120, 0.7)).connect(sg).connect(out);
     this.startSource(sub, t); sub.stop(t + len + 0.3);
@@ -2274,6 +2452,7 @@ export class Engine {
 
   // FM electric piano: sine carrier, 1:1 modulator for the bark, 14:1 burst for the tine.
   keys(t, v, iv, root, p, out) {
+    if (!p.rhodesFM && RHODES_STYLES.has(jazzStyle(this.state, this.playingPattern) ?? this.playbackStyle) && this.rhodesKeys(t, v, iv, root, p, out)) return;
     if (jazzStyle(this.state, this.playingPattern)) return this.jazzKeys(t, v, iv, root, p, out);
     const felt = this.minimal && !!this.smoothOn;
     if (felt && (!iv.length || !Number.isFinite(root) || !Number.isFinite(v) || v <= 0 || iv.some(n => !Number.isFinite(n)))) return;
@@ -2335,6 +2514,7 @@ export class Engine {
   }
 
   jazzKeys(t, v, iv, root, p, out) {
+    if (!p.rhodesFM && RHODES_STYLES.has(jazzStyle(this.state, this.playingPattern) ?? this.playbackStyle) && this.rhodesKeys(t, v, iv, root, p, out)) return;
     if (!iv.length) return;
     const style = jazzStyle(this.state, this.playingPattern);
     const envDefault = style === 'jazzfunk' ? 0.12 : 0.45, detuneDefault = style === 'jazzfunk' ? 0.6 : 12;
@@ -2374,6 +2554,73 @@ export class Engine {
     });
     lp.connect(body).connect(trem).connect(out);
     this.startSource(lfo, t); lfo.stop(end);
+  }
+
+  rhodesKeys(t, v, iv, root, p, out) {
+    const set = this.rec('rhodes');
+    if (!set) { loadBand('rhodes'); return false; }
+    const requested = iv.map((n) => root + n);
+    if (!requested.length || requested.some((n) => !Number.isFinite(n)) || !Number.isFinite(v) || v <= 0) return true;
+    const style = jazzStyle(this.state, this.playingPattern) ?? this.playbackStyle, funk = style === 'jazzfunk';
+    const notes = p.rhodesLine ? requested : funk ? rhodesFunkVoicing(requested) : style === 'lofihiphop' ? rhodesLoFiVoicing(requested) : style === 'rnb' ? rhodesRnBVoicing(requested) : rhodesVoicing(requested);
+    if (notes === null) return false;
+    if (!notes.length) return true;
+    const [envRef, detuneRef, tineRef] = {
+      neosoul: [0.25, 14, 1], rnb: [0.25, 10, 1], lofihiphop: [0.12, 8, 0.18], jazzfunk: [0.12, 0.6, 1],
+    }[style];
+    const envHome = style === 'lofihiphop'
+      ? HIPHOP.lofihiphop.ensembles.find(([voice, , octave]) => voice === Math.round(p.voice) && octave === Math.round(p.octave))?.[4] ?? envRef : envRef;
+    const env = (p.env ?? envHome) - envHome, detune = ((p.detune ?? detuneRef) - detuneRef) * 0.15;
+    const tine = (p.tine ?? tineRef) - tineRef;
+    const velocity = Math.max(0, Math.min(1, v / (funk ? dbGain(JAZZ_MIX.jazzfunk.comp) : 1)));
+    const hold = (p.rhodesHold ?? Math.max(0.08, p.decay * (funk ? p.rhodesLine ? 1 : 0.5 : 1.7))) * 2 ** (env * 3);
+    const end = t + hold + 0.22;
+    if (funk && !p.rhodesLine) {
+      const shelf = this.filter('lowshelf', 300, Math.SQRT1_2);
+      const body = this.filter('peaking', 250, 1.5);
+      shelf.gain.value = -15; body.gain.value = -8;
+      const mid = this.filter('peaking', 400, 2.2);
+      const bark = this.filter('peaking', 800, 0.8);
+      const lowBody = this.filter('peaking', 250, 5);
+      mid.gain.value = -16; bark.gain.value = -8; lowBody.gain.value = 6;
+      shelf.connect(body).connect(mid).connect(bark).connect(lowBody).connect(out); out = shelf;
+    }
+    if (style === 'rnb' && !p.rhodesLine) {
+      for (let i = 0; i < 2; i++) {
+        const shelf = this.filter('lowshelf', 400);
+        shelf.gain.value = -24; shelf.connect(out); out = shelf;
+      }
+    }
+    if (!funk) {
+      const trem = this.ctx.createStereoPanner(), lfo = this.ctx.createOscillator();
+      lfo.frequency.value = 1.1;
+      lfo.connect(this.gain(0.12)).connect(trem.pan);
+      trem.connect(out); out = trem;
+      this.startSource(lfo, t); lfo.stop(end);
+    }
+    let level = v * (funk ? 1.2 * (p.rhodesLine ? 1 : dbGain(15)) : 0.96) / Math.sqrt(notes.length);
+    if (style === 'rnb' && !p.rhodesLine) level *= dbGain(28.8);
+    const lp = Math.min(8500, Math.max(550, p.cutoff * (0.55 + 2.2 * velocity ** 2) * 2 ** tine));
+    for (const [i, m] of notes.entries()) {
+      const [center, buf] = set.reduce((a, b) => Math.abs(b[0] - m) < Math.abs(a[0] - m) ? b : a);
+      const at = t + 0.002 + hash((this.step || 0) + m, i + 621) * 0.006;
+      const hit = this.playBuf(buf, at, level, out, 2 ** ((m - center) / 12 + (i % 2 ? detune : -detune) / 1200), hold,
+        { lp, shelves: [[3000, -9 * (1 - velocity) + tine * 12]], fade: funk && !p.rhodesLine ? 0.01 : 0.001,
+          attackGain: funk && !p.rhodesLine ? 0.6 : undefined, release: funk && !p.rhodesLine ? 0.012 : 0.03, ringOut: true });
+      if (funk && !p.rhodesLine) {
+        const gain = hit.g.gain;
+        const release = 0.012, end = Math.min(hold, Math.max(0, hit.stop - at - 0.01 - release * Math.log(100)));
+        const attack = Math.min(0.01, end * 0.25);
+        gain.cancelScheduledValues(at + attack);
+        if (!end) { gain.setValueAtTime(0, at); continue; }
+        gain.linearRampToValueAtTime(level * 0.6, at + attack);
+        gain.linearRampToValueAtTime(level * 0.6, at + end * 0.25);
+        gain.linearRampToValueAtTime(level, at + end * 0.5);
+        gain.linearRampToValueAtTime(level * 0.8, at + end);
+        gain.setTargetAtTime(0, at + end, release);
+      }
+    }
+    return true;
   }
 
   stab(t, v, underHarp = false) {
@@ -2506,6 +2753,7 @@ export class Engine {
 
   paletteChord(t, v, iv, root, p, out, color, keys = false) {
     if (!iv.length) return;
+    out = this.paletteWhistleOut(out);
     let articulation = 1;
     if (keys) {
       const ref = this.paletteReference().stab;
@@ -2562,6 +2810,21 @@ export class Engine {
         this.startSource(o, t); o.stop(end);
       }
     }
+  }
+
+  paletteWhistleOut(out) {
+    if (this.playbackStyle !== 'deephouse') return out;
+    const paths = (this.paletteWhistles ||= new WeakMap());
+    if (!paths.has(out)) {
+      const input = this.gain(1);
+      let tail = input;
+      for (const pitch of [100, 101, 102]) {
+        for (let i = 0; i < 3; i++) tail = tail.connect(this.filter('notch', midiHz(pitch), 8));
+      }
+      tail.connect(out);
+      paths.set(out, input);
+    }
+    return paths.get(out);
   }
 
   paletteWidthOut(out, cutoff) {
@@ -2734,7 +2997,7 @@ export class Engine {
   pocketBassOut(low) {
     if (!low) return this.ch.acid.input;
     if (!this.pocketLow) {
-      const input = this.filter('lowshelf', low.cutoff, Math.SQRT1_2), duck = this.filter('lowshelf', low.cutoff, Math.SQRT1_2);
+      const input = this.filter('lowshelf', low.cutoff, Math.SQRT1_2), duck = this.filter('lowshelf', low.duckCutoff ?? low.cutoff, Math.SQRT1_2);
       input.gain.value = low.trim;
       input.connect(duck).connect(this.ch.acid.input);
       this.pocketLow = { input, duck };
@@ -2743,7 +3006,7 @@ export class Engine {
   }
 
   pocketBass(t, st, sd, holdNext, sliding, color) {
-    const c = this.ctx, p = this.state.params.acid, f = midiHz(this.bassMidi(st)), subF = midiHz(this.bassMidi(st, 36, Math.round(p.voice) === 5 ? 43 : 38));
+    const c = this.ctx, p = this.state.params.acid, f = midiHz(this.bassMidi(st)), subF = midiHz(this.bassMidi(st, 36, color.subHigh ?? (Math.round(p.voice) === 5 ? 43 : 38)));
     const drive = p.drive - this.paletteReference().acid.drive, preamp = 2 ** (drive * 2);
     const from = this.monoNote(t, f, sliding), len = (st.ap ? sd * 0.9 : holdNext ? sd * 2 : sd * (0.9 + p.decay * 2)) * color.length, end = t + len + 0.25;
     const cutoff = Math.max(100, Math.min(4000, color.cutoff * (0.55 + p.cutoff / 600)));
@@ -2918,6 +3181,17 @@ export class Engine {
     amp.gain.setTargetAtTime(0, t + hold, 1); amp.gain.setValueAtTime(0, end);
     hp.connect(lp).connect(amp).connect(this.dubPadOut());
     const pans = this.sidePans([-0.85, 0.85], hp);
+    const set = this.playbackStyle === 'dub' && this.rec('dpad');
+    if (this.playbackStyle === 'dub' && !set?.length) loadBand('dpad');
+    if (set?.length) {
+      iv.forEach(n => {
+        for (const side of [-1, 1]) {
+          const { s } = this.recordedNote(set, t, DUB_PAD_LEVEL[Math.round(this.state.params.stab.voice)] ?? 1.55, root + n, end - t, pans[side < 0 ? 0 : 1], 0, null, 1, false, { loop: 'analog', even: 0 });
+          s.detune.setValueAtTime(side * 5, t); s.detune.linearRampToValueAtTime(-side * 3, end);
+        }
+      });
+      return;
+    }
     iv.forEach(n => {
       for (const side of [-1, 1]) {
         const o = this.ctx.createOscillator(); o.type = 'triangle'; o.frequency.value = midiHz(root + n);
@@ -2927,8 +3201,72 @@ export class Engine {
     });
   }
 
+  analogBrassOut(out) {
+    const paths = (this.analogBrassPaths ||= new WeakMap());
+    if (!paths.has(out)) {
+      const input = this.gain(1), split = this.ctx.createChannelSplitter(2), stereo = this.ctx.createChannelMerger(2);
+      input.channelCount = 2; input.channelCountMode = 'explicit';
+      const mid = this.gain(0.5), side = this.gain(0.5), negative = this.gain(-1), invert = this.gain(-1);
+      input.connect(split);
+      split.connect(mid, 0); split.connect(mid, 1);
+      split.connect(side, 0); split.connect(negative, 1); negative.connect(side);
+      mid.connect(stereo, 0, 0); mid.connect(stereo, 0, 1);
+      let top = side;
+      for (let i = 0; i < 4; i++) {
+        const q = 1 / (2 * Math.cos((2 * i + 1) * Math.PI / 16));
+        top = top.connect(this.filter('highpass', 350, 20 * Math.log10(q)));
+      }
+      top.connect(stereo, 0, 0); top.connect(invert).connect(stereo, 0, 1);
+      stereo.connect(out);
+      paths.set(out, input);
+    }
+    return paths.get(out);
+  }
+
+  analogChord(voice, t, v, iv, root, p, out) {
+    const name = analogSet(this.playbackStyle, voice);
+    if (!name) return false;
+    const set = this.rec(name);
+    if (!set?.length) { loadBand(name); return false; }
+    if (!iv.length) return true;
+    const pad = voice === 2, hard = pad && this.hardTechno;
+    const atk = pad ? 0.04 + p.env * 0.9 : 0.025;
+    const hold = pad ? Math.max(this.stepDur * 4, p.decay * 1.2) : Math.max(0.08, p.decay * 0.8);
+    const end = pad ? atk + hold + p.decay * 2 + 0.2 : hold + 0.4;
+    const amp = this.gain(0);
+    let level = ANALOG_LEVEL[this.playbackStyle][voice];
+    if (!pad && this.playbackStyle === 'electrohiphop') {
+      const register = root + iv.reduce((sum, n) => sum + n, 0) / iv.length;
+      level *= dbGain((60 - register) / 6);
+    }
+    amp.gain.setValueAtTime(0, t);
+    amp.gain.linearRampToValueAtTime(v * level / Math.sqrt(iv.length), t + atk);
+    if (pad) amp.gain.setTargetAtTime(0, t + atk + hold, Math.max(0.1, p.decay * 0.6));
+    else {
+      amp.gain.setTargetAtTime(v * level * 0.75 / Math.sqrt(iv.length), t + 0.05, 0.1);
+      amp.gain.setTargetAtTime(0, t + hold, 0.06);
+    }
+    amp.gain.setValueAtTime(0, t + end);
+    const body = !pad && (this.playbackStyle === 'peak' || this.playbackStyle === 'industrial');
+    const hp = this.filter('highpass', hard ? 300 : body ? 70 : 150, 0.5);
+    let tail = hp;
+    if (body) {
+      tail = hp.connect(this.filter('lowshelf', 125, 0.7));
+      tail.gain.value = this.playbackStyle === 'peak' ? 1 : 2.5;
+    }
+    amp.connect(hp);
+    tail.connect(pad ? out : this.analogBrassOut(out));
+    const pans = this.sidePans([-0.6, 0, 0.6], amp);
+    const sides = pad ? [-1, 0, 1] : [-1, 1], spread = pad ? (4 + p.detune) * (hard ? 3 : 1) : p.detune * 0.5;
+    iv.forEach((n, k) => {
+      for (const side of sides) this.recordedNote(set, t, 1 / Math.sqrt(sides.length), root + n, end, pans[k % pans.length], 0, null, 1, false, { loop: 'analog', even: 0, pitchAttack: hard, detune: side * spread });
+    });
+    return true;
+  }
+
   // Slow-swelling ensemble: three detuned saws per note, filter opens with ENV, DECAY sets release.
   pad(t, v, iv, root, p, out) {
+    if (this.analogChord(2, t, v, iv, root, p, out)) return;
     const c = this.ctx, atk = 0.04 + p.env * 0.9, hold = Math.max(this.stepDur * 4, p.decay * 1.2), end = t + atk + hold + p.decay * 2 + 0.2;
     const festival = this.playbackStyle === 'trap' && Math.round(p.voice) === 2;
     const lp = this.filter('lowpass', p.cutoff * 0.5, Math.max(0.5, p.reso * 0.4));
@@ -3030,6 +3368,10 @@ export class Engine {
     // Two takes of the rhythm part panned hard left and right; a pedal or amp effect per player, then the amp.
     let outs = hand?.double ? [this.panFor(out, -1, true), this.panFor(out, 1, false)] : [out];
     if (R.body) outs = outs.map((o) => this.bodyFor(o, R.body));
+    if (kind === 'agtr' && this.playbackStyle === 'country') {
+      outs = outs.map((o) => countryAcousticEq(this.brk).reduce((d, eq) => this.bodyFor(d, eq), o));
+      v *= dbGain(1.5);
+    }
     if (hand?.fx === 'chorus') outs = outs.map((o) => this.chorusFor(o));
     if (hand?.fx === 'trem') outs = outs.map((o) => this.tremFor(o, t, this.wide ? 0 : 0.3));
     if (R.amp) outs = outs.map((o) => this.ampFor(o));
@@ -3055,7 +3397,15 @@ export class Engine {
     // an offbeat downstroke sometimes misses the low string.
     let notes = hand?.play === 'chop' ? grip.slice(beat > 1 ? -4 : -3) : chord && up && grip.length > 3 ? grip.slice(-3) : grip;
     if (hand?.play === 'strum' && !up && this.step % 4 && notes.length > 4 && hash(t, 26) < 0.5) notes = notes.slice(1);
-    const ring = hand?.play === 'chop' ? Math.min(dur, this.stepDur * Math.min(2, gap || 2) * 0.8) : dur, lift = chord && up ? 0.8 : 1;
+    // Boom-chick: the thumb picks the root on 1 and the fifth on 3 and lets it ring up to the next hit; every
+    // other hit is a quick strum of the top strings, damped by the fretting hand. A sparse part (intro, breakdown)
+    // strums the whole chord and lets it ring to the next hit instead.
+    const sparse = gap >= 6, boom = hand?.play === 'boom' && chord && this.step % 8 === 0 && !sparse;
+    if (boom) notes = [this.step % 16 ? grip.find((m) => (m - grip[0]) % 12 === 7) ?? grip[1] : grip[0]];
+    else if (hand?.play === 'boom' && chord && !sparse) notes = grip.slice(up ? -3 : -4);
+    const ring = hand?.play === 'chop' ? Math.min(dur, this.stepDur * Math.min(2, gap || 2) * 0.8)
+      : boom ? Math.max(Math.min(dur, this.stepDur * 3.6), this.stepDur * Math.min(7.6, (gap || 4) - 0.4))
+        : hand?.play === 'boom' && chord && !sparse ? Math.min(dur, this.stepDur * (up ? 1 : 1.6)) : dur, lift = chord && up ? 0.8 : 1;
     // A strummer starts the stroke a little early so the middle of the chord, not its last string, lands on the beat.
     const lead = chord ? Math.min((notes.length - 1) * strum * 0.5, Math.max(0, t - this.ctx.currentTime)) : 0;
     // A struck string stops its last note; on an upstroke of the same grip the low strings ring on.
@@ -3080,12 +3430,22 @@ export class Engine {
         const accent = (1 + sweep * (articulation - 0.5) * 0.35) * beat;
         const lvl = ((palm ? 0.8 : 1) * lift * v * R.gain * accent * (1 - 0.15 * even + 0.3 * even * hash(t + k + d * 5, 23))) / Math.sqrt(grip.length);
         // A single-note fill rings briefly and is stopped by the next chord like any other string.
-        const len = R.grip && !chord ? Math.min(ring, 0.9) : ring;
-        const h = this.recordedNote(set, at, lvl, m + R.shift + cents, len, o, d ? 0 : tone, kind, v);
+        const len = R.grip && !chord ? Math.min(ring, FILL_RING, this.fillEnd ? Math.max(0.05, this.fillEnd - at) : Infinity) : ring;
+        const h = this.recordedNote(set, at, lvl * (boom ? 1.6 : 1), m + R.shift + cents, len, o, d ? 0 : tone, kind, v);
+        if (h && hand?.play === 'boom' && !boom) damp(h, at + len);
         if (R.grip && h) { h.m = m; h.at = at; h.end = at + len; (this.gripHeld ||= []).push(h); }
         if (pedal && h) { h.end ??= at + len; pedal.push(h); }
       });
     });
+    // Across a held chord the thumb rests but the strumming hand keeps the backbeat: a soft chick on 2 and 4.
+    if (live && sparse && hand?.play === 'boom' && chord) for (let k = 1; k < gap; k++) if ((this.step + k) % 8 === 4) {
+      const at = t + k * this.stepDur + this.stepLate(pk, this.step + k) - this.stepLate(pk, this.step);
+      grip.slice(-4).forEach((m, j) => {
+        const on = at + j * strum * 0.7, end = at + this.stepDur * 1.6;
+        const h = this.recordedNote(set, on, (0.7 * v * R.gain) / Math.sqrt(grip.length), m + R.shift, this.stepDur * 1.6, outs[0], tone, kind, v);
+        if (h) { damp(h, end); Object.assign(h, { m, at: on, end, chick: true }); (this.gripHeld ||= []).push(h); }
+      });
+    }
     if (hand?.play === 'chop') this.scratch(kind, base, t, v, grip.slice(-3), gap, outs, pk);
   }
 
@@ -3104,6 +3464,10 @@ export class Engine {
 
   // Muting the part stops the strings it already scheduled (picks, scratches, ringing chords).
   quietGrip(t) { for (const h of this.gripHeld || []) damp(h, t); this.gripHeld = []; }
+  // A chord change stops the backbeat strums still queued on the old grip; the next stroke states the new chord.
+  dropChicks(t) {
+    this.gripHeld = (this.gripHeld || []).filter((h) => !h.chick || h.at < t || (damp(h, t), false));
+  }
 
   // Steps from this chord hit to the next one in the part (16 if it is the only one in the bar).
   stabGap() {
@@ -3252,12 +3616,14 @@ export class Engine {
 
   // Kept in the register the instrument was played in; every note lands a little differently and softer
   // notes are darker, the way hammers and plectrums behave. Released through a damper, not a gate.
-  recordedNote(set, t, level, m, dur, out, tone = 0, kind = null, vel = 1, finger = false) {
+  recordedNote(set, t, level, m, dur, out, tone = 0, kind = null, vel = 1, finger = false, fx = {}, bend = 0) {
     if (this.playbackStyle === 'rnb' && kind === 'jazz') level *= dbGain(-10);
+    const ukgHook = kind === 'org' && ukgVowelHook(this);
     const R = BAND_PLAY[kind], F = finger && R?.finger;
     if (R) { while (m > R.hi + 0.5) m -= 12; while (m < R.lo - 0.5) m += 12; }
     if (out === this.ch.stab.input) out = this.ch.stab.band;
-    const touch = 1 - 0.2 * (R?.even ?? 1) + 0.4 * (R?.even ?? 1) * hash(t * 7 + m, 24), hv = Math.max(0.25, Math.min(1.2, vel * touch));
+    if (ukgHook) out = this.ukgOrganOut(out);
+    const touch = 1 - 0.2 * (fx.even ?? R?.even ?? 1) + 0.4 * (fx.even ?? R?.even ?? 1) * hash(t * 7 + m, 24), hv = Math.max(0.25, Math.min(1.2, vel * touch));
     if (kind === 'upright') set = this.rec(hv < 61 / 127 ? 'uprightsoft' : hv >= 111 / 127 ? 'uprighthard' : 'upright') || set;
     // Soft touches play the softly struck or plucked recording: a different tone, not just a quieter one.
     if (hv < (R?.softBelow ?? 0) && this.rec(SOFT_LAYER[kind])) set = this.rec(SOFT_LAYER[kind]);
@@ -3273,8 +3639,28 @@ export class Engine {
     }
     return this.playBuf(buf, t, level * touch, out, Math.pow(2, (m - c) / 12), dur, {
       hp: kind === 'org' && this.playbackStyle === 'gfunk' ? 110 : 0, hpQ: -3.01,
-      shelves: [[3000, tone]], peaks: [...(R?.peak ? [R.peak] : []), ...(kind === 'org' && this.playbackStyle === 'gfunk' ? [[2200, 1.2, -3], [3300, 0.8, -6]] : []), ...(kind === 'str' ? HIPHOP[this.state.artist?.style]?.strEq ?? [] : []), ...(jazzStyle(this.state, this.playingPattern) === 'bossa' && kind === 'jazz' ? jazzNotches(kind, c, Math.pow(2, (m - c) / 12)) : [])], lp: R ? R.lp * (F ? F[1] : 1) * (0.4 + 0.6 * hv) : 0, ...(kind === 'upright' ? { lpStages: 2, lpQ: -6.0206 } : {}), lpFrom: F ? F[0] : R?.soft ?? 0, fade: R?.fade ?? 0, release: R ? R.rel : 0.05, vib: R?.vib || 0,
+      shelves: [[3000, tone]], peaks: [...(R?.peak ? [R.peak] : []), ...(kind === 'org' && this.playbackStyle === 'gfunk' ? [[2200, 1.2, -3], [3300, 0.8, -6]] : []), ...(kind === 'str' ? HIPHOP[this.state.artist?.style]?.strEq ?? [] : []), ...(jazzStyle(this.state, this.playingPattern) === 'bossa' && (kind === 'jazz' || kind === 'nylon') ? jazzNotches(kind, c, Math.pow(2, (m - c) / 12)) : [])], stop: kind === 'str' ? HIPHOP[this.state.artist?.style]?.strStop : null, lp: R ? R.lp * (F ? F[1] : 1) * (0.4 + 0.6 * hv) : 0, ...(kind === 'upright' ? { lpStages: 2, lpQ: -6.0206 } : {}), lpFrom: F ? F[0] : R?.soft ?? 0, fade: R?.fade ?? 0, release: R ? R.rel : 0.05, vib: R?.vib || 0, bend,
+      ...fx,
     });
+  }
+  ukgOrganOut(out) {
+    const buses = this.ukgOrganBuses ||= new Map();
+    if (!buses.has(out)) {
+      const bus = new VowelDuck(this, out);
+      buses.set(out, bus);
+      (this.ukgVowelKeys ||= new VowelKeys(this)).attach(bus);
+    }
+    const bus = buses.get(out);
+    return bus.input;
+  }
+
+  keyUkgVowel(t, length, release, source, track = 'hook') {
+    if (!ukgVowelHook(this)) return;
+    (this.ukgVowelKeys ||= new VowelKeys(this)).add(t, length, release, source, track);
+  }
+
+  flushUkgVowels() {
+    this.ukgVowelKeys?.flush();
   }
   // A guitar amp for the DRIVE GTR: tightened lows into an asymmetric tube-style clipper, then a 4x12 cab
   // (body bump, scooped fizz, steep top roll-off). One amp per destination, shared by every string.
@@ -3287,6 +3673,26 @@ export class Engine {
     inp.connect(dest);
     inp.connect(this.filter('highpass', 350, 0.7)).connect(this.filter('lowpass', 3500, 0.7)).connect(d).connect(g).connect(dest);
     slaps.set(dest, inp);
+    return inp;
+  }
+
+  // The country lead's amp: a small clean tube combo. A gentle tube stage and a leveling compressor into a 1x12:
+  // a warm midrange, the bridge pickup's upper-mid zing and fizz tamed, and a steep roll-off above 3.8 kHz.
+  teleFor(dest) {
+    const amps = (this.teles ||= new Map());
+    if (amps.has(dest)) return amps.get(dest);
+    const inp = this.gain(1), sh = this.ctx.createWaveShaper(), comp = this.ctx.createDynamicsCompressor();
+    sh.curve = TELE_CURVE; sh.oversample = '4x';
+    comp.threshold.value = -22; comp.knee.value = 6; comp.ratio.value = 4; comp.attack.value = 0.004; comp.release.value = 0.14;
+    let node = inp.connect(this.filter('lowpass', 2600, 0.6)).connect(this.gain(0.5)).connect(sh).connect(comp);
+    for (const [type, f, q, db] of [['highpass', 150, 0.7], ['peaking', 330, 0.7, -10],
+    ['peaking', 470, 1.2, -3], ['peaking', 750, 1.2, 3], ['peaking', 950, 0.8, 8], ['highshelf', 1800, 0.7, -11], ['peaking', 2000, 1, -10], ['peaking', 2900, 0.8, -10], ['peaking', 7000, 1, -6], ['lowpass', 3200, 0.54], ['lowpass', 3200, 1.31]]) {
+      const f2 = this.filter(type, f, q);
+      if (db) f2.gain.value = db;
+      node = node.connect(f2);
+    }
+    node.connect(this.gain(TELE_OUT)).connect(dest);
+    amps.set(dest, inp);
     return inp;
   }
 
@@ -3405,6 +3811,14 @@ export class Engine {
     if (out === this.ch.stab.input) out = this.ch.stab.band;
     for (const n of uprightNotes(t, v, iv, root, p)) this.recordedNote(set, n.t, n.v * BAND_PLAY.upright.gain, n.m, n.dur, out, tone, 'upright', v);
   }
+  // The final chorus's new voice (longform.js writePeak 'entry'): the lead doubled an octave up on the recorded
+  // violins, or by a second synth lead until they have loaded.
+  peakVoice(t, v, n, dur, oct = 0, strong = false) {
+    n = hookSnap(n, this.harm, this.state.params.stab, strong, false);
+    const k = this.state.key > 6 ? this.state.key - 12 : this.state.key;
+    if (this.orch('vln1', t, 60 + k + (oct + 1) * 12 + n, Math.max(dur, this.stepDur * 2), v)) return;
+    this.hook(t, v * 0.6, n + 12, dur, 'warm', oct, false, 1, false, { harm: 1 });
+  }
   // A band's second layer for this section: cello on the root, viola on a middle chord tone, violins on the top
   // an octave up, each bowed through the bar; or the piano doubling the chords on beats 1 and 3.
   bandLayer(t, sec, i16, style) {
@@ -3417,6 +3831,17 @@ export class Engine {
     for (const part of L.parts) {
       if (part === 'pno') {
         notes.forEach((m, k) => this.orch('pno', t + k * 0.004 + hash(t, m) * 0.006, fit('pno', m + 12), 8 * sd * 0.95, v * (i16 ? 0.92 : 1)));
+        continue;
+      }
+      // The second guitar: the top three strings of the chord, struck short on 2 and 4 and panned off the rhythm part.
+      if (part === 'egtr') {
+        const R = BAND_PLAY.gretsch, at = t + 4 * sd, top = notes.slice(-3).map((m) => { while (m < 60) m += 12; while (m > R.hi) m -= 12; return m; });
+        // The MIDI export (Recorder) borrows this method: the chops go on the chords track there.
+        if (!this.rec) { top.forEach((m) => this.add('stab', at, m, sd * 1.4, v)); continue; }
+        const set = this.rec('gretsch');
+        if (!set) continue;
+        const out = this.panFor(this.ch.stab.band, 0.55, false);
+        top.forEach((m, k) => this.recordedNote(set, at + k * 0.006 + hash(t, m) * 0.004, (v * R.gain) / Math.sqrt(3), m, sd * 1.4, out, -1, 'gretsch', v));
         continue;
       }
       // The organist holds the whole chord through the bar, keyed together.
@@ -3434,7 +3859,7 @@ export class Engine {
   nylon(...a) { return this.recorded('nylon', 'pluck', ...a); }
   jazzGuitar(...a) { return this.recorded('jazz', 'keys', ...a); }
   banjo(...a) { return this.recorded('banjo', 'pluck', ...a); }
-  twangGuitar(...a) { return this.recorded('gretsch', 'pluck', ...a); }
+  twangGuitar(...a) { return this.recorded(pocketOf(this.state.master)?.name === 'COUNTRY' ? 'gretschc' : 'gretsch', 'pluck', ...a); }
   guitar(...a) { return this.recorded('gtr', 'pluck', ...a); }
   horns(...a) { return this.recorded('horn', 'brass', ...a); }
   strings(...a) { return this.recorded('str', 'pad', ...a); }
@@ -3443,6 +3868,7 @@ export class Engine {
   marimba(...a) { return this.recorded('marimba', 'pluck', ...a); }
 
   brass(t, v, iv, root, p, out) {
+    if (this.analogChord(4, t, v, iv, root, p, out)) return;
     const c = this.ctx, gate = Math.max(0.08, p.decay * 0.8), end = t + gate + 0.4;
     const lp = this.filter('lowpass', p.cutoff * 0.4, Math.max(0.7, p.reso * 0.5));
     lp.frequency.setValueAtTime(p.cutoff * 0.35, t);
@@ -3519,7 +3945,7 @@ export class Engine {
   vox(t, v, step) {
     if (vowelStyle(this.playbackStyle) && !hasUserSample()) {
       const note = vowelVoxNote(this.state, this.playbackStyle, step, this.stepDur, this.harmRoot());
-      if (playVowel(this, t, v, note.midi, note.duration, note.name, this.ch.vox.input, this.state.params.vox.tone, !['ukg', 'jerseyclub', 'bailefunk'].includes(this.playbackStyle))) return;
+      if (playVowel(this, t, v, note.midi, note.duration, note.name, this.ch.vox.input, this.state.params.vox.tone, !['ukg', 'jerseyclub', 'bailefunk'].includes(this.playbackStyle), [], this.playbackStyle === 'ukg' ? (...args) => this.keyUkgVowel?.(...args, 'vox') : undefined)) return;
     }
     if (this.playbackStyle === 'bailefunk') return this.funkVox(t, v, step);
     // Saved set timelines omit song metadata, so never borrow the listener's project seed.
@@ -3576,7 +4002,7 @@ export class Engine {
     this.startSource(src, t, from, dur + 0.02);
   }
 
-  lick(t, v, k) {
+  lick(t, v, k, phraseMidi) {
     const p = this.state.params.stab, h = this.harm;
     const iv = CHORDS[h ? h.c : Math.round(p.chord)].iv;
     const n = iv[k % iv.length] + 12 * Math.floor(k / iv.length);
@@ -3586,6 +4012,16 @@ export class Engine {
     const style = this.state.artist?.style;
     const dest = (lead === 'organ' && !RECORDED_ORGAN.has(this.playbackStyle) && this.ch.stab.fill) || this.ch.stab.input;
     const out = style === 'breaks' || style === 'reggaeton' ? this.chordTone(vo, dest) : dest;
+    if (lead === 'keys' && RHODES_STYLES.has(jazzStyle(this.state, this.playingPattern) ?? this.playbackStyle)) {
+      const root = 60 + this.state.key + Math.round(p.octave) * 12 + this.harmRoot();
+      const top = Math.max(...Array.from({ length: 6 }, (_, i) => root + iv[i % iv.length] + 12 * Math.floor(i / iv.length)));
+      const phrase = this.playbackStyle === 'lofihiphop'
+        ? rhodesLoFiPhrase(phraseMidi ?? Array.from({ length: 6 }, (_, i) => root + iv[i % iv.length] + 12 * Math.floor(i / iv.length))) : null;
+      const shift = this.playbackStyle === 'lofihiphop' ? phrase?.shift ?? null : -12 * Math.max(0, Math.ceil((top - 68) / 12));
+      if (shift === null) return;
+      if (phrase?.fm) return this.keys(t, v, [n], root + shift, { ...p, rhodesFM: true, rhodesLine: true }, out);
+      if (this.rhodesKeys(t, v, [n], root + shift, { ...p, rhodesLine: true }, out)) return;
+    }
     return this[lead](t, v, [n], 60 + this.state.key + Math.round(p.octave) * 12 + this.harmRoot(), p, out);
   }
 
@@ -3634,6 +4070,7 @@ export class Engine {
   }
 
   windHook(set, t, v, m, dur, voice, strong, { harm, take = 0 }) {
+    if (voice === 'harmon') voice = 'tpt';
     const { gain: base, presence, takes, second, lp = 3850, tone = [] } = WIND_HOOK[voice];
     const gain = base * dbGain(voice.endsWith('sax') ? SAX_TRIM[this.playbackStyle] ?? 0 : 0);
     const alt = TAKES[HOOK_BAND[voice]] && this.rec(TAKES[HOOK_BAND[voice]]);
@@ -3646,16 +4083,17 @@ export class Engine {
     const air = hash(step, m + 29), tongue = hash(step, m + 71), touch = Math.min(1, v);
     const out = this.trimOut(`hook-${voice}`, 1, this.hookBus || this.windDuck, -4, 500);
     const eq = tone.reduce((o, band) => this.bodyFor(o, band), this.bodyFor(this.bodyFor(out, presence), [780, 1.2, -2.5]));
-    const rate = 2 ** ((m - pitch - cents / 100) / 12);
     const styleFx = voice.endsWith('sax') ? SAX_FX[this.playbackStyle] ?? {} : {};
+    const drift = styleFx.scatter ? (hash(step, m + 113) - 0.5) * 2 * styleFx.scatter : 0;
+    const rate = 2 ** ((m - pitch - (cents + drift) / 100) / 12);
     return this.playBuf(buf, t, gain * touch * dbGain(trim + (air - 0.5) * 1.2) * dbGain(jazzStyle(this.state, this.playingPattern) === 'bossa' && voice === 'tpt' ? JAZZ_MIX.bossa.trumpetLead : JAZZ_MIX[jazzStyle(this.state, this.playingPattern)]?.lead || 0), eq,
       rate, Math.max(0.06, dur * 0.92), {
-        peaks: [...(jazzStyle(this.state, this.playingPattern) ? jazzNotches(useAlt ? TAKES[HOOK_BAND[voice]] : HOOK_BAND[voice], pitch, rate) : []), ...(styleFx.peaks || [])],
+        peaks: [...(jazzStyle(this.state, this.playingPattern) ? jazzNotches(useAlt ? TAKES[HOOK_BAND[voice]] : HOOK_BAND[voice], pitch, rate) : []), ...(styleFx.peaks || []), ...(voice === 'altosax' ? altoRingNotches(m) : [])],
         shelves: styleFx.shelves,
         lp: Math.min(styleFx.cap ?? Infinity, lp + 2100 * touch + 650 * (air - 0.5)), lpStages: styleFx.lpStages, offset: offset + tongue * 0.012,
         fade: (voice === 'tpt' ? 0.025 : strong ? 0.007 : 0.012) + 0.009 * (1 - tongue),
         attackGain: (strong ? 1.04 : 0.9) + (tongue - 0.5) * 0.24,
-        release: 0.055, ringOut: true, ...(voice === 'tpt' ? { vib: 6 } : voice === 'altosax' ? { vib: ALTO_VIB } : {}),
+        release: 0.055, ringOut: true, ...(voice === 'tpt' ? { vib: 6 } : voice === 'altosax' ? { vib: ALTO_VIB, vibOn: ALTO_VIB_ON } : {}),
       });
   }
 
@@ -3822,7 +4260,7 @@ export class Engine {
     if (vowelStyle(this.playbackStyle) && (voice === 'vocal' || voice === 'chop')) {
       const vc = voice === 'chop' && getChops(), out = this.hookBus || this.ch.stab.input;
       if (vc) return this.chopNote(vc, t, v, 60 + k + oct * 12 + n, dur, expression, null, out);
-      if (!hasUserSample() && playVowel(this, t, v * 10 ** (VOWEL_HOOK_DB[this.playbackStyle] / 20), 60 + k + oct * 12 + n, vowelHookDuration(this.playbackStyle, dur), vowelName(this.playbackStyle, Math.floor((this.step || 0) / 64)), out, 5000, !['ukg', 'jerseyclub', 'bailefunk'].includes(this.playbackStyle), VOWEL_HOOK_EQ[this.playbackStyle])) return;
+      if (!hasUserSample() && playVowel(this, t, v * 10 ** (VOWEL_HOOK_DB[this.playbackStyle] / 20), 60 + k + oct * 12 + n, vowelHookDuration(this.playbackStyle, dur), vowelName(this.playbackStyle, Math.floor((this.step || 0) / 64)), out, 5000, !['ukg', 'jerseyclub', 'bailefunk'].includes(this.playbackStyle), VOWEL_HOOK_EQ[this.playbackStyle], this.playbackStyle === 'ukg' ? (...args) => this.keyUkgVowel?.(...args) : undefined)) return;
     }
     const roots = voice === 'chop' && getChops() ? null : rootsFor(this.state, this.playingPattern);
     if (fiddleRole(roots, expression)) {
@@ -3830,19 +4268,20 @@ export class Engine {
       if (set) return this.recordedNote(set, t, Math.min(1.3, v) * BAND_PLAY[kind].gain * .6, fiddlePitch(60 + k + oct * 12 + n), fiddleDuration(dur), this.bodyFor(this.hookBus || this.ch.stab.input, [850, .8, 4]), 0, kind, v / 1.3);
       loadBand('fiddle');
     }
-    if (roots?.hook === 'twang') {
-      const set = this.rec('gtr'), R = BAND_PLAY.twang;
-      if (set) {
-        const dest = this.slapFor(this.hookBus || this.ch.stab.input), m = 60 + k + oct * 12 + n, ring = Math.max(R.min * .6, dur * 1.5);
-        const scale = SCALES[this.state.scale]?.notes || SCALES.major.notes;
-        const lo = scale.includes((((m - 9 - 60 - k) % 12) + 12) % 12) ? m - 9 : m - 8;
-        if (strong && lo >= R.lo) this.recordedNote(set, t + .006, Math.min(1.3, v) * R.gain * .36, lo, ring, dest, 0, 'twang', v / 1.3);
-        return this.recordedNote(set, t, Math.min(1.3, v) * R.gain * .6, m, ring, dest, 0, 'twang', v / 1.3);
-      }
-      loadBand('gtr');
-    }
     if (voice === 'tapekeys') {
       const out = this.hookBus || this.ch.stab.input;
+      if (RHODES_STYLES.has(jazzStyle(this.state, this.playingPattern) ?? this.playbackStyle)) {
+        const raw = 60 + k + oct * 12 + n;
+        const phrase = this.playbackStyle === 'lofihiphop' ? rhodesLoFiPhrase([raw]) : null;
+        const shift = Object.hasOwn(expression, 'rhodesOctave') ? expression.rhodesOctave
+          : this.playbackStyle === 'lofihiphop' ? phrase?.shift ?? null : rhodesLineOctave(this.state);
+        if (shift === null) return;
+        const fm = Object.hasOwn(expression, 'rhodesFM') ? expression.rhodesFM : phrase?.fm;
+        if (fm) return this.keys(t, v * 0.53, [n], 60 + k + oct * 12 + shift,
+          { ...p, cutoff: 680, env: 0.08, tine: 0.08, decay: dur * 0.52, rhodesFM: true, rhodesLine: true }, out);
+        const pitch = raw + shift;
+        if (this.rhodesKeys(t, v * 0.53, [0], pitch, { ...p, cutoff: 680, rhodesLine: true, rhodesHold: dur }, out)) return;
+      }
       return this.keys(t, v * 0.53, [n], 60 + k + oct * 12, { ...p, cutoff: 680, env: 0.08, tine: 0.08, decay: dur * 0.52 }, out);
     }
     if (voice === 'phonkbell') return this.phonkBell(t, v, midiHz(60 + k + oct * 12 + n), dur, strong);
@@ -3860,8 +4299,10 @@ export class Engine {
       return this[name](t, v, [0], root, { ...p, decay: Math.max(0.1, dur / 0.9) }, out);
     }
     if (voice === 'reed' && SAX_HOOK[this.playbackStyle]) voice = SAX_HOOK[this.playbackStyle];
-    const wind = Object.hasOwn(WIND_HOOK, voice);
+    const wind = roots?.hook !== 'twang' && Object.hasOwn(WIND_HOOK, voice);
     if (wind) {
+      const style = jazzStyle(this.state, this.playingPattern);
+      if ((style || voice === 'harmon') && recordedJazzWind(this, t, v, 60 + k + oct * 12 + n, dur, voice, strong, { ...expression, style }, dbGain(style === 'bossa' && voice === 'tpt' ? JAZZ_MIX.bossa.trumpetLead : JAZZ_MIX[style]?.lead || 0))) return;
       const name = HOOK_BAND[voice], set = this.rec(name);
       const root = SAX_LO[voice] ? saxRoot(this.playbackStyle, 60 + k, oct) : 60 + k + oct * 12;
       if (set) return this.windHook(set, t, v, root + n, dur, voice, strong, expression);
@@ -3894,10 +4335,17 @@ export class Engine {
     const warmth = expression.warmth ?? 0.5;
     // Genres on a recorded instrument let that player take the melody too; synth-pop leads stay synths.
     const synth = voice === 'ravestack' || voice === 'acidlead';
-    const twang = !wind && !synth && pocketOf(this.state.master)?.walk && this.rec('gtr');
-    const band = twang ? 'gtr' : !wind && !synth && voice !== 'pulse' && voice !== 'funkwhistle' && STAB_BAND[Math.round(p.voice)], set = band && this.rec(band);
+    const walk = !wind && !synth && (roots?.hook === 'twang' || !roots && pocketOf(this.state.master)?.walk);
+    const wantsHarp = walk && (expression.harp || expression.harm || expression.counter);
+    if (wantsHarp && !this.rec('hca')) loadBand('hca');
+    if (walk && !this.rec('tele')) loadBand('tele');
+    if (walk && !this.rec('gtr')) loadBand('gtr');
+    const countryBand = walk && (wantsHarp && this.rec('hca') ? 'hca' : this.rec('tele') ? 'tele' : this.rec('gtr') ? 'twang' : null);
+    const band = countryBand === 'twang' ? 'gtr' : countryBand || (!wind && !synth && voice !== 'pulse' && voice !== 'funkwhistle' && STAB_BAND[Math.round(p.voice)]);
+    const set = band && this.rec(band);
     if (set) {
-      const kind = twang ? 'twang' : Math.round(p.voice) === 11 ? 'lead' : band, R = BAND_PLAY[kind], ring = R.hold ? dur * 1.05 : Math.max(R.min * 0.6, dur * 1.5);
+      const kind = countryBand || (Math.round(p.voice) === 11 ? 'lead' : band);
+      const R = BAND_PLAY[kind], ring = R.hold ? dur * 1.05 : Math.max(R.min * 0.6, dur * 1.5);
       let dest = this.hookBus || this.ch.stab.input;
       if (kind === 'gtr' && this.playbackStyle === 'reggaeton') {
         if (dest === this.ch.stab.input) dest = this.ch.stab.band;
@@ -3905,18 +4353,36 @@ export class Engine {
       }
       if (jazzStyle(this.state, this.playingPattern)) dest = this.trimOut('jazz-recorded-lead', JAZZ_MIX[jazzStyle(this.state, this.playingPattern)].lead, dest, JAZZ_MIX[jazzStyle(this.state, this.playingPattern)].lead);
       if (R.amp) dest = this.ampFor(dest === this.ch.stab.input ? this.ch.stab.band : dest, R.lead);
+      // A harmonica carrying the breakdown plays out over the thinned band, softened above 2 kHz so it does not turn shrill.
+      if (kind === 'hca' && expression.brk) dest = this.bodyFor(this.bodyFor(dest === this.ch.stab.input ? this.ch.stab.band : dest, HARP_BREAK_LINE), HARP_BREAK_SOFT);
+      // A harmonica carrying the melody plays out at the Telecaster's level; its answers stay underneath.
+      const carry = kind === 'hca' && expression.harp && !expression.harm && !expression.counter && !expression.fill ? (expression.brk ? 5 : 1.8) : 1;
+      // Over the sparse verse the Fender keeps the body its chorus EQ thins out of the fuller band's low mids.
+      if (kind === 'tele' && !this.wide) dest = this.bodyFor(dest === this.ch.stab.input ? this.ch.stab.band : dest, TELE_VERSE_BODY);
+      const m = 60 + k + (oct + (R.oct || 0)) * 12 + n, g = Math.min(1.3, v) * R.gain * carry * 0.6;
+      // The Telecaster player sits a hair behind the beat, never exactly on the grid.
+      if (kind === 'tele') t += (hash(t * 3, 44) - 0.3) * 0.016;
+      const scale = SCALES[this.state.scale]?.notes || SCALES.major.notes, inKey = (x) => scale.includes((((x - 60 - k) % 12) + 12) % 12);
+      let bend = 0;
       if (R.slap) {
+        if (R.tele) dest = this.teleFor(dest === this.ch.stab.input ? this.ch.stab.band : dest);
         dest = this.slapFor(dest);
-        // A country double-stop: a sixth under the melody on the strong notes.
-        const m6 = 60 + k + (oct + R.oct) * 12 + n, scale = SCALES[this.state.scale]?.notes || SCALES.major.notes;
-        const lo = scale.includes((((m6 - 9 - 60 - k) % 12) + 12) % 12) ? m6 - 9 : m6 - 8;
-        if (strong && lo >= R.lo) this.recordedNote(set, t + 0.006, Math.min(1.3, v) * R.gain * 0.36, lo, ring, dest, 0, kind, v / 1.3);
+        if (R.tele) bend = teleBend(m, dur, strong, inKey, hash(t * 5, 42));
+        // A country double-stop: now and then a sixth under a long strong note that is not bent (a bend sliding
+        // against a held sixth sounds out of tune).
+        const lo = inKey(m - 9) ? m - 9 : m - 8;
+        if (!bend && strong && dur >= 0.3 && hash(t, 41) < 0.4 && lo >= R.lo) this.recordedNote(set, t + 0.006, g * 0.6, lo, ring, dest, 0, kind, v / 1.3);
+        // A hammer-on: now and then the note is picked a scale step below and the finger hammers it home.
+        const under = inKey(m - 2) ? m - 2 : inKey(m - 1) ? m - 1 : 0;
+        if (R.tele && !bend && under >= R.lo && dur >= 0.22 && hash(t * 3, 43) < (expression.fill ? 0.35 : 0.2)) {
+          this.recordedNote(set, t - 0.012, g * 0.8, under, 0.055, dest, 0, 'grace', v / 1.3);
+          return this.recordedNote(set, t + 0.043, g * 0.85, m, ring - 0.043, dest, 0, kind, v / 1.4);
+        }
       }
-      const m = 60 + k + (oct + (R.oct || 0)) * 12 + n, g = Math.min(1.3, v) * R.gain * 0.6;
       // A rock riff is a double-stop: the melody note with its fifth underneath, through the rhythm amp.
       if (R.dyad && m - 5 >= R.lo) this.recordedNote(set, t + 0.004, g * 0.7, m - 5, ring, dest, 0, kind, v / 1.3);
       if (R.grip) this.leadOver(m, t, ring, R);
-      return this.recordedNote(set, t, g, m, ring, dest, 0, kind, v / 1.3);
+      return this.recordedNote(set, t, g, m, ring, dest, 0, kind, v / 1.3, false, {}, bend);
     }
     const f = midiHz(60 + k + oct * 12 + n), preset = leadPreset(voice, pocketOf(this.state.master)?.name);
     const L = this.hardTechno ? { ...preset, cut: 380, env: 500, spread: 10, atk: 0.18, sus: 0.45, rel: 0.6, level: 0.12, bite: 0, air: 0.2 } : preset;
@@ -4135,7 +4601,10 @@ export class Engine {
     const color = this.bassColor();
     const note = this.bassMidi(st), f = midiHz(note), subF = midiHz(this.bassMidi(st, 36, 38));
     // A chromatic approach note leads into the next bar and gets out of the way when the chord lands.
-    const len = st.ap ? sd * 0.9 : holdNext ? sd * 2 : sd * (0.9 + p.decay * 2);
+    let len = st.ap ? sd * 0.9 : holdNext ? sd * 2 : sd * (0.9 + p.decay * 2);
+    // A band's bassist holds each note into the next one (up to two beats) instead of stopping short.
+    if (this.stripMode && this.acidGap && !st.ap) len = Math.max(len, (this.acidGapSeconds ?? Math.min(8, this.acidGap) * sd) - 0.025);
+    this.acidGap = 0;
     if (Math.round(this.state.master.kit || 0) === 1 && this.state.artist?.style !== 'breaks') {
       const kit = this.rec('kit');
       if (kit) return this.sampledBass(kit, t, note, len, st.a);
@@ -5211,7 +5680,22 @@ function windTake(notes, index, pitchIndex, pass) {
   return pass % 2;
 }
 
+function jazzWindPitch(s, pat, pitch, placed = false) {
+  if (!placed && pat.jazz.style === 'jazzfunk' && pat.hook.v === 'tpt') {
+    const k = s.key > 6 ? s.key - 12 : s.key;
+    while (60 + k + pitch < 69) pitch += 12;
+    while (60 + k + pitch > 80) pitch -= 12;
+  }
+  return pitch;
+}
+
 // Is the hook sounding at (or about to play) step hi? A note started k steps ago still rings for its length.
+// The answer half's highest held note: where the final chorus's suspension lands.
+function peakStep(s) {
+  let at = -1;
+  for (let i = 16; i < 32; i++) if (s[i] && s[i][1] >= 2 && (at < 0 || s[i][0] > s[at][0])) at = i;
+  return at;
+}
 function hookBusy(hk, hi, hm) {
   const plays = (j) => hk.s[j] && (hm > 1 || j < 16);
   for (let k = 0; k < 16; k++) { const j = (hi - k + 32) % 32; if (plays(j) && hk.s[j][1] > k) return true; }
@@ -5242,11 +5726,12 @@ const PRE_HZ = 4500, BUILD_HZ = 3000;
 // phrase and broadens into a new section (classical.js tempoMap at low depth, deeper for calmer feelings), and the
 // ending slows over its last bars by the feeling's end.rit. A song with a sung stem keeps strict time, as does one
 // without a feeling.
-export function feelTempo(s, chain, pos, i16) {
+const GRID_TEMPO = new Set(['hypnotic', 'industrial', 'acid', 'dub', 'peak', 'hardtechno', 'deephouse', 'minimal', 'ukg', 'euphoric', 'trance', 'amapiano', 'bailefunk', 'jerseyclub']);
+export function feelTempo(s, chain, pos, i16, style = s.artist?.style) {
   const f = feelOf(s), n = chain.length;
-  if (!f || !n || s.sing?.on) return 1;
+  if (!f || !n || s.sing?.on || GRID_TEMPO.has(style) || jazzStyle(s, s.patterns[chain[pos]]) === 'jazzfunk') return 1;
   let m = 1;
-  if (s.patterns[chain[pos]]?.sec && s.artist?.style !== 'hardtechno' && jazzStyle(s, s.patterns[chain[pos]]) !== 'jazzfunk') {
+  if (s.patterns[chain[pos]]?.sec && jazzStyle(s, s.patterns[chain[pos]]) !== 'jazzfunk') {
     let a = pos;
     while (a > 0 && chain[a - 1] === chain[pos]) a--;
     const d = 0.25 + 0.1 * (1 - f.arousal), ph = ((((pos - a) % 4) * 16) + i16) / 64;
@@ -5277,7 +5762,10 @@ export class Sequencer {
 
   startAt(abs, t) {
     this.e.voxPrev = undefined;
+    this.jazzWindTempo = null;
     const chain = this.s.chainOn ? parseChain(this.s.chain) : [];
+    this.songBars = chain.length; this.chainArr = chain;
+    this.chainEntries = cleanChainEntries(this.s.chain, this.s.chainEntries);
     const bar = Math.floor(abs / 16), offset = abs % 16;
     const pos = chain.length ? bar % chain.length : -1;
     this.cur = pos >= 0 ? chain[pos] : this.s.current;
@@ -5301,6 +5789,7 @@ export class Sequencer {
 
   rewind(abs, t) {
     const step = abs - this.origin, bar = Math.floor(step / 16);
+    while (this.jazzWindTempo?.length > 1 && this.jazzWindTempo.at(-1).step >= step) this.jazzWindTempo.pop();
     this.chainPos = bar;
     if (step % 16 !== 0) this.advanceBar(bar * 16, t, step % 16);
   }
@@ -5424,7 +5913,7 @@ export class Sequencer {
       this.e.hardSection?.(t, this.cur, this.runPos, this.runLen, this.chainArr[this.chainPos]);
       return;
     }
-    const pats = this.s.patterns, sec = pats[this.cur]?.sec, f = feelOf(this.s);
+    const pats = this.s.patterns, sec = pats[this.cur]?.sec, f = jazzStyle(this.s, pats[this.cur]) === 'jazzfunk' ? null : feelOf(this.s);
     if (!sec && f && this.dropNext) return this.level(t, 0, [-1.2 * f.dyn.contrast, 16 * this.e.stepDur]);
     if (!sec) {
       if (this.verseFillSwell(t, this.chainArr, pos, offset)) return;
@@ -5462,21 +5951,31 @@ export class Sequencer {
   tick(abs, t, roomGridTime, editable = false, vocalSettling = false, crackleUntil = Infinity) {
     abs -= this.origin || 0;
     const s = this.s, e = this.e;
+    if (!this.jazzWindTempo || this.jazzWindOrigin !== this.origin) {
+      this.jazzWindTempo = [{ step: 0, bpm: s.bpm }];
+      this.jazzWindOrigin = this.origin;
+      delete this.jazzWindHistory;
+    } else if (this.jazzWindTempo.at(-1).bpm !== s.bpm) {
+      this.jazzWindTempo.push({ step: abs, bpm: s.bpm });
+    }
+    if (e.realtime === true) e.ukgVowelKeys?.audibility();
     this.advanceBar(abs, t);
     if (this.finished && this.songBars) return this.cur;
     const n = this.songBars || 0, pos = n ? (this.chainPos - 1) % n : -1, lf = this.liftFrom;
     if (s.artist?.style === 'dub' || e.dubBreakdown === true) e.dubSection?.(t, s.artist?.style === 'dub' && s.chainOn && pos >= 48 && pos < 56 && (this.cur === 4 || this.cur === 5));
     if (abs % 16 === 0) e.vocal(t, pos, 0, roomGridTime, false, vocalSettling);
     const pat = patternAt(s.patterns[this.cur], pos);
-    if (!pat.score) e.stepScale = n ? feelTempo(s, this.chainArr, pos, abs % 16) : 1;
+    if (!pat.score) e.stepScale = n ? feelTempo(s, this.chainArr, pos, abs % 16, e.playbackStyle ?? s.artist?.style) : 1;
     const firstTick = !e.playingPattern, previousJazz = jazzStyle(s, e.playingPattern);
     e.playingPattern = pat;
     if (firstTick || (abs % 16 === 0 && previousJazz !== jazzStyle(s, pat))) e.applyOutputTrim?.(false, t);
     const bar = Math.floor(abs / 16), vary = s.master.vary || 0;
+    const prevHarm = e.harm;
     e.harm = pat.prog?.length ? pat.prog[bar % pat.prog.length] : null;
     e.step = abs;
     e.stabPat = pat.steps.stab; e.stabLen = pat.len.stab || 16;
     e.wide = pat.sec === 'chorus';
+    e.brk = [4, 5].includes(this.cur);
     const sd = e.stepDur;
     const tt = t + swingLate(s, abs, sd);
     if (pat.jazz && isJazz(pat.jazz.style)) {
@@ -5492,12 +5991,13 @@ export class Sequencer {
     const hp = f ? this.hairpin(f, abs) : 1;
     // The breath is a lifted hand: ringing chords and the bass are damped, then let back in for the downbeat.
     if (held && abs % 16 === 12) e.breath(tt, false);
-    if (held && abs % 16 === 15) e.breath(tt + sd - 0.012, true);
+    if (held && abs % 16 === 15) e.breath(t + sd - 0.012, true);
     if (s.ending && n >= 16 && pos === n - 1 && !pat.score) return this.ending(pat, abs % 16, tt, sd, kl);
     // Turnaround: the last beat of a section anticipates the next section's first chord.
     const nx = n && pos + 1 < n && this.chainArr[pos + 1] !== this.cur ? patternAt(s.patterns[this.chainArr[pos + 1]], pos + 1) : null;
     if (nx && abs % 16 >= 12 && pat.prog?.length && nx.prog?.length) e.harm = nx.prog[(bar + 1) % nx.prog.length];
     if (kl && e.harm) e.harm = { r: e.harm.r + kl, c: e.harm.c };
+    if (e.gripHeld?.length && prevHarm && e.harm && (prevHarm.r !== e.harm.r || prevHarm.c !== e.harm.c)) e.dropChicks(t - sd / 2);
     const pk = pocketOf(s.master);
     if ((s.master.dust || 0) > 0.01) e.dust(t, sd, abs, crackleUntil);
     const arr = s.master.arr || 0, i16 = abs % 16;
@@ -5513,6 +6013,8 @@ export class Sequencer {
       for (const hit of build.rolls) e.trigger('snare', t + hit.offset * sd, hit.velocity);
     }
     const sung = pat.hook?.m && !pat.hook.h ? this.sungBar(bar, n ? pos : bar) : null;
+    // The peak's dropout (longform.js writePeak): one bar of only the lead (the chords, with no lead), then the band returns.
+    const alone = pat.peak === 'dropout' ? (sung || (pat.hook && !pat.hook.h && pat.hm) ? 'lead' : 'stab') : null;
     const hookStep = sung ? this.songBars && !sung.hook.m.c && sung.notes.some((o) => o.at === i16 && i16 % 8) : pat.hook && pat.hm ? pat.hook.s[abs % 32] : 0;
     const hard = s.artist?.style === 'hardtechno';
     if (hard && this.cur === 5 && this.runLen > 0) {
@@ -5532,7 +6034,7 @@ export class Sequencer {
       e.smoothChords(sc, t);
       // A lifted breakdown opens on a chord so its first bar does not fall into a gap.
       const soloed = Object.values(s.solos || {}).some(Boolean);
-      if (sc > 0 && i16 === 0 && !s.mutes.stab && (!soloed || s.solos.stab)) e.trigger('stab', t, 0.45);
+      if (sc > 0 && i16 === 0 && alone !== 'lead' && !s.mutes.stab && (!soloed || s.solos.stab)) e.trigger('stab', t, 0.45);
     }
     if (!festival && this.dropNext && this.smooth) { if (i16 === 0) e.dropDip(t, 16 * sd); } else if (!festival && this.dropNext && !hard) {
       if (i16 === 0) e.sweep(t, 16 * sd, arr);
@@ -5542,7 +6044,9 @@ export class Sequencer {
         if (i16 >= 12) e.trigger('snare', tt + sd / 2, rv * 0.85);
       }
     }
-    if (this.dropNow && i16 === 0 && !this.smooth) e.impact(t, arr);
+    if (alone) this.peakDrop = pos;
+    else if (i16 === 0 && pos > 0 && this.peakDrop === pos - 1) e.impact(t, Math.max(0.5, arr));
+    if (this.dropNow && i16 === 0 && !this.smooth && !alone) e.impact(t, arr);
     if (pat.score) this.scoreStep(pat.score, abs, t, sd);
     else e.variableScoreTempo = false;
     const anySolo = TRACK_IDS.some((id) => s.solos[id]);
@@ -5554,7 +6058,7 @@ export class Sequencer {
     const band = pk?.band && Math.round(s.master.kit || 0) === 1;
     // The rhythm guitar palm-mutes the verse and breakdown and opens up for the pre-chorus and chorus.
     e.palm = band && (this.cur === 2 || this.cur === 4);
-    if (band && i16 === 0 && pos > 0 && this.chainArr[pos - 1] !== this.cur && pat.steps.kick.some(Boolean) && !s.mutes.oh && (!anySolo || s.solos.oh)) {
+    if (band && !alone && i16 === 0 && pos > 0 && this.chainArr[pos - 1] !== this.cur && pat.steps.kick.some(Boolean) && !s.mutes.oh && (!anySolo || s.solos.oh)) {
       e.crash(tt + pocketLate(pk, 'oh', 0), this.cur === 6 || this.cur === 7 ? 1 : 0.7);
     }
     // A queued fill keeps its instrument when a single track is edited.
@@ -5563,7 +6067,7 @@ export class Sequencer {
     const hitContext = editable ? { e, cur: this.cur, runLen: this.runLen, smooth: this.smooth, build: this.build } : null;
     let kickAt;
     for (const id of TRACK_IDS) {
-      const on = !held && !s.mutes[id] && (!anySolo || s.solos[id]);
+      const on = !held && (!alone || (alone === 'stab' && id === 'stab')) && !s.mutes[id] && (!anySolo || s.solos[id]);
       if (build?.lowOff && (id === 'kick' || id === 'acid')) continue;
       if (build && !build.drop && (id === 'snare' || (['ch', 'oh', 'ride'].includes(id) && build.thin))) continue;
       if (build?.drop && on && id === 'kick') { e.trigger('kick', t, buildAmount); kickAt = t; continue; }
@@ -5624,7 +6128,8 @@ export class Sequencer {
         const hit = e.planHit(t, id, hitContext.cur, () => {
           if (held || this.s !== s || s.mutes[id] || (TRACK_IDS.some(k => s.solos[k]) && !s.solos[id])) return null;
           const current = patternAt(s.patterns[hitContext.cur], pos);
-          if (!current) return null;
+          // The final chorus's dropout bar leaves only the lead or the chords: no drum is planned or replanned into it.
+          if (!current || current.peak === 'dropout') return null;
           const hit = this.gridHit.call(hitContext, id, current, grid);
           return hit && { ...hit, key: JSON.stringify([hit.method, ...hit.args]), step, scale, harm };
         });
@@ -5640,24 +6145,37 @@ export class Sequencer {
       if (id === 'kick') kickAt = hit?.time;
     }
     // A band adds players by section (BAND_LAYER): strings under the changes, a piano doubling the strum.
-    if (band && i16 % 8 === 0 && pat.sec && !pat.score && !s.mutes.stab && (!anySolo || s.solos.stab)) e.bandLayer(tt, pat.sec, i16, s.artist?.style);
+    if (band && !alone && i16 % 8 === 0 && pat.sec && !pat.score && !s.mutes.stab && (!anySolo || s.solos.stab)) e.bandLayer(tt, pat.sec, i16, s.artist?.style);
     const hm = pat.hm || 0, scale = SCALES[s.scale]?.notes || SCALES.minor.notes;
     const hk = sung ? null : pat.hook && !pat.hook.h && this.songBars ? (pat.sec === 'pre' ? this.climb(pat.hook, bar % 4, scale) : this.motif(pat.hook, motifPlan(bar, this.songBars, this.cur, pat.hook.s.filter(Boolean).length), scale)) : pat.hook;
     const leadOn = !s.mutes.stab && (!anySolo || s.solos.stab), busy = sung ? this.songBars && leadOn && sung.busy[i16] : this.songBars && hk && hm && leadOn && hookBusy(hk, abs % 32, hm);
     const sp = pat.steps.stab;
     const roots = rootsFor(s, pat);
     const emptyEnding = roots?.answer === 'fiddle' && (sung ? !sung.busy.slice(12, 15).some(Boolean) : !hk || ![12, 13, 14].some((j) => hookBusy(hk, (abs - i16 + j) % 32, hm)));
-    if (hm && leadOn && i16 === 12 && emptyEnding && fiddleAnswerRoll(roots, bar)) {
+    if (hm && leadOn && !alone && i16 === 12 && emptyEnding && fiddleAnswerRoll(roots, bar)) {
       e.hook(tt, .28, (e.harm?.r || 0) + 7, 2 * sd, hk?.v || pat.hook?.v || 'warm', 0, false, .7, false, { role: 'fiddle-answer' });
     }
     // Licks fill the lead's rests instead of talking over it.
     const lick = this.lickCell(i16, vary);
-    if (lick && !held && leadOn && !busy && !(this.songBars && ((hk && hm) || sung?.any) && i16 === 15) && bar % 8 === 7 && !sp[abs % (pat.len.stab || 16)]) {
-      e.lick(tt, lick.v, lick.k);
+    const room = sung && pocketOf(s.master)?.walk ? this.lickRoom(sung, i16, sd) : FILL_RING;
+    if (lick && !held && leadOn && !alone && !busy && !(sung && pocketOf(s.master)?.walk && (this.answered === bar || room < 2 * sd)) && !(this.songBars && ((hk && hm) || sung?.any) && i16 === 15) && bar % 8 === 7 && !sp[abs % (pat.len.stab || 16)]) {
+      const phraseMidi = e.playbackStyle === 'lofihiphop'
+        ? Array.from({ length: 8 }, (_, i) => i * 2).filter((i) => !sp[(bar * 16 + i) % (pat.len.stab || 16)])
+          .flatMap((i) => {
+            const note = this.lickCell(i, vary);
+            if (!note) return [];
+            const h = this.rhodesHarmony(i).harm, p = s.params.stab, iv = chordIv(h, p), k = note.k;
+            return [60 + s.key + Math.round(p.octave) * 12 + harmRoot(h) + iv[k % iv.length] + 12 * Math.floor(k / iv.length)];
+          }) : undefined;
+      e.fillEnd = tt + room - 0.03;
+      e.lick(tt, lick.v, lick.k, phraseMidi);
+      e.fillEnd = null;
+      this.licked = bar;
     }
-    if (this.songBars && hk && hm && leadOn && !held) this.interplay(pat, hk, abs, bar, tt, sd, busy, anySolo, !!hk.s[abs % 32]);
-    if (this.songBars && sung?.part && leadOn && !held) this.interplay(pat, pat.hook, abs, bar, tt, sd, busy, anySolo, sung.notes.some((o) => o.at === i16));
-    if (sung && leadOn) this.sing(sung, i16, bar, tt, sd, scale);
+    if (this.songBars && hk && hm && leadOn && !held && !alone) this.interplay(pat, hk, abs, bar, tt, sd, busy, anySolo, !!hk.s[abs % 32]);
+    if (this.songBars && sung?.part && leadOn && !held && !alone) this.interplay(pat, pat.hook, abs, bar, tt, sd, busy, anySolo, sung.notes.some((o) => o.at === i16));
+    if (sung && leadOn) this.sing(sung, i16, bar, tt, sd, scale, pat.peak, !!alone);
+    if (sung && leadOn && !alone && pocketOf(s.master)?.walk && roots?.hook !== 'fiddle') this.answer(sung, i16, bar, tt, sd);
     if (hk && hm && !s.mutes.stab && (!anySolo || s.solos.stab)) {
       const hi = abs % 32, st = hk.s[hi];
       const x = hk.x || { space: 0.4, risk: 0.4, feel: 0.4, warmth: 0.5 };
@@ -5674,12 +6192,29 @@ export class Sequencer {
         const lean = (answer ? 0.006 : -0.003) * x.feel + (hash(hi, 97) - 0.5) * 0.008 * x.feel;
         const resolve = hm > 1 && answer && ph === 1 && !hk.s.slice(hi + 1).some(Boolean);
         const strong = !hk.h && (hi % 4 === 0 || st[1] >= 2), ht = tt + lean + (s.master.humanize || 0) * 0.008;
-        const expression = Object.hasOwn(WIND_HOOK, hk.v)
+        let expression = Object.hasOwn(WIND_HOOK, hk.v)
           ? { ...x, take: windTake(hk.s, hi, 0, Math.floor(abs / 32)) } : x;
+        // Country: the Telecaster sings the verse and chorus; the harmonica takes the intro and carries the breakdown.
+      if ([0, 4, 5].includes(this.cur)) expression = { ...expression, harp: 1, ...(this.cur && { brk: 1 }) };
+        let harmonyRegister = {};
+        if (e.playbackStyle === 'lofihiphop' && hk.v === 'tapekeys') {
+          const phrase = hk.s.flatMap((note, at) => {
+            if (!note || Math.floor(at / 16) !== Math.floor(hi / 16)) return [];
+            const resolveAt = hm > 1 && at >= 16 && ph === 1 && !hk.s.slice(at + 1).some(Boolean);
+            const suspension = pat.peak === 'suspension' && at >= 16 && note[1] >= 2 && at === peakStep(hk.s);
+            return [{ note, at: at % 16, pitch: note[0] + lift, strong: !hk.h && (at % 4 === 0 || note[1] >= 2), resolve: !hk.h && resolveAt && !suspension, suspension }];
+          });
+          expression = { ...expression, ...this.rhodesPhrase(phrase.map((o) => [o.pitch, o.strong, o.resolve, o.at, o.suspension]), hk) };
+          harmonyRegister = this.rhodesPhrase(phrase.filter((o) => o.note[1] >= 3)
+            .map((o) => [stepDeg(o.note[0], -2, scale) + lift, o.strong, false, o.at]), hk);
+        }
         const duration = swingDuration(s, abs, st[1], sd);
-        e.hook(ht, Math.min(1, (f ? feelVel(f, st[2]) : st[2]) * phraseVel), st[0] + lift, duration, hk.v, hk.o, strong, b, !hk.h && resolve, expression);
+        const v = Math.min(1, (f ? feelVel(f, st[2]) : st[2]) * phraseVel), top = pat.peak === 'suspension' && answer && st[1] >= 2 && hi === peakStep(hk.s);
+        if (top) this.suspend(ht, v, st[0] + lift, st[1], sd, hk, strong, b, expression, scale);
+        else e.hook(ht, v, st[0] + lift, duration, hk.v, hk.o, strong, b, !hk.h && resolve, expression);
+        if (pat.peak === 'entry') e.peakVoice(ht + 0.006, v * PEAK_ENTRY, st[0] + lift, duration, hk.o, strong);
         // At the peak a second player doubles the answer's held notes a third below.
-        if (this.cur === 6 && answer && hm > 1 && st[1] >= 3 && !hk.h && this.songBars) e.hook(ht + 0.004, Math.min(1, (f ? feelVel(f, st[2]) : st[2]) * phraseVel) * 0.55, stepDeg(st[0], -2, scale) + lift, duration, hk.v, hk.o, strong, b, false, { ...expression, harm: 1 });
+        if (this.cur === 6 && !alone && answer && hm > 1 && st[1] >= 3 && !hk.h && this.songBars) e.hook(ht + 0.004, v * 0.55, stepDeg(st[0], -2, scale) + lift, duration, hk.v, hk.o, strong, b, false, { ...expression, harm: 1, ...harmonyRegister });
       }
     }
     if (this.roll === null) this.rollCount = 0;
@@ -5712,7 +6247,9 @@ export class Sequencer {
     const hv = (1 - hum * 0.22 * hash(abs, k + 20)) * (1 - hum * (1 - accent)) * swell * pv;
     const ghostSnare = id === 'snare' && liveKit;
     const under = id === 'stab' && n && sung?.any ? STAB_UNDER_VOICE[pat.sec && sung.part === 'v' ? 'n' : sung.part] ?? STAB_UNDER_VOICE.n : 1;
-    const vel = (v === 2 ? 1 : v === 1 ? (ghostSnare ? 0.45 : 0.78) : v) * hv * under * hp;
+    // A country chorus band backs off its rhythm guitar a little so the Telecaster's line stays on top.
+    const bed = id === 'stab' && band && pk?.walk && this.cur === 6 ? 0.8 : 1;
+    const vel = (v === 2 ? 1 : v === 1 ? (ghostSnare ? 0.45 : 0.78) : v) * hv * under * hp * bed;
     if (!v) return null;
     if (id === 'vox') return { method: 'vox', args: [ht, vel, this.e.playbackStyle === 'bailefunk' ? abs : i], time: ht };
     if (band && id === 'snare' && (this.cur === 3 ? i16 >= 12 : i16 >= fillAt))
@@ -5759,10 +6296,86 @@ export class Sequencer {
     return v ? (v === 2 ? 1 : v === 1 ? 0.78 : v) / base : 0;
   }
 
+  jazzFunkWindNotes(pat, bar, pos, history) {
+    if (history.funkBar === bar) return history.funkNotes;
+    const s = { ...this.s, mutes: { ...this.s.mutes, ...Object.fromEntries(TRACK_IDS.filter((id) => id !== 'stab').map((id) => [id, true])) } };
+    const e = { state: s, stepDur: this.e.stepDur, harm: this.jazzHarmonyAt(pat, bar, pos), playingPattern: pat, trigger: () => {} }, player = Object.create(this), notes = [];
+    Object.assign(player, { s, e, cur: pos < 0 ? this.cur : this.chainArr[pos], funkLead: history.funkLead, jazzExpression: () => pat.hook.x });
+    let at;
+    e.hook = (t, v, n, dur) => notes.push([at, dur / e.stepDur, n, v, dur]);
+    for (at = 0; at < 16; at++) {
+      const abs = bar * 16 + at;
+      player.jazzfunkStep(pat, abs, abs * e.stepDur + swingLate(s, abs, e.stepDur), pos, this.songBars || 0);
+    }
+    history.funkLead = player.funkLead;
+    history.funkBar = bar;
+    return history.funkNotes = notes;
+  }
+
+  jazzExpression(hook, notes, index, bar, pitchIndex = 2, actualPitch) {
+    if (!Object.hasOwn(WIND_HOOK, hook.v) || !notes[index]) return hook.x;
+    const s = this.s, pat = this.e.playingPattern;
+    if (pat?.jazz?.style === 'jazzfunk' && hook.v !== 'harmon') return hook.x;
+    if (!pat?.jazz || !isJazz(pat.jazz.style)) return { ...hook.x, take: windTake(notes, index, pitchIndex, bar) };
+    const chain = s.chainOn ? parseChain(s.chain) : [];
+    const key = JSON.stringify([s.key, s.swing, s.master.swing8, s.feel, s.sing?.on, chain, s.chainEntries, s.ending, chain.length ? null : this.cur, s.patterns]);
+    let history = this.jazzWindHistory;
+    if (!history || history.key !== key || history.bar > bar) history = this.jazzWindHistory = { key, bar: 0, counts: new Map() };
+    const noteKey = (p, note, placed, b, at) => {
+      const pitch = note[placed ? 0 : 2];
+      let bank = p.hook.v;
+      if (bank === 'tpt') {
+        const step = b * 16 + at, bpm = this.jazzWindTempo?.findLast((change) => change.step <= step)?.bpm ?? s.bpm;
+        const sd = 60 / bpm / 4 * (chain.length ? feelTempo(s, chain, b % chain.length, at) : 1);
+        const duration = !placed && Number.isFinite(note[4]) ? note[4] : !placed && p.jazz.style === 'bossa' ? note[1] * sd : swingDuration(s, step, note[1], sd);
+        const layer = trumpetStaccatoLayer(note[placed ? 2 : 3], duration);
+        if (layer == null) return null;
+        bank = `jts${layer}`;
+      }
+      return `${bank}:${jazzWindPitch(s, p, pitch, placed) + (p.hook.o || 0) * 12}`;
+    };
+    for (; history.bar < bar; history.bar++) {
+      const b = history.bar, pos = chain.length ? b % chain.length : -1, slot = pos < 0 ? this.cur : chain[pos];
+      const p = patternAt(s.patterns[slot], pos);
+      if (!p?.jazz || !isJazz(p.jazz.style) || !p.hm || !p.hook || !Object.hasOwn(WIND_HOOK, p.hook.v)) continue;
+      let prior;
+      if (p.hook.h) prior = p.hook.s.slice((b % 2) * 16, (b % 2 + 1) * 16);
+      else {
+        const h = this.jazzHarmonyAt(p, b, pos);
+        const final = s.ending && chain.length && pos === chain.length - 1;
+        if (p.jazz.style === 'jazzfunk') prior = this.jazzFunkWindNotes(p, b, pos, history);
+        else if (p.jazz.bossaPart) {
+          const local = this.bossaSectionBar(b, pos);
+          prior = final ? [[0, 10, h.r, 0.67]] : bossaLine(p.jazz.bossaPart, local, h, p.jazz.seed, (b - local) / 8);
+        } else prior = final ? [[0, p.jazz.style === 'jazzfunk' ? 6 : 8, h.r + CHORDS[h.c].iv[1], p.jazz.style === 'bossa' ? 0.6 : 0.7]] : jazzNotes(p.jazz.style, p.jazz.seed, b, h, slot === 2);
+      }
+      for (const [i, note] of prior.entries()) {
+        if (!note) continue;
+        const k = noteKey(p, note, !!p.hook.h, b, p.hook.h ? i : note[0]);
+        if (k == null) continue;
+        history.counts.set(k, (history.counts.get(k) || 0) + 1);
+      }
+    }
+    if (pat.jazz.style === 'jazzfunk' && pitchIndex === 2) {
+      const at = notes[index][0];
+      notes = this.jazzFunkWindNotes(pat, bar, chain.length ? bar % chain.length : -1, history);
+      index = notes.findIndex((note) => note[0] === at);
+      if (index < 0) return hook.x;
+    }
+    const targetNote = Number.isFinite(actualPitch) ? notes[index].map((n, i) => i === pitchIndex ? actualPitch : n) : notes[index];
+    const target = noteKey(pat, targetNote, pitchIndex === 0, bar, pitchIndex === 0 ? index % 16 : notes[index][0]);
+    if (target == null) return { ...hook.x, take: 0 };
+    let count = history.counts.get(target) || 0;
+    for (let i = pitchIndex === 0 ? index - index % 16 : 0; i < index; i++) {
+      if (notes[i] && noteKey(pat, notes[i], pitchIndex === 0, bar, pitchIndex === 0 ? i % 16 : notes[i][0]) === target) count++;
+    }
+    return { ...hook.x, take: count % 2 };
+  }
+
   jazzHook(pat, abs, t, sd) {
     if (!pat.hook.h) return false;
     const note = pat.hook.s[abs % 32];
-    if (note) this.e.hook(t, note[2], note[0], swingDuration(this.s, abs, note[1], sd), pat.hook.v, pat.hook.o, false, 0.8, false, pat.hook.x);
+    if (note) this.e.hook(t, note[2], note[0], swingDuration(this.s, abs, note[1], sd), pat.hook.v, pat.hook.o, false, 0.8, false, this.jazzExpression(pat.hook, pat.hook.s, abs % 32, Math.floor(abs / 16), 0));
     return true;
   }
 
@@ -5797,45 +6410,125 @@ export class Sequencer {
     if (enabled('stab') && (final || pat.steps.stab[i] && (!solo || bar % 2 === 0 || i === 6))) e.trigger('stab', t, style === 'modal' ? 0.62 : solo ? 0.42 : 0.56);
     if (enabled('stab') && pat.hook && pat.hm && !this.jazzHook(pat, abs, t, sd)) {
       const notes = final ? [[0, 8, h.r + CHORDS[h.c].iv[1], 0.7]] : jazzNotes(style, seed, bar, h, solo);
-      for (const [at, dur, n, v] of notes) if (at === i) e.hook(t, v, n, swingDuration(s, abs, dur, sd), pat.hook.v, pat.hook.o, i % 8 === 0, 0.8, false, pat.hook.x);
+      for (const [index, [at, dur, n, v]] of notes.entries()) if (at === i) e.hook(t, v, n, swingDuration(s, abs, dur, sd), pat.hook.v, pat.hook.o, i % 8 === 0, 0.8, false, this.jazzExpression(pat.hook, notes, index, bar));
     }
     return this.cur;
   }
 
   jazzfunkStep(pat, abs, t, pos, bars) {
     const e = this.e, s = this.s, i = abs % 16, bar = Math.floor(abs / 16), sd = e.stepDur;
+    const seed = pat.jazz.seed, solo = this.cur === 2, groove = funkGroove(seed, bar, solo);
+    let start = pos, end = pos + 1;
+    const sec = this.chainEntries?.[pos]?.sec;
+    const same = (at) => sec != null ? this.chainEntries?.[at]?.sec === sec : this.chainArr[at] === this.cur;
+    while (start > 0 && same(start - 1)) start--;
+    while (end < bars && same(end)) end++;
+    const sectionBar = bars ? pos - start : bar % 48, sectionBars = bars ? end - start : 48;
+    const intro = this.cur === 6 && start === 0 && sectionBars >= 8 && sectionBar < 4;
+    const keysOut = intro && sectionBar < 2 || solo && sectionBar >= 16 && sectionBar < 20;
+    const hits = solo && sectionBars >= 8 && sectionBar >= sectionBars - 2;
+    const transition = bars && end < bars && pos === end - 1;
+    if (transition) {
+      groove.fill = groove.big = true;
+      groove.snare = [...new Set([...groove.snare, 10, 13, 14, 15])];
+      groove.kick = [...new Set([...groove.kick, 14])];
+    }
+    if (hits) {
+      const figure = sectionBar === sectionBars - 2 ? [0, 6, 10] : [0, 3, 6, 12, 15];
+      groove.kick = groove.snare = groove.comp = figure;
+      groove.chank = [];
+    }
     const enabled = (id) => !s.mutes[id] && (!Object.values(s.solos).some(Boolean) || s.solos[id]);
     const final = s.ending && bars && pos === bars - 1;
     if (final && i) return this.cur;
-    const accent = (id) => pat.steps[id][abs % (pat.len[id] || 16)] === 2 ? 1 / 0.78 : 1;
-    if (!final) {
-      const kick = this.jazzGrid(pat, 'kick', abs, FUNK_KICK[0], FUNK_KICK[bar % 2].includes(i));
-      const snare = this.jazzGrid(pat, 'snare', abs, FUNK_SNARE, FUNK_SNARE.includes(i), [4, 12]);
-      if (enabled('kick') && kick) e.trigger('kick', t, 0.65 * kick);
-      if (enabled('snare') && snare) e.trigger('snare', t, (i % 8 === 4 ? 0.72 : 0.18) * snare);
-      if (enabled('ch') && pat.steps.ch[abs % (pat.len.ch || 16)]) e.trigger('ch', t, (i % 4 === 0 ? 0.32 : i % 2 ? 0.17 : 0.23) * accent('ch'));
-      if (enabled('oh') && pat.steps.oh[abs % (pat.len.oh || 16)]) e.trigger('oh', t, 0.24 * accent('oh'));
+    if (final && pat.prog?.length) e.harm = pat.prog[0];
+    const jitter = (salt) => hash(abs + seed, salt);
+    const kickAt = t + (jitter(201) * 2 - 1) * 0.001;
+    const comp = this.jazzGrid(pat, 'stab', abs, FUNK_COMP[0], final || groove.comp.includes(i));
+    if (final) {
+      if (enabled('kick') && this.jazzGrid(pat, 'kick', abs, FUNK_KICK[0], true)) e.trigger('kick', t, 0.95);
+      if (enabled('oh') && pat.steps.oh.some(Boolean)) e.crash(t, 0.7);
     }
-    const bass = funkBass(s.key, e.harm, bar), note = bass.find(([at]) => at === i);
+    if (!final) {
+      const kick = this.jazzGrid(pat, 'kick', abs, FUNK_KICK[0], groove.kick.includes(i));
+      const snare = this.jazzGrid(pat, 'snare', abs, FUNK_SNARE, groove.snare.includes(i), [4, 12]);
+      if (enabled('kick') && kick) e.trigger('kick', kickAt, (i === 0 ? 0.8 : 0.66 + jitter(202) * 0.08) * kick);
+      if (enabled('snare') && snare) {
+        const back = i === 4 || i === 12, fill = groove.fill && i >= (groove.big ? 9 : 13);
+        const at = t + (back ? (jitter(203) * 2 - 1) * 0.001 : 0.006 + jitter(204) * 0.004);
+        e.trigger('snare', at, (back ? 0.76 : fill ? 0.32 + jitter(205) * 0.18 : 0.25 + jitter(206) * 0.05) * snare);
+      }
+      const ch = this.jazzGrid(pat, 'ch', abs, Array.from({ length: 16 }, (_, k) => k), groove.ch.includes(i));
+      const oh = this.jazzGrid(pat, 'oh', abs, [14], groove.oh.includes(i));
+      const hatAt = t + (i % 2 ? 0.003 + jitter(207) * 0.004 + (jitter(208) * 2 - 1) * 0.002 : 0);
+      if (enabled('ch') && ch) e.trigger('ch', hatAt, (i % 4 === 0 ? 0.38 : i % 2 ? 0.28 : 0.32) * (hits ? 0.7 : 1) * (0.94 + jitter(209) * 0.12) * ch);
+      if (!hits && enabled('oh') && oh) {
+        const kit = e.rec?.('kit');
+        if (kit && Math.round(s.master.kit) === 1) {
+          const buf = kit[jitter(212) < 0.5 ? 'hh_half' : 'hh_half_2'], fx = e.liveFx('oh', buf);
+          const close = t - swingLate(s, abs, sd) + (16 - i) * sd;
+          e.playBuf(buf, hatAt, 0.3 * 0.25 * oh * dbGain(JAZZ_MIX.jazzfunk.oh), e.ch.oh.input, fx.rate, Math.min(fx.dur || Infinity, Math.max(0.02, close - hatAt - 0.025)), { ...fx.fx, release: 0.005 });
+        } else e.trigger('oh', hatAt, 0.25 * oh);
+      }
+      const guitar = this.jazzGrid(pat, 'perc', abs, FUNK_GUITAR, groove.guitar.includes(i) || groove.chank.includes(i));
+      if (enabled('perc') && guitar && !comp) {
+        const chank = groove.chank.includes(i), name = chank ? 'gtr' : 'gtrmute';
+        const at = t + 0.002 + jitter(210) * 0.003, dur = chank ? Math.min(0.13, sd * 0.8) : 0.045;
+        const v = (chank ? 0.48 : [5, 7, 13, 15].includes(i) ? 0.38 : 0.28) * (hits ? 0.7 : 1) * guitar;
+        const notes = jazzVoicing(e.harm, s.key, 'jazzfunk').map((n) => n > 72 ? n - 12 : n);
+        const pitches = chank ? notes.slice(-3) : [notes.at(-1)];
+        if (e.rec) {
+          const set = e.rec(name);
+          if (!set) loadBand(name);
+          else if (chank) for (const [k, m] of pitches.entries()) e.recordedNote(set, at + k * 0.0015, v * 2, m, dur, e.ch.perc.input, -5, name, 0.9);
+          else {
+            const m = pitches[0], [center, buf] = set.reduce((a, b) => Math.abs(b[0] - m) < Math.abs(a[0] - m) ? b : a);
+            e.playBuf(buf, at, v * 2, e.ch.perc.input, 2 ** ((m - center) / 12), dur, { lp: 9000, fade: 0.002, release: 0.02 });
+          }
+        } else for (const [k, m] of pitches.entries()) e.add?.('guitar', at + k * 0.0015, m, dur, v);
+      }
+    }
+    const nextPat = bars && this.chainArr[pos + 1] != null ? s.patterns[this.chainArr[pos + 1]] : pat;
+    const next = this.jazzHarmonyAt(nextPat, bar + 1, pos + 1);
+    const bass = funkBass(s.key, e.harm, bar, seed, next);
+    const note = final || hits && groove.kick.includes(i) ? [i, final ? 12 : 0.8, bass[0][2], 0.9] : hits ? null : bass.find(([at]) => at === i) || (groove.kick.includes(i) ? [i, 1, bass[0][2], 0.78] : null);
     const st = this.jazzGrid(pat, 'acid', abs, funkBass(0, pat.prog?.[0] || e.harm, 0).map(([at]) => at), { on: !!note, n: 0, a: false, s: false });
     if (enabled('acid') && st?.on) {
       const [, dur, m, v] = note || [i, 1, bass[0][2], 0.75];
       e.noteVel = v;
-      e.acid(t, { ...st, n: m - 36 - s.key - harmRoot(e.harm) + st.n, ap: true }, false, false, swingDuration(s, abs, final ? 6 : dur, sd), undefined, t);
+      const at = kickAt + 0.004 + jitter(211) * 0.002;
+      e.acid(at, { ...st, n: m - 36 - s.key - harmRoot(e.harm) + st.n, ap: true }, false, false, swingDuration(s, abs, dur, sd), undefined, kickAt);
       e.noteVel = 1;
     }
-    const comp = this.jazzGrid(pat, 'stab', abs, FUNK_COMP[0], final || FUNK_COMP[bar % 2].includes(i));
-    if (enabled('stab') && comp) e.trigger('stab', t, (this.cur === 2 ? 0.48 : 0.6) * comp);
-    if (enabled('stab') && pat.hook && pat.hm && !this.jazzHook(pat, abs, t, sd)) {
-      const notes = final ? [[0, 6, e.harm.r + CHORDS[e.harm.c].iv[1], 0.7]] : jazzNotes('jazzfunk', pat.jazz.seed, bar, e.harm, this.cur === 2);
-      for (const [at, dur, pitch, v] of notes) if (at === i) {
+    if (enabled('stab') && comp) e.trigger('stab', final ? t : t + 0.003, (final ? 0.85 : hits ? 0.7 : keysOut ? 0.35 : solo ? 0.48 : 0.6) * comp);
+    if (!intro && !hits && !final && enabled('stab') && pat.hook && pat.hm && !this.jazzHook(pat, abs, t, sd)) {
+      const firstHead = this.cur === 6 && start === 0 && sectionBars >= 16;
+      let leadBar = sectionBar;
+      if (firstHead && sectionBar < 10) leadBar -= 4;
+      else if (firstHead && sectionBar < 12) leadBar -= 2;
+      const notes = funkNotes(seed, leadBar, e.harm, solo, { headOut: this.cur === 7, sectionBars, key: s.key });
+      for (const [index, [at, dur, pitch, v]] of notes.entries()) if (at === i) {
         const k = s.key > 6 ? s.key - 12 : s.key;
         let n = pitch;
+        const peak = solo && sectionBar === sectionBars - 4;
         if (pat.hook.v === 'tpt') {
-          while (60 + k + n < 69) n += 12;
-          while (60 + k + n > 80) n -= 12;
+          let m = 60 + k + n;
+          if (peak) {
+            const high = [80, 79, 78, 77, 76].find((m) => CHORDS[e.harm.c].iv.some((x) => (m - s.key - e.harm.r - x) % 12 === 0));
+            if (high != null) m = high;
+          }
+          const last = this.funkLead;
+          const connected = last && abs > last.step && t - last.end < 2 * sd;
+          let leaps = connected ? last.leaps : 0;
+          if (connected && Math.abs(m - last.pitch) > 5 && (solo || Math.abs(m - last.pitch) > 9 || leaps)) {
+            const tones = Array.from({ length: 12 }, (_, j) => 69 + j).filter((p) => Math.abs(p - last.pitch) <= 5 && CHORDS[e.harm.c].iv.some((x) => (p - s.key - e.harm.r - x) % 12 === 0));
+            if (tones.length) m = tones.reduce((a, b) => Math.abs(b - m) < Math.abs(a - m) ? b : a);
+          }
+          if (connected && Math.abs(m - last.pitch) > 5) leaps++;
+          this.funkLead = { step: abs, end: t + swingDuration(s, abs, dur, sd) * 0.92, pitch: m, leaps };
+          n = m - 60 - k;
         }
-        e.hook(t, v, n, swingDuration(s, abs, dur, sd), pat.hook.v, pat.hook.o, i % 4 === 0, 0.7, false, pat.hook.x);
+        e.hook(t, v, n, swingDuration(s, abs, dur, sd), pat.hook.v, pat.hook.o, false, 0.7, false, this.jazzExpression(pat.hook, notes, index, bar, 2, n));
       }
     }
     return this.cur;
@@ -5868,7 +6561,7 @@ export class Sequencer {
     if (enabled('stab') && comp) e.trigger('stab', t, (i % 8 === 0 ? 0.5 : 0.43) * comp);
     if (enabled('stab') && pat.hook && pat.hm && !this.jazzHook(pat, abs, t, sd)) {
       const notes = final ? [[0, 8, h.r + CHORDS[h.c].iv[1], 0.6]] : jazzNotes('bossa', pat.jazz.seed, bar, h, this.cur === 2);
-      for (const [at, dur, n, v] of notes) if (at === i) e.hook(t, v, n, dur * sd, pat.hook.v, pat.hook.o, i % 8 === 0, 0.8, false, pat.hook.x);
+      for (const [index, [at, dur, n, v]] of notes.entries()) if (at === i) e.hook(t, v, n, dur * sd, pat.hook.v, pat.hook.o, i % 8 === 0, 0.8, false, this.jazzExpression(pat.hook, notes, index, bar));
     }
     return this.cur;
   }
@@ -5924,7 +6617,8 @@ export class Sequencer {
         const pickup = dur <= 2 ? -0.10 : 0;
         const layBack = dur >= 4 ? 0.07 * Math.sin((j + local % 4) * 1.7) : 0;
         const take = dur < 2.5 && (j + local) % 3 === 0 ? 1 : 0;
-        e.hook(time('hook', pickup + layBack), v, n, dur * sd, pat.hook.v, pat.hook.o, anchor, 0.8, false, { ...pat.hook.x, take });
+        const expression = Object.hasOwn(WIND_HOOK, pat.hook.v) ? this.jazzExpression(pat.hook, notes, j, bar) : { ...pat.hook.x, take };
+        e.hook(time('hook', pickup + layBack), v, n, dur * sd, pat.hook.v, pat.hook.o, anchor, 0.8, false, expression);
       }
     }
     return this.cur;
@@ -5933,7 +6627,7 @@ export class Sequencer {
   // Country bass walks up the scale into a change: the two scale tones under the next root, on beat 4 and its "and".
   walkUp(pat, nx, bar, kl) {
     const prog = pat.prog, next = (nx?.prog?.length ? nx.prog : prog)?.[(bar + 1) % (nx?.prog?.length || prog?.length || 1)];
-    if (!prog?.length || !next || next.r === prog[bar % prog.length].r || hash(bar, 95) > 0.5) return null;
+    if (!prog?.length || !next || next.r === prog[bar % prog.length].r || hash(bar, 95) > 0.7) return null;
     const T = next.r, scale = SCALES[this.s.scale]?.notes || SCALES.major.notes;
     const below = [...new Set(scale.map((d) => { let x = ((d % 12) + 12) % 12; while (x >= T) x -= 12; while (x < T - 12) x += 12; return x; }))].sort((a, b) => b - a);
     return below.length >= 2 ? [below[1], below[0]] : null;
@@ -5959,6 +6653,29 @@ export class Sequencer {
 
   // Parts that listen to the lead. In grooves and peaks the bass answers the hook's rests with an off-beat octave,
   // or a walk into the next chord; breakdowns get a quiet guide-tone line (3rds and 7ths) under the B-phrase.
+  rhodesHarmony(at) {
+    const s = this.s, pat = this.e.playingPattern, bar = Math.floor(this.e.step / 16);
+    const n = this.songBars || 0, pos = n ? (this.chainPos - 1) % n : -1, lf = this.liftFrom;
+    const lift = s.ending && pat.lift && lf > 0 && (pos >= lf || (pos === lf - 1 && at >= 12)) ? pat.lift : 0;
+    const nx = n && pos + 1 < n && this.chainArr[pos + 1] !== this.cur ? patternAt(s.patterns[this.chainArr[pos + 1]], pos + 1) : null;
+    let harm = pat.prog?.length ? pat.prog[bar % pat.prog.length] : null;
+    if (nx && at >= 12 && pat.prog?.length && nx.prog?.length) harm = nx.prog[(bar + 1) % nx.prog.length];
+    if (lift && harm) harm = { r: harm.r + lift, c: harm.c };
+    return { harm, lift };
+  }
+
+  rhodesPhrase(notes, hook) {
+    if (this.e.playbackStyle !== 'lofihiphop' || hook.v !== 'tapekeys') return {};
+    const s = this.s, base = 60 + (s.key > 6 ? s.key - 12 : s.key) + (hook.o || 0) * 12;
+    const scale = SCALES[s.scale]?.notes || SCALES.minor.notes;
+    const phrase = rhodesLoFiPhrase(notes.flatMap(([n, strong, up, at, suspension]) => {
+      const { harm, lift } = at == null ? { harm: this.e.harm, lift: this.keyLift || 0 } : this.rhodesHarmony(at);
+      const pitch = hookSnap(n + lift - (this.keyLift || 0), harm, s.params.stab, strong, up);
+      return suspension ? [base + pitch, base + stepDeg(pitch, 1, scale)] : [base + pitch];
+    }));
+    return { rhodesOctave: phrase?.shift ?? null, rhodesFM: phrase?.fm ?? true };
+  }
+
   interplay(pat, hk, abs, bar, t, sd, busy, anySolo, leadStarts) {
     if (this.s.artist?.style === 'hardtechno') return;
     const s = this.s, e = this.e, i16 = abs % 16, len = pat.len.acid || 16, a = pat.steps.acid;
@@ -5976,7 +6693,22 @@ export class Sequencer {
       const cands = [iv[1], iv[3] ?? iv[2]].flatMap((x) => [-12, 0, 12].map((o) => home + r + x + o)).filter((m) => m !== prev || i16 === 0);
       const n = cands.reduce((b, m) => (Math.abs(m - prev) < Math.abs(b - prev) ? m : b));
       this.counter = n;
-      e.hook(t + 0.003, 0.3, n, 8 * sd, hk.v, hk.o, true, 0.5, false, { ...(hk.x || {}), harm: 1, counter: 1 });
+      let rhodesOctave, rhodesFM;
+      if (hk.v === 'tapekeys' && RHODES_STYLES.has(e.playbackStyle)) {
+        if (this.rhodesCounterAt !== bar) {
+          const next = cands.filter((m) => m !== n).reduce((b, m) => Math.abs(m - n) < Math.abs(b - n) ? m : b, Infinity);
+          const top = 60 + (s.key > 6 ? s.key - 12 : s.key) + (hk.o || 0) * 12 + Math.max(n, Number.isFinite(next) ? next : n);
+          this.rhodesCounterOctave = e.playbackStyle === 'lofihiphop'
+            ? this.rhodesPhrase([n, Number.isFinite(next) ? next : n].map((m) => [m, true, false]), hk).rhodesOctave
+            : -12 * Math.max(0, Math.ceil((top - 68) / 12));
+          this.rhodesCounterFM = e.playbackStyle === 'lofihiphop'
+            && this.rhodesPhrase([n, Number.isFinite(next) ? next : n].map((m) => [m, true, false]), hk).rhodesFM;
+          this.rhodesCounterAt = bar;
+        }
+        rhodesOctave = this.rhodesCounterOctave;
+        rhodesFM = this.rhodesCounterFM;
+      }
+      e.hook(t + 0.003, 0.3, n, 8 * sd, hk.v, hk.o, true, 0.5, false, { ...(hk.x || {}), harm: 1, counter: 1, rhodesOctave, rhodesFM });
     }
   }
 
@@ -6051,19 +6783,61 @@ export class Sequencer {
 
   // Sing the notes that start on this step: pitch and length as written, the verse a little softer than the chorus,
   // a breath before a drop, and at the peak a second voice a third under the held notes of the answering phrase.
-  sing(sung, i16, bar, t, sd, scale) {
+  sing(sung, i16, bar, t, sd, scale, peak = null, alone = false) {
     const s = this.s, e = this.e, hk = sung.hook, x = hk.x || { space: 0.4, risk: 0.4, feel: 0.4, warmth: 0.5 };
+    // The suspension lands on the answer bar's highest held note.
+    const top = peak === 'suspension' && bar % 2 === 1 ? sung.notes.reduce((a, o) => (o.x[1] >= 2 && (!a || o.x[2] > a.x[2]) ? o : a), null) : null;
+    let register = {}, harmonyRegister = {};
+    if (e.playbackStyle === 'lofihiphop' && hk.v === 'tapekeys') {
+      const pitch = (o) => (o.sh ? stepDeg(o.x[2], o.sh, scale) : o.x[2]) + (this.keyLift || 0);
+      register = this.rhodesPhrase(sung.notes.map((o) => [pitch(o), strongNote(o.x[0], o.x[1]), false, o.at, o === top && !o.sh]), hk);
+      harmonyRegister = this.rhodesPhrase(sung.notes.filter((o) => o.q === 'n' && o.x[4] % 2 === 1 && o.x[1] >= 6)
+        .map((o) => [stepDeg(pitch(o) - (this.keyLift || 0), -2, scale) + (this.keyLift || 0), strongNote(o.x[0], o.x[1]), false, o.at]), hk);
+    }
     for (const o of sung.notes) {
       if (o.at !== i16 || (this.dropNext && i16 >= 8 && !o.pickup)) continue;
       const [start, dur, w, vel, ph] = o.x, lift = this.keyLift || 0, semi = o.sh ? stepDeg(w, o.sh, scale) : w;
       const sec = o.q === 'v' ? (s.patterns[this.cur]?.sec ? 1.15 : 0.82) : o.q === 'b' ? 0.6 : 1, strong = strongNote(start, dur);
       const ht = t + (hash(start, 97) - 0.5) * 0.008 * x.feel + (s.master.humanize || 0) * 0.008;
       const f = feelOf(s), b = 0.58 + 0.42 * ((((bar % 8) + 8) % 8) / 7), v = Math.min(1, (f ? feelVel(f, vel) : vel) * sec) * (SUNG_VOICE[hk.v] ?? 1);
-      const expression = o.take == null ? x : { ...x, take: o.take };
+      let expression = { ...(o.take == null ? x : { ...x, take: o.take }), ...register };
+      // Country: the Telecaster sings the verse and chorus; the harmonica takes the intro and carries the breakdown.
+      if ([0, 4, 5].includes(this.cur)) expression = { ...expression, harp: 1, ...(this.cur && { brk: 1 }) };
       const duration = swingDuration(s, bar * 16 + i16, dur, sd);
-      e.hook(ht, v, semi + lift, duration, hk.v, hk.o, strong, b, false, expression);
-      if (this.cur === 6 && o.q === 'n' && ph % 2 === 1 && dur >= 6 && this.songBars) e.hook(ht + 0.004, v * 0.55, stepDeg(semi, -2, scale) + lift, duration, hk.v, hk.o, strong, b, false, { ...expression, harm: 1 });
+      if (o === top && !o.sh) this.suspend(ht, v, semi + lift, dur, sd, hk, strong, b, expression, scale);
+      else e.hook(ht, v, semi + lift, duration, hk.v, hk.o, strong, b, false, expression);
+      if (peak === 'entry') e.peakVoice(ht + 0.006, v * PEAK_ENTRY, semi + lift, duration, hk.o, strong);
+      if (this.cur === 6 && !alone && o.q === 'n' && ph % 2 === 1 && dur >= 6 && this.songBars) e.hook(ht + 0.004, v * 0.55, stepDeg(semi, -2, scale) + lift, duration, hk.v, hk.o, strong, b, false, { ...expression, harm: 1, ...harmonyRegister });
     }
+  }
+
+  // A country phrase-end lick rings up to FILL_RING, or until the sung line comes back (seconds of rest from i16).
+  lickRoom(sung, i16, sd) {
+    const k = sung.busy.slice(i16, i16 + Math.ceil(FILL_RING / sd) + 1).findIndex(Boolean);
+    return k < 0 ? FILL_RING : Math.min(FILL_RING, k * sd);
+  }
+
+  // Country call and response: where the Telecaster's line breathes for a beat and a half, the harmonica answers with a
+  // short run down (or up) the chord's major pentatonic onto a chord tone. One answer a bar at most, never over a melody note.
+  answer(sung, i16, bar, t, sd) {
+    if ((this.cur !== 2 && this.cur !== 6) || i16 % 2 || i16 < 2 || i16 > 10 || this.answered === bar || this.licked === bar || !sung.part) return;
+    if (hash(bar, 131) > 0.85) return;
+    const e = this.e, hk = sung.hook, x = hk.x || {}, root = harmRoot(e.harm);
+    const lick = HARP_RUNS[Math.floor(hash(bar, 132) * HARP_RUNS.length)];
+    const len = Math.max(...lick.map(([at, , d]) => at + d));
+    if (sung.busy.slice(i16, i16 + len + 1).some(Boolean)) return;
+    this.answered = bar;
+    const base = ((root % 12) + 12) % 12 - (root % 12 > 6 ? 12 : 0);
+    const ex = { ...x, harp: 1, fill: 1 };
+    lick.forEach(([at, d, dur, v], j) => e.hook(t + at * sd + (hash(bar * 3 + j, 133) - 0.5) * 0.01, v, base + d, dur * sd, hk.v, hk.o, j === lick.length - 1, 0.6, false, ex));
+  }
+
+  // The peak's suspension (Sloboda 1991): the peak note is approached from the scale step above, held over the
+  // chord as a dissonance for half its length, then resolved down by step onto the written note.
+  suspend(t, v, n, steps, sd, hk, strong, b, x, scale) {
+    const e = this.e, to = hookSnap(n, e.harm, this.s.params.stab, strong, false), hold = Math.max(1, steps >> 1);
+    e.hook(t, Math.min(1, v * 1.08), stepDeg(to, 1, scale), hold * sd, hk.v, hk.o, false, b, false, { ...x, app: 1, to });
+    e.hook(t + hold * sd, v * 0.9, to, (steps - hold) * sd, hk.v, hk.o, false, b, false, { ...x, res: hold });
   }
 
   // Velocity multiplier (<= 1) over the 4-bar phrase of the section: swells into its third bar, eases off to the end.

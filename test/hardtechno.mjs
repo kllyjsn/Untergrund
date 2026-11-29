@@ -191,7 +191,7 @@ for (const style of ['hardtechno', 'minimal']) {
   assert.equal(e.glue.ratio.value, hard ? 1.3 : 2.5);
   assert.equal(e.limiter.threshold.value, hard ? -3 : -6);
   assert.equal(e.limTrim.gain.value, hard ? 0.5 : 0.7);
-  if (hard) assert.equal(e.out.gain.value, 0.98);
+  if (hard) assert.equal(e.outputGain.gain.value, 0.98);
   assert.equal(e.tonePres.type, hard ? 'peaking' : 'highshelf');
   e.kick(0.1, 0.8);
   assert.equal(nodes.some(({ node }) => node.oversample === '4x'), hard);

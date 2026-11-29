@@ -5,7 +5,7 @@ import { bossaChart, bossaPreview } from './bossa.js';
 
 export const isJazz = (style) => style === 'swing' || style === 'modal' || style === 'bossa' || style === 'jazzfunk';
 export const JAZZ_MIX = {
-  jazzfunk: { lead: 10, comp: 7.6, bass: 0.5, kick: -4.5, snare: 7.7, hat: 28, oh: 20, output: -0.6 },
+  jazzfunk: { lead: 8, comp: 6.5, bass: 0.5, kick: -4.5, snare: 6.5, hat: 26.5, oh: 20, output: -0.15 },
   bossa: { lead: 2, trumpetLead: 14.3, comp: 7, nylonComp: 1.5, guitarComp: 3.2, pianoComp: 4.5, bass: 1, guitarBass: 3.5, pianoBass: 4.5, hat: 24, rim: 12, output: -2, guitarOutput: -2.5, pianoOutput: -4.25 },
   swing: { lead: 6, comp: -1.5, bass: -4, ride: 15.5, hat: 16, output: -2 },
   modal: { lead: 8, comp: -2, bass: -2, ride: 17.5, hat: 16, output: -2 },
@@ -16,6 +16,7 @@ const RESONANCES = {
   fl: { 60: [2619, 35, -12], 64: [2636, 35, -16], 69: [[2644, 40, -18], [3088, 60, -14]], 72: [[2623, 35, -33], [3151, 50, -16]], 76: [2640, 30, -9], 81: [2650, 30, -8], 84: [3140, 30, -8] },
   flb: { 60: [2910, 30, -6], 64: [2625, 30, -8], 69: [2640, 30, -10], 72: [2620, 30, -8], 76: [2640, 30, -9], 81: [2643, 30, -8], 84: [3140, 30, -8] },
   jazz: { 63: [3126, 32, -14], 66: [2967, 32, -12], 69: [2640, 32, -10] },
+  nylon: { 69: [2183, 60, -30] },
 };
 export function jazzNotches(kind, center, rate = 1) {
   const peak = RESONANCES[kind]?.[Math.round(center)];
@@ -51,6 +52,12 @@ export function jazzHarmony(pat, bar) {
 
 export function jazzVoicing(h, key, style) {
   const iv = CHORDS[h.c].iv;
+  if (style === 'jazzfunk') {
+    const tones = h.c === 16 ? [3, 10, 14, 17] : iv.includes(4) ? [4, iv.includes(11) ? 11 : 10, iv.includes(15) ? 15 : 14, iv.includes(21) ? 21 : iv.includes(20) ? 20 : 7] : iv.includes(3) ? [3, 7, 10, 14] : [5, 7, 10];
+    const candidates = tones.flatMap((n) => [48, 60, 72].map((oct) => oct + pc(key + h.r + n))).filter((n) => n >= 67 && n <= 79);
+    const top = near(candidates, 73);
+    return tones.map((n) => top - pc(top - key - h.r - n)).sort((a, b) => a - b);
+  }
   const shape = style === 'jazzfunk' && h.c === 16 ? [3, 10, 17] : style === 'bossa' && h.r === 2 && h.c === 13 ? [4, 10, 18] : style === 'modal' && h.c === 17 || h.c === 5 ? iv :
     iv.includes(4) ? [4, iv.includes(11) ? 11 : iv.includes(10) ? 10 : 9, iv.includes(21) ? 21 : iv.includes(15) ? 15 : 14] :
       [3, iv.includes(9) ? 9 : 10, iv.includes(6) ? 6 : 14];
@@ -120,12 +127,26 @@ export function jazzMelody(style, seed, prog) {
   return { bars: 8, n: part(false), v: part(true), b: part(true) };
 }
 
-export function generateJazz(style, seed, bpm, palette, pocket) {
-  if (style === 'jazzfunk') return generateFunk(seed, bpm, palette, pocket);
+function pickChanges(pool, roll, choose) {
+  const changes = pool.map((prog) => prog.map(([r, c]) => ({ r, c })));
+  return changes[choose ? choose(roll, changes) : Math.floor(roll * changes.length)];
+}
+
+export function generateJazz(style, seed, bpm, palette, pocket, choose = null, scale = null) {
+  if (choose && scale) {
+    const chooseByFeel = choose;
+    choose = (roll, changes) => {
+      const compatible = changes.filter((prog) => jazzMode(style, prog) === scale);
+      // Some jazz palettes have no changes in this mode; keep the genre's seeded default.
+      if (!compatible.length) return Math.floor(roll * changes.length);
+      return changes.indexOf(compatible[chooseByFeel(roll, compatible)]);
+    };
+  }
+  if (style === 'jazzfunk') return generateFunk(seed, bpm, palette, pocket, choose ? (roll) => pickChanges(JAZZ_PROGS.jazzfunk, roll, choose) : null);
   if (style === 'bossa') return generateBossa(seed, bpm, palette, pocket);
   const r = rng(seed), params = defaultParams(), master = {};
   const ensemble = palette[Math.floor(rng(Math.imul((seed | 0) ^ 0x6d2b79f5, 0x85ebca6b))() * palette.length)];
-  const prog = JAZZ_PROGS[style][Math.floor(r() * JAZZ_PROGS[style].length)].map(([r, c]) => ({ r, c }));
+  const prog = pickChanges(JAZZ_PROGS[style], r(), choose);
   const steps = Object.fromEntries(TRACK_IDS.map((id) => [id, Array.from({ length: 16 }, (_, i) => id === 'acid' ? { on: i % 4 === 0, n: 0, a: false, s: false } : 0)]));
   for (const i of [0, 4, 6, 8, 12, 14]) steps.ride[i] = i === 4 || i === 12 ? 2 : 1;
   for (const i of [4, 12]) steps.ch[i] = 1;
@@ -145,7 +166,13 @@ export function generateJazz(style, seed, bpm, palette, pocket) {
   const m = jazzMelody(style, seed, prog), preview = Array(32).fill(0);
   for (const [at, dur, n, v] of m.n) if (at < 32) preview[at] = [n, dur, v];
   const hook = { v: voices[Math.floor(r() * voices.length)], o: 0, s: preview, m, x: { feel: 0.2, risk: 0, space: 0.7, warmth: 0.7 } };
-  return { pattern: { jazz: { style, seed }, steps, len: Object.fromEntries(TRACK_IDS.map((id) => [id, 16])), prog, hook, hm: 2 }, params, master, bpm, key: Math.floor(r() * 12), swing: 0, scale: style === 'modal' ? 'dorian' : prog[0].c === 20 ? 'minor' : 'major' };
+  return { pattern: { jazz: { style, seed }, steps, len: Object.fromEntries(TRACK_IDS.map((id) => [id, 16])), prog, hook, hm: 2 }, params, master, bpm, key: Math.floor(r() * 12), swing: 0, scale: jazzMode(style, prog) };
+}
+
+function jazzMode(style, prog) {
+  if (style === 'modal') return 'dorian';
+  if (style === 'jazzfunk') return prog[0].c === 16 ? 'dorian' : 'mixolydian';
+  return style === 'swing' && prog[0].c === 20 ? 'minor' : 'major';
 }
 
 function generateBossa(seed, bpm, palette, pocket) {

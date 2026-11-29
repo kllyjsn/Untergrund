@@ -6,6 +6,8 @@ import { TRACK_IDS, STEPS } from './params.js';
 import { identifyChainEntries } from './chain-entries.js';
 
 export const MAX_TAKES = 32;
+// Final-chorus devices a take can carry (longform.js writePeak).
+const PEAKS = new Set(['suspension', 'entry', 'dropout']);
 const LETTERS = 'ABCDEFGH';
 const cache = new WeakMap();
 
@@ -20,7 +22,7 @@ export function patternAt(pat, pos) {
   if (c && c.base === pat && TRACK_IDS.every((id) => v.steps?.[id] || c.merged.steps[id] === pat.steps[id]) && (v.hook || c.merged.hook === pat.hook) && (v.prog || c.merged.prog === pat.prog)) return c.merged;
   const merged = { ...pat, steps: { ...pat.steps, ...(v.steps || {}) }, len: { ...pat.len, ...(v.len || {}) } };
   delete merged.at;
-  for (const k of ['hm', 'prog', 'hook']) if (v[k] !== undefined) merged[k] = v[k];
+  for (const k of ['hm', 'prog', 'hook', 'peak']) if (v[k] !== undefined) merged[k] = v[k];
   cache.set(v, { base: pat, merged });
   return merged;
 }
@@ -28,13 +30,13 @@ export function patternAt(pat, pos) {
 const sameJSON = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 // Writes `eff` (the edited pattern for chain position pos) back as a take on base, keeping only what differs.
-export function setTake(base, pos, eff) {
+export function setTake(base, pos, eff, { grid = false } = {}) {
   const take = { b: [pos, pos] };
   for (const id of TRACK_IDS) {
     if (!sameJSON(eff.steps[id], base.steps[id])) (take.steps ??= {})[id] = eff.steps[id];
     if ((eff.len?.[id] || STEPS) !== (base.len?.[id] || STEPS)) (take.len ??= {})[id] = eff.len[id];
   }
-  for (const k of ['hm', 'prog', 'hook']) if (!sameJSON(eff[k], base[k])) take[k] = eff[k] ?? null;
+  for (const k of ['hm', 'prog', 'hook', 'peak']) if (!sameJSON(eff[k], base[k])) take[k] = eff[k] ?? null;
   const at = (base.at || []).map((v) => ({ ...v, b: [...v.b] }));
   // Cut pos out of any take that covers it, then add the new one-bar take.
   const out = [];
@@ -43,9 +45,29 @@ export function setTake(base, pos, eff) {
     if (v.b[0] < pos) out.push({ ...v, b: [v.b[0], pos - 1] });
     if (v.b[1] > pos) out.push({ ...v, b: [pos + 1, v.b[1]] });
   }
-  if (Object.keys(take).length > 1) out.push(take);
+  if (Object.keys(take).length > 1) out.push(grid ? { ...take, grid: true } : take);
   base.at = compact(out);
   if (!base.at.length) delete base.at;
+}
+
+const gridTakeAt = (pat, pos) => pat.at?.findLast((t) => t.b[0] <= pos && pos <= t.b[1]);
+
+export function gridSteps(pat, id, chainOn, pos) {
+  if (!chainOn) return pat.steps[id];
+  const take = pos == null ? pat.at?.find((t) => t.grid && t.steps?.[id]) : gridTakeAt(pat, pos);
+  return (take?.grid && take.steps?.[id]) || pat.steps[id];
+}
+
+export function editGridStep(pat, id, i, target, pos) {
+  const takes = pos == null || gridTakeAt(pat, pos)?.grid ? pat.at || [] : [];
+  const rows = [pat.steps[id], ...takes.filter((t) => t.grid && t.steps?.[id]).map((t) => t.steps[id])];
+  for (const row of rows) {
+    if (id !== 'acid') row[i] = target;
+    else {
+      row[i][target.mode] = target.val;
+      if (target.val) row[i].on = true;
+    }
+  }
 }
 
 // Neighbouring takes with the same content become one range; oldest first so later edits still win.
@@ -135,7 +157,8 @@ export function cleanTakes(at, cleanSteps, cleanHook, cleanProg) {
     if (v.hm != null) x.hm = Math.max(0, Math.min(2, Math.round(+v.hm) || 0));
     if (v.hook === null) x.hook = null; else if (v.hook && cleanHook) x.hook = cleanHook(v.hook);
     if (Array.isArray(v.prog) && cleanProg) x.prog = cleanProg(v.prog);
-    if (Object.keys(x).length > 1) out.push(x);
+    if (PEAKS.has(v.peak)) x.peak = v.peak;
+    if (Object.keys(x).length > 1) out.push(v.grid === true ? { ...x, grid: true } : x);
   }
   return out.length ? out : null;
 }

@@ -1,11 +1,12 @@
 import { track as trackEvent, reportError, playStarted, playStopped, did, signal, onTrack, flushEvents, listenerContext } from './analytics.js';
 import { createPlaybackAnalytics, RELEASE_ID } from './playback-analytics.js';
 import { assign as assignExperiment } from './experiments.js';
-import { createListens, songFingerprint, promptHash, promptText } from './listen.js';
+import { createListens, songFingerprint, promptHash, promptText, generationSettings } from './listen.js';
 import { TRACKS, TRACK_IDS, TRACK_BY_ID, MIX_PARAMS, MASTER_PARAMS, KEYS, SCALES, PATTERN_NAMES, STEPS, formatValue, VOICE_HIDDEN } from './params.js';
 import { Engine, Sequencer, parseChain } from './engine.js';
 import { setChain } from './chain.js';
-import { defaultState, generate, mutate, arrangement, songChain, applySongPlan, applyOverrides, clone, save, load, sanitize, STYLES, MAJOR_STYLES, emptyPattern, emptyAcidStep, fitLyrics, refreshSong } from './state.js';
+import { editGridStep, gridSteps } from './scope.js';
+import { defaultState, generate, mutate, arrangement, songChain, applySongPlan, songFeel, songScale, applyOverrides, clone, save, load, sanitize, STYLES, MAJOR_STYLES, emptyPattern, emptyAcidStep, fitLyrics, refreshSong } from './state.js';
 import { renderBars, bufferToWav } from './render.js';
 import { exportButtons } from './export-ui.js';
 import { encodeWav, rng } from './dsp.js';
@@ -17,11 +18,12 @@ import { loadArtistProfile, openArtistStudio } from './artist.js';
 import { openClub, loadAvatar, avatarNode, hostingRoom } from './club.js';
 import { liveNowRow, watchLiveRooms, liveDirectory, fetchLiveRooms } from './live-rooms.js';
 import { playTimeline, stopTimeline, prepareTimeline } from './live-sets.js';
-import { saveTrack, trackTitle, recentTracks, libraryTracks, fetchTrack, countPlay } from './crate.js';
+import { trackTitle, fetchTrack, countPlay } from './crate.js';
 import { radioOn, setRadio, nextUp } from './radio.js';
 import { FEELS, FEEL_IDS, isFeel } from './feel.js';
 import { createMiniPlayer } from './mini-player.js';
 import { openLibrary } from './library.js';
+import { createCloudLibrary, newLibraryId } from './cloud-library.js';
 import { dropCard, pushOffer, guardPushOffer } from './drop.js';
 import { initPush, onPushChange, recordDropPlay, shouldOffer } from './push.js';
 import { getSample, prepareSample, onSample, loadAudioFile, startRecording, useSynthVox, restoreSample } from './sampler.js';
@@ -34,6 +36,7 @@ import { initMidi, midiStrip, midiClockStart, midiClockStep, midiClockStop } fro
 import { openHum, melodyPanel, humButton, placeHook, humSeed } from './hum-ui.js';
 import { restoreVoice } from './voice.js';
 import { compose } from './classical.js';
+import { songShape } from './song-shape.js';
 import { HIPHOP, HIPHOP_STYLES } from './hiphop.js';
 import { PIECE, loadPiece } from './repertoire.js';
 import { followingRow } from './feed.js';
@@ -41,7 +44,8 @@ import { flagshipShelf } from './flagship.js';
 import { describeBar, syncLyrics } from './describe-ui.js';
 import { vocalStem } from './sing.js';
 import { songState } from './song-spec.js';
-import { fetchReleaseTrack } from './account.js';
+import { fetchReleaseTrack, getAccount, onAccount } from './account.js';
+import { openListenerAccount } from './listener-account.js';
 import { openShare, openSharedLanding, countRemix, track } from './share.js';
 import { readShareParams, decodeSong, normalizeSong, remixState } from './share-code.js';
 import { dailyDrop, dropSong, isDropDate } from './daily.js';
@@ -51,15 +55,18 @@ import { createNowPlaying, resumeStep, songClock } from './media-session.js';
 import { drawArtwork, artSeed } from './artwork.js';
 import { applyPart } from './jam.js';
 
-let state = (() => { const s = load(); return s?.fresh === 1 ? refreshSong(s) : s || defaultState(); })();
+const savedProject = load(true);
+let state = savedProject?.state?.fresh === 1 ? refreshSong(savedProject.state) : savedProject?.state || defaultState();
 let ctx = null, engine = null, seq = null, timer = null, setRec = null, roomOutput = null;
 const heldPads = new Map(), keyPads = new Set();
 // A held pad releases wherever the finger lifts, even if the pad was re-rendered mid-hold
 addEventListener('pointerup', (e) => { if (e.pointerType !== 'mouse' || !e.buttons) for (const k of [...heldPads.keys()]) if (!keyPads.has(k)) ui.perf?.[k]?.up(); });
 addEventListener('blur', () => { for (const k of [...heldPads.keys()]) ui.perf?.[k]?.up(); });
 let playing = false, abs = 0, nextTime = 0, lastPlayedPat = null;
+let lastPlayedPos = null;
 let transportOrigin = 0, roomJoinTimer = 0, clockOffset = null;
 let roomAudioClock = null;
+let roomLifecycleAt = -Infinity;
 let vocalGridDirty = false;
 let roomDrainUntil = null;
 let roomPlayback = false;
@@ -75,6 +82,7 @@ let family = localStorage.getItem('untergrund.family') || 'TECHNO';
 let style = STYLES[state.artist?.style]?.family === family ? state.artist.style
   : Object.keys(STYLES).find((id) => STYLES[id].family === family) || 'hypnotic';
 family = STYLES[style].family;
+let favoriteGenres = [], listenerDefault = null, listenerAccountID;
 let generatedAt = 0;
 function showCrash(err) {
   if (document.querySelector('.crash')) return;
@@ -117,7 +125,37 @@ let roomStatsItem = null;
 let songOrigin = { src: 'restored' }, pendingPrompt = null;
 // The Library list being played through ({ items, i }); GENERATE ends it.
 let queue = null;
-function persist() { if (guest) return; clearTimeout(saveTimer); saveTimer = setTimeout(() => save(state), 300); }
+const projectKey = ({ current, fresh, ...project }) => JSON.stringify(project);
+const projectRefs = new Map();
+const libraryRef = (ref) => ref && { id: ref.id, owner: ref.owner, updatedAt: ref.updatedAt };
+function bindLibrary(ref, song = state) {
+  if (!ref || typeof ref.id !== 'string') return;
+  const binding = projectRefs.get(ref.id) || { ...ref };
+  if (ref.owner) binding.owner = ref.owner;
+  binding.updatedAt = Math.max(binding.updatedAt || 0, ref.updatedAt || 0);
+  binding.key = projectKey(song);
+  projectRefs.set(ref.id, binding);
+  if (projectRefs.size > 100) projectRefs.delete(projectRefs.keys().next().value);
+  return binding;
+}
+songOrigin.library = bindLibrary(savedProject?.libraryRef);
+function saveStudio() {
+  if (guest) return;
+  const ref = libraryRef(songOrigin.library);
+  save(ref ? { ...state, libraryRef: ref } : state);
+}
+function persist() {
+  if (guest) return;
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(saveStudio, 300);
+  const project = songOrigin.library;
+  if (!project) return;
+  const key = projectKey(state);
+  if (key === project.key) return;
+  project.key = key;
+  const edit = cloudLibrary.update(project.owner || '', project.id, { ...clone(state), fresh: 0 }, project.updatedAt);
+  if (edit) { project.updatedAt = edit.revision; saveStudio(); }
+}
 
 // ---------------- audio ----------------
 // iOS can route Web Audio through the ringer channel even when the page has an
@@ -192,21 +230,23 @@ function schedule(lead) {
   if (roomEditor) engine.pruneEditableHits(now);
   const frozenOutputTime = roomAudioClock?.frozenOutputTime;
   const clock = syncAudioClock(clockOffset, Date.now() / 1000 - now,
-    roomPlayback ? {at:performance.now() / 1000, contextTime:now, state:roomAudioClock} : null);
+    roomPlayback ? {at:performance.now() / 1000, contextTime:now, state:roomAudioClock, lifecycleAt:roomLifecycleAt} : null);
   clockOffset = clock.offset;
   roomAudioClock = clock.state ?? null;
+  const outputLead = roomPlayback ? engine.finalPeakLatency ?? 0 : 0;
+  const outputOffset = clockOffset + outputLead;
   const switchAt = queuedRoomSwitch ? roomMediaTime(queuedRoomSwitch.startsAt / 1000 - clockOffset, roomPlayback, mediaRoute) : Infinity;
   if (songOver) {
     if (switchAt < now + ahead) switchRoomSet(switchAt);
     return;
   }
   let base = 60 / state.bpm / 4, landed = null;
-  const target = roomMediaTime(transportOrigin / 1000 + abs * base - clockOffset, roomPlayback, mediaRoute);
+  const target = roomMediaTime(transportOrigin / 1000 + abs * base - outputOffset, roomPlayback, mediaRoute);
   const playableFirst = firstEstimate && target < now && nextTime >= now;
   if (firstEstimate && !playableFirst && Math.abs(target - nextTime) > 0.000001) nextTime = target;
   if (roomPlayback && Math.abs(target - nextTime) > 0.000001) vocalGridDirty = true;
   if (clock.jumped) roomDrainUntil = null;
-  const correction = roomPlayback && !clock.jumped && !playableFirst ? roomTransportCorrection(target, nextTime, now, base, roomDrainUntil) : null;
+  const correction = roomPlayback && !clock.jumped && !playableFirst ? roomTransportCorrection(target, nextTime, now, base, roomDrainUntil, ahead) : null;
   if (correction?.drainUntil !== undefined) {
     if (roomDrainUntil === null) {
       engine.cancelVocalSlew?.();
@@ -214,13 +254,14 @@ function schedule(lead) {
       engine.roomSlewProfile = null;
     }
     roomDrainUntil = correction.drainUntil;
-    if (switchAt <= roomDrainUntil + 0.03 && switchAt < now + ahead) switchRoomSet(switchAt);
+    if (switchAt <= roomDrainUntil + outputLead + 0.03 && switchAt < now + ahead) switchRoomSet(switchAt);
     return;
   }
   roomDrainUntil = null;
   const fix = playableFirst ? null : correction ?? transportResync(target, nextTime, now, base, clock.jumped, seq.origin - abs, roomPlayback);
   let firstTime = playableFirst ? nextTime : fix?.firstTime;
   if (fix) {
+    const adoptedTime = fix.adopted ? Math.max(now + 0.005, firstTime ?? fix.nextTime) : null;
     if (fix.discard) {
       engine.discardQueuedNotes(now, roomPlayback ? firstTime ?? fix.nextTime : null, frozenOutputTime);
       engine.roomSlewRate = 1;
@@ -234,17 +275,17 @@ function schedule(lead) {
       seq.rewind(abs, now);
     }
     for (let i = 0; i < fix.skip; i++, abs++) {
-      const gridTime = target + i * base, t = roomPlayback ? Math.max(now, gridTime) : now;
+      const gridTime = target + i * base, t = adoptedTime ?? (roomPlayback ? Math.max(now, gridTime) : now);
       if (roomPlayback && jamQueue.length && (abs - seq.origin) % 16 === 0)
-        landJamParts((gridTime + roomMediaLead(roomPlayback, mediaRoute) + clockOffset) * 1000 + base * 500, t);
+        landJamParts((gridTime + roomMediaLead(roomPlayback, mediaRoute) + outputOffset) * 1000 + base * 500, t);
       artistTick(abs - seq.origin);
       seq.advanceBar(abs - seq.origin, t);
     }
     if (roomPlayback && fix.skip > 0 && jamQueue.length)
-      landJamParts((fix.nextTime + roomMediaLead(roomPlayback, mediaRoute) + clockOffset) * 1000, fix.nextTime);
+      landJamParts((fix.nextTime + roomMediaLead(roomPlayback, mediaRoute) + outputOffset) * 1000, adoptedTime ?? fix.nextTime);
     nextTime = fix.nextTime;
     if (fix.adopted) {
-      midiClockStart(ctx, abs, nextTime);
+      midiClockStart(ctx, abs, adoptedTime);
     } else if (roomPlayback && fix.skip > 0) midiClockStart(ctx, abs, nextTime);
     const step = (abs - seq.origin) % 16;
     if (fix.discard && step)
@@ -254,7 +295,7 @@ function schedule(lead) {
   while (true) {
     const horizon = ctx.currentTime + (landed ? Math.max(ahead, 0.5) : ahead);
     if (!(Math.min(nextTime, switchAt) < horizon)) break;
-    const gridTarget = roomMediaTime(transportOrigin / 1000 + abs * base - clockOffset, roomPlayback, mediaRoute);
+    const gridTarget = roomMediaTime(transportOrigin / 1000 + abs * base - outputOffset, roomPlayback, mediaRoute);
     if (roomPlayback && !(playableFirst && firstTime !== undefined)) {
       if (engine.vocalNow?.correction || (Math.abs(gridTarget - nextTime) > 0.03 && (engine.roomSlewRate ?? 1) === 1)) {
         nextTime = slewTransport(gridTarget, nextTime, 0.05);
@@ -271,10 +312,10 @@ function schedule(lead) {
         }
       }
     }
-    const t = firstTime ?? nextTime;
+    const t = roomPlayback ? Math.max(firstTime ?? nextTime, now + 0.005) : firstTime ?? nextTime;
     firstTime = undefined;
     // Leave a nearly coincident outgoing step to the incoming downbeat.
-    if (t >= switchAt - 0.03 && switchAt < horizon) {
+    if (t + outputLead >= switchAt - 0.03 && switchAt < horizon) {
       return switchRoomSet(switchAt);
     }
     if (handoff && !handoff.out && abs >= handoff.from) { engine.handoffOut(t, Math.max(t, nextTime + (handoff.step - abs) * engine.stepDur)); handoff.out = true; }
@@ -286,9 +327,9 @@ function schedule(lead) {
       abs += skip * 16; seq.chainPos += skip; transportOrigin -= skip * 16 * base * 1000;
       if (handoff?.step != null) { handoff.step += skip * 16; handoff.from += skip * 16; }
     }
-    if (jamQueue.length && ((abs - seq.origin) % 16 === 0 || (roomPlayback && mediaRoute && roomMediaSync.active(now)))) {
+    if (jamQueue.length && ((abs - seq.origin) % 16 === 0 || (fix?.adopted && fix.skip > 0) || (roomPlayback && mediaRoute && roomMediaSync.active(now)))) {
       const gridTime = roomPlayback && mediaRoute ? nextTime + roomMediaLead(roomPlayback, mediaRoute) : nextTime;
-      landJamParts((gridTime + clockOffset) * 1000 + base * 500, t);
+      landJamParts((gridTime + outputOffset) * 1000 + base * 500, t);
     }
     artistTick(abs - seq.origin);
     const crackleUntil = queuedRoomSwitch?.track ? switchAt - 0.15 : Infinity;
@@ -320,7 +361,7 @@ function schedule(lead) {
       const aligned = engine.vocal(t, pos, (abs - seq.origin) % 16, nextTime, true, false, gapSpan);
       vocalGridDirty = aligned === false;
     }
-    uiQueue.push({ abs: abs - seq.origin, t, pat });
+    uiQueue.push({ abs: abs - seq.origin, t, pat, pos });
     // A score breathes (rubato): the transport clock follows the stretched step, not the metronome.
     const sd = engine.stepDur;
     midiClockStep(ctx, abs, t, sd);
@@ -350,7 +391,7 @@ function schedule(lead) {
 let jamQueue = [], jamRedraw = 0, jamReschedule = false;
 function refreshJamPrime(wall = null) {
   if (!playing || !roomPlayback || !mediaRoute || !roomMediaSync.active(ctx.currentTime)) return;
-  const safe = Math.max(ctx.currentTime + ROOM_LEAD, wall == null ? 0 : roomMediaTime(wall / 1000 - clockOffset, true, mediaRoute));
+  const safe = Math.max(ctx.currentTime + ROOM_LEAD, wall == null ? 0 : roomMediaTime(wall / 1000 - clockOffset - (engine.finalPeakLatency ?? 0), true, mediaRoute));
   const steps = Math.floor((nextTime - safe) / engine.stepDur + 1e-7);
   if (steps <= 0) return;
   nextTime -= steps * engine.stepDur;
@@ -466,6 +507,7 @@ function landSong(t) {
   if (engine.recLock) engine.recLock = new Map();
   uiQueue.length = 0;
   lastPlayedPat = null;
+  lastPlayedPos = null;
   return () => { plan.finish(true); beginListen(listenPos(0)); syncNowPlaying(); };
 }
 
@@ -479,7 +521,11 @@ function needsTuning(replay808Style = engine?.replay808Style) {
   return setsReady(names) ? null : { load: () => loadSets(names), wait: 8000, label: 'SEATING THE BAND' };
 }
 function play(opts = {}) {
-  const need = playing || opts.delay != null || opts.startsAt != null || opts.stepWall != null ? null : needsTuning(opts.replay808Style);
+  const need = needsTuning(opts.replay808Style);
+  if (playing || opts.delay != null || opts.startsAt != null || opts.stepWall != null) {
+    need?.load().catch(() => {});
+    return start(opts);
+  }
   if (!need) return start(opts);
   ensureAudio(); stopPreview();
   clearTimeout(tuning?.timer);
@@ -510,16 +556,18 @@ function start({ step = 0, delay = 0.06, startsAt = null, stepWall = null, room 
   engine.replaySeed = replaySeed;
   if (switchAt === null && replay808Style != null) engine.applyAll();
   engine.prepareVocal();
+  engine.roomRecordings = room;
   engine.roomSlewRate = 1;
   engine.roomSlewProfile = null;
   engine.editableHits.length = 0;
   const wallNow = Date.now(), audioNow = ctx.currentTime;
   if (startsAt !== null) ({ step, delay } = roomTransportPosition(startsAt, state.bpm, wallNow));
   uiQueue.length = 0;
+  lastPlayedPos = null;
   abs = Math.max(0, Math.floor(step));
   if (handoff) { handoff = null; engine.handoffCancel(); }
   const wait = stepWall === null ? Math.max(0.01, delay) : (stepWall - wallNow) / 1000;
-  nextTime = switchAt ?? roomMediaTime(audioNow + wait, room, mediaRoute);
+  nextTime = switchAt ?? roomMediaTime(audioNow + wait - (room ? engine.finalPeakLatency ?? 0 : 0), room, mediaRoute);
   seq.startAt(abs, Math.max(audioNow, nextTime));
   state.current = seq.cur;
   songOver = false;
@@ -597,9 +645,10 @@ function stop(playbackOutcome = 'stop') {
   midiClockStop();
   engine?.panic();
   uiQueue.length = 0;
+  lastPlayedPat = null;
+  lastPlayedPos = null;
   setPlayhead(null);
   timeline.frame(null);
-  lastPlayedPat = null;
   if (seq) seq.queued = null;
   if (artistLive) stopArtistLive(false);
   document.body.classList.remove('playing');
@@ -638,7 +687,7 @@ const listenSurface = () => (jukeboxNow ? 'jukebox' : songOrigin.src === 'room' 
 function listenCtx() {
   const a = state.artist || {};
   const ctx = { fp: songFingerprint(state), tid: guest?.song?.trackId || songOrigin.tid || '', seed: Number.isFinite(+a.seed) ? +a.seed : -1, style: STYLES[a.style] ? a.style : style,
-    src: songOrigin.src, surf: listenSurface(), ph: songOrigin.ph || '', pt: songOrigin.pt || '', arr: songShape(), via: songOrigin.via || '', feel: isFeel(state.feel) ? state.feel : '' };
+    src: songOrigin.src, surf: listenSurface(), ph: songOrigin.ph || '', pt: songOrigin.pt || '', arr: songShape(state), gen: generationSettings(state), via: songOrigin.via || '', feel: isFeel(state.feel) ? state.feel : '' };
   const x = experimentFor(ctx);
   // An experiment that changes songs (`apply`) tags only songs made under it, with the arm they were made in;
   // restored, crate, shared and room songs were never treated, so they stay out of its read-out.
@@ -649,15 +698,6 @@ function listenCtx() {
 function experimentFor(ctx) {
   const { lid, co, dev } = listenerContext();
   return assignExperiment(lid, { ...ctx, co, dev });
-}
-// The song's structure as one short token: sections with their bar counts ("intro-8.verse-16.drop-8") or the pattern chain ("aabbc").
-function songShape() {
-  const sc = pat()?.score ? compose(pat().score) : null;
-  const name = (x) => String(x || '').toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 10);
-  const shape = sc ? sc.sections.map((x, i) => `${name(x.name)}-${(sc.sections[i + 1]?.at ?? sc.bars) - x.at}`).join('.')
-    : state.chainOn ? String(state.chain || '').toLowerCase().replace(/[^a-z]/g, '') : String(PATTERN_NAMES[state.current] || '').toLowerCase();
-  // Cut on a section boundary so a long score never ends in a half-written length.
-  return shape.length <= 80 ? shape : sc ? shape.slice(0, shape.lastIndexOf('.', 80)) : shape.slice(0, 80);
 }
 // Publish, share, go live and export count as signals on the song you hear (or just heard).
 const SONG_SHARES = new Set(['song', 'song_sent', 'video_sent', 'video_saved', 'embed', 'soundcloud']);
@@ -716,6 +756,7 @@ function interrupt() {
 // The audio clock stopping under a playing song (a call, Siri, iOS suspending the page) pauses it;
 // when it runs again soon after, the song carries on.
 function onAudioState() {
+  roomLifecycleAt = performance.now() / 1000;
   if (ctx.state === 'running') {
     if (paused?.reason === 'interrupted' && Date.now() - paused.at < RESUME_WINDOW) remote.play();
   } else if (ctx.state !== 'closed') interrupt();
@@ -739,9 +780,16 @@ const remote = {
 const songFps = (s) => [...new Set([songFingerprint(s), songFingerprint(sanitize(s))])];
 const radioPlays = () => radioOn() && !jukeboxNow && !roomResume && !artistLive && !guest && songOrigin.src !== 'room' &&
   !hostingRoom() && !document.querySelector('.club-overlay');
-function radioNext(why = '') {
-  const n = nextUp({ queue: queue && { ids: queue.items, i: queue.i }, style, styles: STYLES, why, feel: feelPick, skip: (t) => songFps(t.state).some(listens.isDowned) });
-  if (n.kind === 'track') { queue.i = n.i; return openRecent(queue.items[n.i]); }
+async function radioNext(why = '') {
+  const current = queue;
+  const pick = () => nextUp({ queue: current && { ids: current.items, i: current.i }, style, styles: STYLES, why, feel: feelPick, skip: (t) => (t.fps || songFps(t.state)).some(listens.isDowned) });
+  let n = pick();
+  while (n.kind === 'track') {
+    const index = current.i = n.i;
+    const stillNext = () => queue === current && current.i === index;
+    if (await openRecent(current.items[index], stillNext) || !stillNext()) return;
+    n = pick();
+  }
   queue = null;
   if (n.style !== style) {
     style = n.style; family = STYLES[style].family;
@@ -860,6 +908,8 @@ function setMaster(id, v) {
 
 // Undo / redo. `label` names the edit for the toast ("Undone: CLEAR pattern B").
 function snapshot(like = {}) {
+  const ref = libraryRef(songOrigin.library);
+  if (ref) return JSON.stringify({ ...state, libraryRef: ref, ui: { style, family } });
   const { patterns, params, master, bpm, swing, key, scale, mutes, solos, locks, chain, chainOn } = state;
   const snap = { patterns, params, master, bpm, swing, key, scale, mutes, solos, locks, chain, chainOn, chainEntries: state.chainEntries ?? null, labels: state.labels || null, lyrics: state.lyrics || null, sing: state.sing || null, feel: state.feel || null };
   if ('artist' in like) snap.artist = state.artist ?? null;
@@ -880,8 +930,10 @@ function pushUndo(label = '') {
 }
 function restore(entry, verb) {
   knobGesture.reset();
-  const { ui: was, ...snap } = JSON.parse(entry.snap);
+  const { ui: was, libraryRef: ref, ...snap } = JSON.parse(entry.snap);
+  const previous = songOrigin.library;
   if (was) { style = was.style; family = was.family; localStorage.setItem('untergrund.family', family); }
+  if (ref) for (const k of Object.keys(state)) if (!(k in snap)) delete state[k];
   Object.assign(state, snap);
   if (!state.chainEntries) delete state.chainEntries;
   touched();
@@ -889,6 +941,7 @@ function restore(entry, verb) {
   if (!state.lyrics) delete state.lyrics;
   if (!state.sing) delete state.sing;
   if (!state.feel) delete state.feel;
+  if (ref?.id !== previous?.id) songOrigin = { src: 'restored', library: bindLibrary(ref) };
   engine?.applyAll(); engine?.applyDelayTime();
   build(); persist(); toast(entry.label ? `${verb}: ${entry.label}` : verb);
 }
@@ -911,9 +964,10 @@ function syncHistory() {
 controlHooks.change = (el, label, held) => { touched(); if (knobGesture.begin(el, held)) { history.push(snapshot(), label); syncHistory(); } };
 controlHooks.end = () => knobGesture.end();
 
-function replaceState(s, outcome) {
+function replaceState(s, outcome, library = undefined) {
   stop(outcome);
   autoMajor = false;
+  songOrigin = { ...songOrigin, library };
   state = s;
   if (engine) { engine.state = state; seq.s = state; engine.applyAll(); }
   build(); persist();
@@ -951,8 +1005,8 @@ function showShare(song = currentSong(), source = 'studio') { sharing = { song, 
 // Play a shared or jukebox song in place; leaveGuest() puts the listener's own project back.
 function listen(song, src = 'shared', via = '') {
   ensureAudio();
+  if (!guest) guest = { backup: clone(state), style, origin: songOrigin };
   songOrigin = { src, tid: song.trackId || '', ...(via ? { via } : {}) };
-  if (!guest) guest = { backup: clone(state), style };
   guest.song = song;
   if (STYLES[song.style]) style = song.style;
   stop('skip'); autoMajor = false;
@@ -994,20 +1048,21 @@ function openLanding(load, src = 'shared', via = '') {
 }
 function leaveGuest() {
   if (!guest) return;
-  const { backup, style: own } = guest;
+  const { backup, style: own, origin } = guest;
   guest = null;
   style = own;
-  songOrigin = { src: 'restored' };
-  replaceState(backup);
+  songOrigin = origin;
+  replaceState(backup, undefined, origin.library);
 }
 function remixSong(song, autoplay = playing) {
   const next = remixState(song, { name: loadArtistProfile().name });
   if (!next) return toast('Could not open that song');
   listens.act('keep', listenPos());
-  songOrigin = { src: 'remix', tid: song.trackId || '' };
   const own = guest ? guest.backup : clone(state);
+  const ref = libraryRef((guest?.origin || songOrigin).library);
+  songOrigin = { src: 'remix', tid: song.trackId || '' };
   guest = null;
-  history.push(JSON.stringify({ patterns: own.patterns, params: own.params, master: own.master, bpm: own.bpm }), 'REMIX');
+  history.push(JSON.stringify(ref ? { ...own, libraryRef: ref } : { patterns: own.patterns, params: own.params, master: own.master, bpm: own.bpm }), 'REMIX');
   if (STYLES[song.style]) { style = song.style; family = STYLES[style].family; }
   replaceState(next);
   if (!studioOpen) toggleStudio();
@@ -1061,33 +1116,36 @@ function installRoomSong(next, at, replay808Style, replaySeed, mixSpin = false) 
   if (artistLive) stopArtistLive(false);
   jamQueue.length = 0;
   seq.dropNext = false;
-  engine.discardQueuedNotes(at);
+  engine.discardQueuedNotes(Math.max(ctx.currentTime, at - (engine.finalPeakLatency ?? 0)));
   autoMajor = false;
   state = next;
-  if (mixSpin && at > ctx.currentTime) {
+  const changesLookahead = engine.alignsFinalPeakFor?.(next) !== engine.alignsFinalPeak;
+  if ((mixSpin || changesLookahead) && at > ctx.currentTime) {
     engine.fadeRoomTail(at);
-    engine = new Engine(ctx, state, { vocal:vocalStem, trackQueuedNotes:true, destination:roomOutput });
+    engine = new Engine(ctx, state, { vocal:vocalStem, trackQueuedNotes:true, destination:roomOutput, fixedPeakLatency:true });
     seq = new Sequencer(engine, state);
   }
   engine.state = seq.s = state;
   engine.replay808Style = replay808Style;
   engine.replaySeed = replaySeed;
-  engine.handoffIn(at);
+  const inputAt = Math.max(ctx.currentTime, at - (engine.finalPeakLatency ?? 0));
+  engine.handoffIn(inputAt);
+  return inputAt;
 }
 
 // Saved Club sets replay from their timeline; `asGuest` (jukebox) keeps the listener's own project safe.
 function timelineHooks(asGuest, replayStats = null, switchAt = null) {
-  let replay808Style, replaySeed;
+  let replay808Style, replaySeed, inputAt = switchAt;
   return {
     load: (s, st) => {
       replaySeed = Number.isFinite(s.seed) ? s.seed : undefined;
-      if (asGuest && !guest) guest = { backup: clone(state), style };
+      if (asGuest && !guest) guest = { backup: clone(state), style, origin: songOrigin };
       songOrigin = { src: asGuest ? 'jukebox' : 'room' };
       if (STYLES[st]) replay808Style = style = st;
       const next = sanitize({ ...s, artist: state.artist });
       loadSets(liveSets(next, replay808Style)).catch(() => {});
       if (switchAt !== null) {
-        installRoomSong(next, switchAt, replay808Style, replaySeed);
+        inputAt = installRoomSong(next, switchAt, replay808Style, replaySeed) ?? switchAt;
         return;
       }
       if (!asGuest) return replaceState(next);
@@ -1114,7 +1172,7 @@ function timelineHooks(asGuest, replayStats = null, switchAt = null) {
       if (seq && !state.chainOn && want !== seq.cur) seq.queued = want;
       build(); if (!guest) persist();
     },
-    play: (opts) => play({ ...opts, room: !asGuest, editRoom: false, replayStats, replay808Style, replaySeed, switchAt }), isPlaying: () => playing, onEnd: () => playing && stop('complete'),
+    play: (opts) => play({ ...opts, room: !asGuest, editRoom: false, replayStats, replay808Style, replaySeed, switchAt: inputAt }), isPlaying: () => playing, onEnd: () => playing && stop('complete'),
   };
 }
 function replayToRoom(timeline, startsAt, item) {
@@ -1135,14 +1193,14 @@ function switchRoomSet(at) {
   stopTimeline();
   style = nextStyle;
   songOrigin = { src:'room' };
-  installRoomSong(roomState, t, undefined, undefined, true);
+  const inputAt = installRoomSong(roomState, t, undefined, undefined, true);
   jamQueue = next.jamEdits;
   roomStatsItem = item;
   if (editRoom && track.trackId)
     playbackSources.set(state, { surface:'public', trackId:track.trackId, fingerprint:songFingerprint(state) });
   else if (!editRoom && track.public !== false)
     playbackSources.set(state, { surface:'club', trackId:track.trackId, genre:style });
-  play({ startsAt, editRoom, switchAt });
+  play({ startsAt, editRoom, switchAt: switchAt === null ? null : inputAt ?? switchAt });
   if (mediaRoute && !editRoom) roomMediaSync.remember(item);
   if (!editRoom) roomResume = () => joinRoomSet(item);
   build(); persist();
@@ -1453,9 +1511,11 @@ function planSet(hum = null, drop = null, steer = null, withBpm = !playing) {
   let seed = drop ? drop.seed : songSeed();
   const source = clone(pat());
   const lockedParams = Object.fromEntries(TRACK_IDS.filter((t) => s.locks[t]).map((t) => [t, clone(s.params[t])]));
+  s.scale = songScale(s);
   const major = matchStyleScale(s);
-  if (typeof hum === 'function' && !drop) seed = humSeed(id, s.scale, hum);
-  const g = generate(id, seed, s.scale);
+  const asked = drop ? null : feelPick;
+  if (typeof hum === 'function' && !drop) seed = humSeed(id, s.scale, hum, 24, asked);
+  const g = generate(id, seed, s.scale, { feel: songFeel(id, seed, asked) });
   s.patterns = arrangement(g.pattern, seed, g.bpm >= 115);
   if (source.score?.composer) for (const q of s.patterns) if (q.score?.form) q.score.composer = source.score.composer;
   s.key = g.key;
@@ -1472,7 +1532,7 @@ function planSet(hum = null, drop = null, steer = null, withBpm = !playing) {
   // A score sets its own tempo even mid-set; a masterwork keeps its title and composer.
   if (g.pattern.score) s.bpm = g.bpm;
   if (typeof hum === 'function' && !g.pattern.score) { const r = hum(s.bpm, s.scale); s.key = r.key; if (r.hook) placeHook(s.patterns, r.hook); }
-  applySongPlan(s, id, seed, drop ? 'song' : songLength, drop ? null : feelPick);
+  applySongPlan(s, id, seed, drop ? 'song' : songLength, asked);
   const piece = PIECE[g.pattern.score?.piece];
   const title = piece ? piece.title : drop ? drop.title : trackTitle(seed);
   const artist = piece ? piece.composer : loadAvatar().name || 'UNTERGRUND';
@@ -1500,8 +1560,22 @@ function planSet(hum = null, drop = null, steer = null, withBpm = !playing) {
       if (!landed) toast(piece ? `${piece.composer.split(' ').pop()}: ${title}` : `New ${STYLES[id].name} track “${title}”`);
       // The drop itself is everyone's; only a published version joins today's remixes.
       const { drop: _d, remixOf: _r, ...own } = clone(state);
-      saveTrack({ title, artist, style: id, state: drop ? own : clone(state) })
-        .then(({ shared }) => toast(`“${title}” saved to ${shared ? 'the shared CRATE' : 'your CRATE'}`));
+      const source = songOrigin, generated = drop ? own : clone(state);
+      const project = source.library = bindLibrary({ id: newLibraryId(), owner: cloudLibrary.owner() });
+      cloudLibrary.saveGenerated({ title, artist, style: id, state: generated }, project.id, (owner, revision) => {
+        project.owner = owner;
+        project.updatedAt = Math.max(project.updatedAt, revision);
+        if (songOrigin === source) saveStudio();
+      }).then((saved) => {
+        if (!saved?.private && source.library === project) {
+          delete source.library;
+          if (songOrigin === source) saveStudio();
+        }
+        if (saved?.message) return toast(saved.message);
+        if (!saved || saved.private && !saved.synced && !saved.kept) return toast('Could not save that song to your Library');
+        toast(`“${title}” saved to ${saved.private ? (saved.synced ? 'your cloud Library' : 'this device') : (saved.shared ? 'the shared CRATE' : 'your CRATE')}`);
+      }).catch(() => toast('Could not save that song to your Library'));
+      saveStudio();
     },
   };
 }
@@ -1732,9 +1806,9 @@ let nextSeed = null, warmed = '';
 const songSeed = () => { const s = nextSeed ?? ((Math.random() * 1e9) | 0); nextSeed = null; return s; };
 function preloadStyle(id) {
   nextSeed ??= (Math.random() * 1e9) | 0;
-  if (warmed === `${id}:${nextSeed}`) return;
-  warmed = `${id}:${nextSeed}`;
-  const g = generate(id, nextSeed, state.scale);
+  if (warmed === `${id}:${nextSeed}:${feelPick}`) return;
+  warmed = `${id}:${nextSeed}:${feelPick}`;
+  const g = generate(id, nextSeed, state.scale, { feel: songFeel(id, nextSeed, feelPick) });
   if (g.pattern.score) preloadScore(g.pattern.score).catch(() => {});
   else loadSets(liveSets(g, id));
 }
@@ -1773,6 +1847,11 @@ function selectFamily(f) {
   localStorage.setItem('untergrund.family', f);
   if (STYLES[style].family !== f) style = Object.keys(STYLES).find((id) => STYLES[id].family === f);
   build();
+}
+
+function chooseFavorite(id) {
+  style = id;
+  selectFamily(STYLES[id].family);
 }
 function generateNow(drop = null, { radio = false } = {}) {
   if (!drop?.date) drop = null;
@@ -1857,19 +1936,28 @@ function surprise() {
   localStorage.setItem('untergrund.family', family);
   generateNow();
 }
-async function openRecent(t) {
+async function openRecent(t, stillNext) {
   ensureAudio();
   try {
-    const track = await fetchTrack(t.id);
+    const project = t.cloud || t.pending ? await cloudLibrary.load(t.id) : null;
+    const track = project ? { ...t, state: project.state } : t.state ? t : await fetchTrack(t.id);
+    if (stillNext && !stillNext()) return false;
     if (!track?.state) throw new Error('track_missing');
     const saved = track.style || t.style;
     if (STYLES[saved]) { style = saved; family = STYLES[saved].family; }
     const next = refreshSong(sanitize(track.state)), origin = { src: 'crate', tid: String(t.id || '').startsWith('local-') ? '' : t.id || '' };
-    if (playing && !pat().score && !next.patterns.some((q) => q.score)) return queueSong({ next, origin, finish: () => { build(); persist(); } });
-    songOrigin = origin;
-    replaceState(next);
-    play();
-  } catch { toast('Could not load that track'); }
+    if (project) origin.library = bindLibrary({ id: t.id, owner: project.owner, updatedAt: project.updatedAt }, next);
+    if (playing && !pat().score && !next.patterns.some((q) => q.score)) queueSong({ next, origin, finish: () => { build(); persist(); } });
+    else {
+      songOrigin = origin;
+      replaceState(next, undefined, origin.library);
+      play();
+    }
+    return true;
+  } catch {
+    if (!stillNext) toast('Could not load that track');
+    return false;
+  }
 }
 
 // Open a published track from its public page (/?track=<id>) or the following feed.
@@ -2074,13 +2162,17 @@ function renderHome() {
   guardPushOffer();
 }
 
-const hasMade = () => studioOpen || playing || localStorage.getItem('untergrund.made') === '1' || recentTracks().length > 0;
+const hasMade = () => studioOpen || playing || localStorage.getItem('untergrund.made') === '1' || cloudLibrary.recent().length > 0;
 function buildGenerateHome() {
   ui.npCanvas = null; ui.npCells = null;
   const families = [...new Set(Object.values(STYLES).map((v) => v.family))];
   if (!families.includes(family)) family = STYLES[style].family;
   const playingStyle = (playing || paused) && state.artist?.style;
   const picker = h('div', { class: 'generate-families' },
+    favoriteGenres.length ? h('div', { class: 'listener-shortcuts', role: 'group', 'aria-label': 'Favorite genres' },
+      h('span', {}, 'FAVORITES'), favoriteGenres.map((id) => h('button', { type: 'button',
+        class: 'btn ghost' + (id === style ? ' on' : ''), 'aria-pressed': String(id === style),
+        onclick: () => chooseFavorite(id) }, STYLES[id].name))) : null,
     h('div', { class: 'family-tabs', role: 'group', 'aria-label': 'Genre family' },
       families.map((f) => h('button', { class: 'family-tab' + (f === family ? ' on' : ''), 'aria-pressed': String(f === family), onclick: () => selectFamily(f) }, f)),
       h('button', { class: 'family-tab surprise', title: 'Pick any genre and generate', onclick: surprise }, 'SURPRISE ME')),
@@ -2118,7 +2210,7 @@ function buildGenerateHome() {
   ];
   const classical = STYLES[style].family === 'CLASSICAL' || !!(playing && pat()?.score);
   const concert = classical ? concertPanel({ state: () => state, engine: () => engine, ensureAudio, persist, score: pat()?.score || null, repertoire: style === 'repertoire', onPiece: playPiece, onComposer: setComposer, stopTransport: () => playing && stop() }) : null;
-  const recent = recentTracks().slice(0, 8);
+  const recent = cloudLibrary.recent();
   const recents = recent.length ? h('div', { class: 'recents' },
     h('div', { class: 'recents-label' }, 'RECENT TRACKS'),
     h('div', { class: 'recents-row' }, recent.map((t) => h('button', { class: 'recent', style: `--hue:${hue(t.style)}`, onclick: () => openRecent(t) },
@@ -2128,7 +2220,9 @@ function buildGenerateHome() {
   const live = made ? liveStrip() : null;
   const home = h('section', { role: studioOpen ? 'region' : 'main', 'aria-label': 'Create', class: 'generate-home' + (showNp ? ' is-playing' : '') + (concert ? ' has-concert' : '') + (live && !live.hidden ? ' has-live' : '') + (made ? '' : ' first-run') + (unlock ? ' unlock' : ''), style: `--hue:${hue(showNp ? playingStyle || style : style)}` + (unlock ? `;--ua:${-Math.round(since)}ms` : '') }, left, describeBox(), live, picker, concert, recents, following, flagship,
     h('div', { class: 'home-foot-links' },
+      h('a', { class: 'home-research', href: '/start/' }, 'GETTING STARTED', h('span', {}, 'Create, listen, remix and release')),
       h('a', { class: 'home-research', href: '/research/' }, 'RESEARCH', h('span', {}, 'How we measure the sound')),
+      h('a', { class: 'home-research', href: '/pricing' }, 'PLANS', h('span', {}, 'Free studio and Studio Pro')),
       h('a', { class: 'home-research', href: '/legal/' }, 'LEGAL', h('span', {}, 'Rights, privacy and terms'))));
   ui.home = home;
   return home;
@@ -2191,7 +2285,7 @@ function describeBox() {
         const next = songState(spec, s.artist.seed, s).state;
         // Written lyrics sing their title: the song takes it too.
         const out = lyrics ? fitLyrics({ ...next, lyrics, artist: lyrics.title ? { ...next.artist, title: lyrics.title } : next.artist }, spec.style) : next;
-        done(out.artist.title, out.key);
+        done(out.artist.title, out.key, out.scale);
         return out;
       });
       play();
@@ -2238,12 +2332,40 @@ function buildTabBar() {
     tab('Artist', false, openArtist));
 }
 
-// Library (js/library.js): the songs made here, newest first. Tapping one plays the list on from there.
+const cloudLibrary = createCloudLibrary({
+  change: () => { ui.lib?.paint(); renderHome(); },
+  onConflict: (owner, id, copy, message) => {
+    const project = projectRefs.get(id);
+    if (project?.owner === owner) {
+      projectRefs.delete(id);
+      project.id = copy.id;
+      project.updatedAt = copy.revision;
+      projectRefs.set(copy.id, project);
+      if (songOrigin.library === project) saveStudio();
+    }
+    toast(message);
+  },
+});
+async function refreshLibrary() {
+  await cloudLibrary.refresh();
+  const project = songOrigin.library;
+  if (project && !project.owner) return cloudLibrary.resumeDraft(project.id, (owner, revision) => {
+    project.owner = owner;
+    project.updatedAt = Math.max(project.updatedAt, revision);
+    if (songOrigin.library === project) saveStudio();
+  });
+}
+refreshLibrary().catch(() => {});
+window.addEventListener('online', () => { refreshLibrary().catch(() => {}); });
+
+// Library (js/library.js): newest songs first. Tapping one plays the list on from there.
 function showLibrary() {
   if (ui.lib?.el.isConnected) return;
   trackEvent('library', { kind: 'open' });
   ui.lib = openLibrary({
-    tracks: libraryTracks, styles: STYLES, hue,
+    tracks: cloudLibrary.tracks, styles: STYLES, hue,
+    cloud: cloudLibrary.connected, notice: cloudLibrary.notice,
+    onRemove: (item) => cloudLibrary.remove(item.id).catch(() => toast('Could not remove that song from your Library')),
     fps: songFps,
     isLoved: (fp) => listens.isLoved(fp), isDowned: (fp) => listens.isDowned(fp),
     nowFp: () => (playing || tuning || paused ? songFingerprint(state) : ''),
@@ -2258,6 +2380,7 @@ function showLibrary() {
     radio: { on: radioOn, toggle: toggleRadio },
     onClose: () => { ui.lib = null; },
   });
+  cloudLibrary.refresh();
 }
 
 // The mini-player (js/mini-player.js): on every screen while a song plays or is paused, except where Now Playing
@@ -2386,6 +2509,8 @@ function buildHeader() {
       h('button', { class: 'btn' + (studioOpen ? '' : ' on'), ...(!studioOpen && { 'aria-current': 'page' }), title: 'Generate and play songs', onclick: () => { if (studioOpen) toggleStudio(); } }, 'CREATE'),
       h('button', { class: 'btn studio-toggle' + (studioOpen ? ' on' : ''), ...(studioOpen && { 'aria-current': 'page' }), title: 'Sequencer, mixer, export and every control', onclick: () => { if (!studioOpen) toggleStudio(); } }, 'STUDIO'),
       clubBtn, libraryBtn, jukeboxBtn, artistBtn),
+    h('button', { type: 'button', class: 'btn ghost listener-entry', 'aria-haspopup': 'dialog',
+      onclick: () => openListenerAccount() }, h('i', { 'aria-hidden': 'true' }), 'ACCOUNT'),
     h('button', { class: 'btn ghost tools-toggle studio-only', 'aria-expanded': 'false', onclick: (e) => {
       const open = document.body.classList.toggle('tools-open');
       e.currentTarget.setAttribute('aria-expanded', String(open));
@@ -2496,8 +2621,10 @@ function stepKeys(e) {
   setStepFocus(ids[r], c);
 }
 
+const gridPosition = () => playing && state.chainOn && lastPlayedPat === state.current ? lastPlayedPos : null;
+
 function stepTarget(id, i, e) {
-  const cur = pat().steps[id][i];
+  const cur = gridSteps(pat(), id, state.chainOn, gridPosition())[i];
   const alt = e.shiftKey || e.button === 2;
   if (id === 'acid') {
     if (e.altKey) return { mode: 's', val: !(cur.on && cur.s) };
@@ -2522,13 +2649,8 @@ function toggleTrackFlag(key, id) {
 }
 
 function applyStep(id, i, target) {
-  const s = pat().steps[id];
-  if (id === 'acid') {
-    const st = s[i];
-    if (target.mode === 'on') st.on = target.val;
-    else { st[target.mode] = target.val; if (target.val) st.on = true; }
-    renderRoll();
-  } else s[i] = target;
+  editGridStep(pat(), id, i, target, gridPosition());
+  if (id === 'acid') renderRoll();
   reviseRoomHits(id, state.current);
   renderRow(id); renderPatterns(); persist();
 }
@@ -2549,8 +2671,9 @@ function renderRow(id) {
   r.l.setAttribute('aria-pressed', String(!!state.locks[id]));
   if (id === selected && ui.edMs) for (const [k, key] of [['m', 'mutes'], ['s', 'solos'], ['l', 'locks']]) { ui.edMs[k].classList.toggle('on', !!state[key][id]); ui.edMs[k].setAttribute('aria-pressed', String(!!state[key][id])); }
   const name = TRACK_BY_ID[id].name;
+  const steps = gridSteps(p, id, state.chainOn, gridPosition());
   r.cells.forEach((c, i) => {
-    const v = p.steps[id][i];
+    const v = steps[i];
     const out = i >= len;
     c.classList.toggle('out', out);
     let on, words;
@@ -2575,6 +2698,7 @@ function renderRow(id) {
 
 function setPlayhead(ev) {
   const p = pat();
+  if (!ev && p.at?.some((t) => t.grid)) renderAllRows();
   for (const id of TRACK_IDS) {
     const r = ui.rows[id]; if (!r) continue;
     const prev = r.ph;
@@ -2582,7 +2706,7 @@ function setPlayhead(ev) {
     if (prev != null && prev !== i) r.cells[prev]?.classList.remove('ph');
     if (i >= 0) {
       r.cells[i].classList.add('ph');
-      const v = p.steps[id][i];
+      const v = gridSteps(p, id, state.chainOn, gridPosition())[i];
       if ((id === 'acid' ? v.on : v) && trackActive(id) && ev.pat === state.current) {
         r.name.classList.remove('hit'); void r.name.offsetWidth; r.name.classList.add('hit');
       }
@@ -2778,7 +2902,7 @@ function buildMaster() {
       hold('THROW', 'T', 'Throw everything into delay + reverb', () => engine.setThrow(true), () => engine.setThrow(false)),
       hold('RISER', 'Y', 'Noise riser that builds over 4 bars', () => engine.riserStart(), () => engine.riserStop())),
     midiStrip(),
-    h('div', { class: 'foot' }, `${getSample(state).source === 'synth' ? 'synths + recorded CC0 instruments' : 'synth + your own samples'} · 48k/24-bit export`));
+    h('div', { class: 'foot' }, `${getSample(state).source === 'synth' ? 'synths + recorded CC0 / CC BY instruments' : 'synth + your own samples'} · 48k/24-bit export`));
 }
 
 function drawViz() {
@@ -2867,16 +2991,19 @@ function drawLights() {
 
 function frame() {
   if (playing && ctx) {
-    const lat = (ctx.outputLatency || 0) + (ctx.baseLatency || 0);
+    const lat = engine.syncLatency;
     let ev = null;
     while (uiQueue.length && uiQueue[0].t + lat <= ctx.currentTime) ev = uiQueue.shift();
     if (ev) {
+      const previousGridPos = gridPosition();
+      lastPlayedPos = ev.pos;
       if (ev.pat !== lastPlayedPat) {
         const followView = lastPlayedPat === null || state.current === lastPlayedPat || state.chainOn;
         lastPlayedPat = ev.pat;
         if (followView && state.current !== ev.pat) { state.current = ev.pat; build({ keepHeader: true }); }
         renderPatterns();
       }
+      if (previousGridPos !== gridPosition() && pat().at?.some((t) => t.grid)) renderAllRows();
       setPlayhead(ev);
       updateNowPlaying(ev);
       syncLyrics(Math.floor(ev.abs / 16));
@@ -2952,17 +3079,39 @@ window.addEventListener('keyup', (e) => {
 });
 
 document.addEventListener('visibilitychange', () => {
-  if (!guest) save(state);
+  if (!document.hidden) roomLifecycleAt = performance.now() / 1000;
+  saveStudio();
   // Going to the lock screen or another app: queue extra audio before timers slow down.
   if (playing && document.hidden) schedule(BG_LEAD);
 });
 document.addEventListener('freeze', () => {
   if (playing && roomPlayback && roomAudioClock) roomAudioClock.frozenOutputTime = engine.audibleTime(ctx.currentTime);
 });
-document.addEventListener('resume', () => { if (ctx?.state === 'running') schedule(); });
+document.addEventListener('resume', () => {
+  roomLifecycleAt = performance.now() / 1000;
+  if (ctx?.state === 'running') schedule();
+});
+window.addEventListener('pageshow', () => { roomLifecycleAt = performance.now() / 1000; });
 
 prepareSample(null);
 build();
+onAccount(({ account }) => {
+  const prefs = account?.listener;
+  const favorites = (prefs?.favoriteGenres || []).filter((id) => Object.hasOwn(STYLES, id));
+  const nextDefault = prefs?.defaultGenre;
+  const changed = favoriteGenres.join() !== favorites.join();
+  const applyDefault = !playing && !paused && !tuning && !guest && Object.hasOwn(STYLES, nextDefault) &&
+    (nextDefault !== listenerDefault || account.id !== listenerAccountID);
+  favoriteGenres = favorites;
+  listenerDefault = nextDefault;
+  listenerAccountID = account?.id;
+  if (applyDefault) {
+    style = nextDefault;
+    family = STYLES[style].family;
+    build();
+  } else if (changed) renderHome();
+});
+getAccount();
 // Once the page is idle, warm the recordings the selected style and the saved song will play.
 (window.requestIdleCallback || ((f) => setTimeout(f, 1500)))(() => {
   preloadStyle(style);
@@ -2975,7 +3124,16 @@ requestAnimationFrame(frame);
 onPushChange(() => { if (dropOpen && !playing) renderHome(); });
 navigator.serviceWorker?.addEventListener('message', (e) => { if (e.data?.type === 'untergrund:open') openDropLink(new URL(e.data.url, location.href).searchParams); });
 const shared = readShareParams(location);
-if (shared) setTimeout(() => {
+const accountParams = new URLSearchParams(location.search);
+const googleResult = accountParams.get('account');
+const resetToken = new URLSearchParams(location.hash.slice(1)).get('reset-password');
+if (googleResult !== null || resetToken !== null) {
+  accountParams.delete('account');
+  const search = accountParams.toString();
+  window.history.replaceState(null, '', location.pathname + (search ? '?' + search : '') + (resetToken === null ? location.hash : ''));
+  openListenerAccount({ googleResult, resetToken });
+}
+else if (shared) setTimeout(() => {
   // "Remix this track" from a release page goes straight into a credited remix.
   // An account's release can outlive its crate copy, so the public record is tried first, as the release page does.
   if (shared.id && new URLSearchParams(location.search).has('remix')) {
@@ -3001,7 +3159,8 @@ initMidi({
   pad: (k, down) => ui.perf?.[k]?.[down ? 'down' : 'up'](),
   // External clock: pull the transport toward where that clock says `step` started (Date ms).
   align: (step, at, blend) => { if (playing) transportOrigin += (at - step * (15000 / state.bpm) - transportOrigin) * blend; },
-  latency: () => (ctx ? (ctx.outputLatency || 0) + (ctx.baseLatency || 0) : 0),
+  latency: () => engine?.syncLatency ?? 0,
+  graphLatency: () => engine?.finalPeakLatency ?? 0,
 });
 restoreVoice();
 window.__untergrund = { get state() { return state; }, get engine() { return engine; } };

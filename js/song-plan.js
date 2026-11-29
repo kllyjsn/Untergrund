@@ -5,7 +5,7 @@
 // Describe box's own edits, so a plan can only do what Describe can already do.
 import { STYLES } from './state.js';
 import { SCALES } from './params.js';
-import { HIPHOP_PHRASES, parse, validateEdits, mergeEdits } from './describe.js';
+import { HIPHOP_PHRASES, parse, validateEdits, mergeEdits, withoutCurrentSong } from './describe.js';
 import { LYRIC_SECS, VOCALS, LIMITS, cleanText, cleanSections, splitLyrics } from './lyrics.js';
 import { SING_PROFILES } from './melody.js';
 import { writeLyrics, namedTheme, THEME_FEEL } from './lyric-writer.js';
@@ -160,7 +160,7 @@ function ranges(lyr, i) {
 export const lyricLines = (text) => splitLyrics(text).flatMap((s) => s.lines.map((l) => l.t));
 
 // ---------------- rule-based fallback ----------------
-const ABOUT = /\b(?:about|on|of)\s+((?:(?!\b(?:with|in [a-g]\b|at \d|\d+\s*bpm|female|male|vocals?|voice)\b)[^,;.!?])+)/i;
+const ABOUT = /\b(?:about|on|(?<!\bkey )of)\s+((?:(?!\b(?:with|in (?:[a-g]\b|(?:the )?key of\b)|at \d|\d+\s*bpm|female|male|vocals?|voice)\b)[^,;.!?])+)/i;
 const VOCAL_RE = /\b(?:(?:female|male|woman|man|girl|guy|boy|soft|breathy|raspy|deep|high|duet|choir|choral)\s+)*(?:female|male|woman|man|girl|guy|boy|duet|choir|choral)(?:\s+(?:vocals?|voice|singer|vox|rap|rapper|lead))?\b|\b(?:vocals?|voice|singer)\s*:\s*(?:female|male)\b/gi;
 const FILLER = /\b(?:a|an|the|write|make|create|give|me|us|please|song|songs|track|tune|banger|piece|anthem|record|single|ballad|lyrics?|instrumental|style|vibe|feel|type|genre|with)\b/gi;
 export const SONG_WORD = /\b(?:song|ballad|anthem|lyrics?|verse|chorus|singer|sing|sung|vocals?|female|male)\b|\babout\b/i;
@@ -168,7 +168,7 @@ export const SONG_WORD = /\b(?:song|ballad|anthem|lyrics?|verse|chorus|singer|si
 // Does this text ask for a whole song (Suno-style) rather than an edit to the current one?
 export function isSongPrompt(text, lyrics = '') {
   if (String(lyrics || '').trim()) return true;
-  const t = String(text ?? '').toLowerCase();
+  const t = withoutCurrentSong(String(text ?? '').toLowerCase());
   if (!t.trim()) return false;
   return /\b(?:song|ballad|anthem|lyrics?)\b/.test(t) || /\b(?:track|tune|piece|banger|beat)\s+about\b/.test(t) || /\b(?:female|male|woman|man|girl|guy|boy)\s+(?:vocals?|voice|singer|rap|rapper)\b/.test(t);
 }

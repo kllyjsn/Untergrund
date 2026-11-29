@@ -14,6 +14,7 @@ import { createRoomMediaSync, roomMediaLead, roomMediaTime } from '../js/room-me
 import { applyPart, extractPart, normalizeLayer } from '../js/jam.js';
 import { rubatoMap } from '../js/perform.js';
 import { BASS_NOTES, BOOMBAP_BASS_CENTERS } from '../js/livekit.js';
+import { JAZZ_MIX } from '../js/jazz.js';
 
 const BASELINE = new URL('./audio-nodes-baseline.json', import.meta.url);
 const SLACK = 1.15, FLOOR = 12;
@@ -77,6 +78,76 @@ const { Engine, Sequencer, parseChain, scoreKinds, vocalReanchorStep, vocalCross
   }
   console.log('Recorded R&B guitar trim follows replay style both ways; other instruments and non-replay fallback passed');
 }
+
+// Country sparse boom-chick: the backbeat strums across a held chord are strings like any other.
+{
+  const { FILL_RING } = await import('../js/engine.js');
+  const country = () => {
+    const g = generate('country', 11, 'major'), s = defaultState();
+    s.patterns[0] = g.pattern; applyOverrides(s, g, true); s.artist = { ...s.artist, style: 'country' };
+    const e = new Engine(fakeCtx(), s, { realtime: false }), notes = [];
+    e.rec = () => [[48, {}], [60, {}], [72, {}]];
+    e.recordedNote = (set, at) => {
+      const h = { at, stop: null, s: { stop: (x) => { h.stop = x; } }, g: { gain: { cancelScheduledValues() {}, setTargetAtTime() {} } } };
+      notes.push(h); return h;
+    };
+    e.stabGap = () => 8; e.step = 0;
+    return { s, e, notes };
+  };
+  const strum = ({ e, s, notes }) => {
+    e.recorded('agtr', 'keys', 1, 0.8, [0, 4, 7], 48, s.params.stab, e.ch.stab.input);
+    const chicks = notes.filter((h) => h.at > 1 + 3 * e.stepDur);
+    assert(chicks.length >= 3, 'a sparse country strum keeps a soft chick on the backbeat');
+    return chicks;
+  };
+  {
+    const c = country(), chicks = strum(c), t = 1 + c.e.stepDur;
+    assert(chicks.every((h) => c.e.gripHeld.includes(h)), 'backbeat chicks are held strings');
+    c.e.quietGrip(t);
+    assert(chicks.every((h) => h.stop === t), 'muting the chords stops the queued backbeat chicks');
+  }
+  {
+    const c = country(), chicks = strum(c), t = 1 + 3 * c.e.stepDur;
+    const before = c.notes.length;
+    c.e.dropChicks(t);
+    assert(chicks.every((h) => h.stop === t && !c.e.gripHeld.includes(h)), 'a chord change stops the chicks queued on the old grip');
+    assert.equal(c.notes.length, before, 'no old-chord strum is played in their place');
+    assert(c.e.gripHeld.some((h) => h.at < t && !h.chick), 'the strum already sounding rings on');
+  }
+  {
+    // The turnaround's new chord reaches the sequencer before the queued chick: the sequencer stops it.
+    for (const change of [true, false]) {
+      const c = country(), { s, e } = c;
+      s.chainOn = false;
+      const pat = s.patterns[s.current];
+      for (const steps of Object.values(pat.steps)) steps.fill(0);
+      pat.prog = [{ r: 0, c: 0 }, { r: change ? 5 : 0, c: 0 }];
+      const seq = new Sequencer(e, s);
+      e.trigger = () => {};
+      seq.tick(0, 1, 1, true);
+      const chick = { at: 1 + 16 * e.stepDur + 0.01, chick: true, m: 60, stop: null, s: { stop: (x) => { chick.stop = x; } }, g: { gain: { cancelScheduledValues() {}, setTargetAtTime() {} } } };
+      e.gripHeld = [chick];
+      seq.tick(16, 1 + 16 * e.stepDur, 1 + 16 * e.stepDur, true);
+      assert.equal(chick.stop !== null, change, change ? 'a chick queued past a chord change leaves the old grip' : 'a chick on an unchanged chord plays');
+    }
+  }
+  {
+    // A phrase-end lick rings up to FILL_RING, or until the sung line comes back.
+    const sd = 60 / 105 / 4, busy = Array(16).fill(false), sung = { busy };
+    assert.equal(Sequencer.prototype.lickRoom(sung, 8, sd), FILL_RING, 'a lick rings out in an open rest');
+    const back = 8 + Math.ceil(FILL_RING / sd) - 1;
+    busy[back] = true;
+    const room = Sequencer.prototype.lickRoom(sung, 8, sd);
+    assert(Math.abs(room - (back - 8) * sd) < 1e-9 && room < FILL_RING, 'a lick before the returning melody only has until it comes back');
+    assert(!busy[8] && !busy[9], 'the lick step itself is a rest');
+    const c = country(), lens = [];
+    c.e.recordedNote = (set, at, g, m, len) => { lens.push(at + len); return null; };
+    c.e.fillEnd = 1 + room;
+    c.e.recorded('agtr', 'keys', 1, 0.8, [0], 64, c.s.params.stab, c.e.ch.stab.input);
+    assert(lens.length && lens.every((end) => end <= 1 + room + 1e-9), 'the lick stops before the melody comes back');
+  }
+  console.log('Country backbeat chicks mute and follow chord changes; licks fit their rest');
+}
 {
   const s = defaultState();
   s.artist = { style: 'boombap' };
@@ -110,36 +181,65 @@ const { Engine, Sequencer, parseChain, scoreKinds, vocalReanchorStep, vocalCross
 }
 
 {
+  const sustain = (style) => {
+    const state = defaultState(), e = new Engine(fakeCtx(), state, { realtime: false });
+    state.artist = { style };
+    const ramps = [];
+    const gain = e.gain.bind(e);
+    e.gain = (level) => {
+      const node = gain(level);
+      node.gain.linearRampToValueAtTime = (...args) => ramps.push(args);
+      node.gain.setTargetAtTime = (...args) => ramps.push(args);
+      return node;
+    };
+    let sample;
+    e.playBuf = (...args) => { sample = args; };
+    e.sampledBass({}, 1, 34, 0.8, false);
+    return { ramps, sample: [sample[2], sample[4], sample[5]] };
+  };
+  const folk = sustain('folk'), control = sustain('pop');
+  assert.deepEqual(folk.sample, control.sample, 'Folk keeps the recorded upright level, pitch and hold');
+  assert.equal(folk.sample[2], 0.8);
+  assert.deepEqual(control.ramps, [[0.12, 1.01], [0.07, 1.05, 0.2], [0, 1.8, 0.04]]);
+  assert(folk.ramps[0][0] < control.ramps[0][0] && folk.ramps[1][0] < folk.ramps[0][0]);
+  assert.deepEqual(folk.ramps[2], control.ramps[2], 'The sine still releases after the held note');
+}
+
+{
   const s = defaultState(), g = generate('jazzfunk', 42);
   s.patterns = arrangement(g.pattern, 42, g.bpm >= 115);
   applyOverrides(s, g, true); s.artist = { style: 'jazzfunk' };
   const e = new Engine(fakeCtx(), s, { realtime: false });
-  const limiterInput = e.limIn.gain.value, threshold = e.limiter.threshold.value, output = e.out.gain.value, drive = e.limTrim.gain.value;
+  const limiterInput = e.limIn.gain.value, threshold = e.limiter.threshold.value, output = e.outputGain.gain.value, drive = e.limTrim.gain.value;
   delete s.artist;
   const starter = new Engine(fakeCtx(), s, { realtime: false });
   assert.equal(starter.limTrim.gain.value, drive, 'starter Jazz-Funk pattern gets the drive trim');
-  assert.equal(starter.out.gain.value, output, 'starter Jazz-Funk pattern gets the level recovery');
+  assert.equal(starter.outputGain.gain.value, output, 'starter Jazz-Funk pattern gets the level recovery');
   s.artist = { style: 'jazzfunk' };
   e.replay808Style = 'boombap'; e.applyAll();
   assert.equal(e.limIn.gain.value, limiterInput, 'clip drive does not change limiter input');
   assert.equal(e.limiter.threshold.value, threshold);
-  assert.equal(e.out.gain.value, output, 'level recovery is independent of pre-clip drive');
+  assert.equal(e.outputGain.gain.value, output, 'level recovery is independent of pre-clip drive');
   s.patterns[0].jazz.style = 'swing'; e.applyAll();
-  assert(Math.abs(20 * Math.log10(output / e.out.gain.value) - 1.4) < 1e-10, 'Jazz-Funk recovers level after the clipper');
-  assert(Math.abs(20 * Math.log10(drive / e.limTrim.gain.value) + 1.5) < 1e-10, 'Jazz-Funk reduces clip drive');
+  assert(Math.abs(20 * Math.log10(drive / e.limTrim.gain.value) + 1.5) < 1e-10, 'Jazz-Funk keeps the original clipper drive');
+  assert(Math.abs(20 * Math.log10(output / e.outputGain.gain.value) - (JAZZ_MIX.jazzfunk.output - JAZZ_MIX.swing.output)) < 1e-10, 'Jazz-Funk applies its headroom after the clipper');
   delete s.artist;
-  const clipEvents = [], outputEvents = [];
+  const clipEvents = [], outputEvents = [], dryEvents = [], wetEvents = [];
   starter.limTrim.gain.setValueAtTime = (value, time) => clipEvents.push([value, time]);
-  starter.out.gain.setValueAtTime = (value, time) => outputEvents.push([value, time]);
+  starter.outputGain.gain.setValueAtTime = (value, time) => outputEvents.push([value, time]);
+  starter.peakDry.gain.setValueAtTime = (value, time) => dryEvents.push([value, time]);
+  starter.peakWet.gain.setValueAtTime = (value, time) => wetEvents.push([value, time]);
   for (const [style, time] of [['jazzfunk', 2], ['swing', 3], [null, 4]]) {
     starter.playingPattern = style ? { jazz: { style } } : {};
     starter.applyOutputTrim(false, time);
   }
   assert.deepEqual(clipEvents, [[drive, 2], [e.limTrim.gain.value, 3], [e.limTrim.gain.value, 4]]);
   assert.equal(outputEvents[0][0], output);
-  assert.equal(outputEvents[1][0], e.out.gain.value);
+  assert.equal(outputEvents[1][0], e.outputGain.gain.value);
   assert(Math.abs(20 * Math.log10(outputEvents[2][0] / outputEvents[1][0]) - 2) < 1e-10, 'non-jazz pattern resets the output trim');
   assert.deepEqual(outputEvents.map(([, time]) => time), [2, 3, 4]);
+  assert.deepEqual(dryEvents, [[0, 2], [1, 3], [1, 4]]);
+  assert.deepEqual(wetEvents, [[1, 2], [0, 3], [0, 4]]);
   console.log('Starter Jazz-Funk pattern gets paired drive/recovery; timed jazz and non-jazz transitions reset both');
   console.log('Jazz-Funk clip-drive trim and post-clipper level recovery passed');
 }
@@ -192,7 +292,9 @@ const { Engine, Sequencer, parseChain, scoreKinds, vocalReanchorStep, vocalCross
     };
     const e = new Engine(ctx, s, { realtime: false });
     assert(edges.some(([a,b]) => a === e.singTrim && b === e.festivalGate));
-    assert(edges.some(([a,b]) => a === e.festivalGate && b === e.out));
+    assert(edges.some(([a,b]) => a === e.festivalGate && b === e.outputGain));
+    assert(edges.some(([a,b]) => a === e.outputGain && b === e.peakDry));
+    assert(edges.some(([a,b]) => a === e.peakDry && b === e.out));
     assert(!edges.some(([a,b]) => a === e.out && b === e.festivalGate));
     const media = node(ctx, 'MediaStreamDestination'), recording = node(ctx, 'Recording');
     e.out.connect(media); e.out.connect(recording);
@@ -248,7 +350,7 @@ const { Engine, Sequencer, parseChain, scoreKinds, vocalReanchorStep, vocalCross
       e.replay808Style = recorded;
       e.applyOutputTrim(true);
       const db = recorded === 'trap' ? voice === 0 ? -.8 : -.3 : 0;
-      assert.equal(e.out.gain.value, .78 * 10 ** (db / 20), 'output trim follows the recorded style');
+      assert.equal(e.outputGain.gain.value, .78 * 10 ** (db / 20), 'output trim follows the recorded style');
       const trims = [], trimOut = e.trimOut;
       e.trimOut = function (...args) { trims.push(args); return trimOut.apply(this, args); };
       const funk = [], funkStab = e.funkStab;
@@ -422,7 +524,7 @@ const { Engine, Sequencer, parseChain, scoreKinds, vocalReanchorStep, vocalCross
     const ctx = fakeCtx(), e = new Engine(ctx, s, { realtime: false });
     let output, outputImmediate;
     const setTo = e.setTo;
-    e.setTo = function (p, v, ...rest) { if (p === this.out.gain) { output = v; outputImmediate = rest[0]; } return setTo.call(this, p, v, ...rest); };
+    e.setTo = function (p, v, ...rest) { if (p === this.outputGain.gain) { output = v; outputImmediate = rest[0]; } return setTo.call(this, p, v, ...rest); };
     e.applyAll();
     assert.equal(output, outputGain(db), `${style}/${voice} master trim`);
     const filters = [], filter = e.filter;
@@ -724,6 +826,35 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     assert.deepEqual(stopped.slice(2), [clap, started[4]], 'wake only stops still-queued notes once');
     e.reviseHits('kick');
     assert.equal(started.length, 5, 'edits cannot resurrect an old transport queue after wake');
+  }
+
+  {
+    const ctx = fakeCtx(), state = defaultState();
+    state.artist = { style: 'deephouse', seed: 20 };
+    state.master.arr = state.master.humanize = state.master.variation = 0;
+    state.chainOn = false;
+    const pat = state.patterns[state.current];
+    for (const steps of Object.values(pat.steps)) steps.fill(0);
+    pat.steps.kick[0] = pat.steps.kick[1] = 1;
+    const e = new Engine(ctx, state, { trackQueuedNotes: true }), seq = new Sequencer(e, state);
+    e.trigger = (id, t) => {
+      e.startSource({ start() {}, stop() {} }, t);
+      if (id === 'kick') e.duckAt(t, 1);
+    };
+    seq.tick(0, 1, 1, true);
+    seq.tick(1, 1.25, 1.25, true);
+    const low = e.pocketLow.duck.gain, ops = [], [first, kick] = e.ducks.map(d => d.t);
+    low.cancelScheduledValues = t => ops.push(['cancel', t]);
+    low.setTargetAtTime = (gain, t) => ops.push(['target', gain, t]);
+    ctx.currentTime = kick - 0.0137;
+    state.mutes.kick = true;
+    e.reviseHits('kick');
+    assert.deepEqual(e.ducks.map(d => d.t), [first], 'muting the queued kick removes its low-band duck');
+    assert.deepEqual(ops.at(-1), ['target', 0, ctx.currentTime], 'a kick muted inside its 15ms lead releases the bass duck at once');
+    ops.length = 0;
+    state.mutes.kick = false;
+    e.reviseHits('kick');
+    assert.ok(ops.some(([op, gain, t]) => op === 'target' && gain === -18 && Math.abs(t - (kick - 0.015)) < 1e-9), 'unmute restores the leading duck');
   }
 
   {
@@ -1565,7 +1696,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
         mediaRoute:null, roomMediaSync:createRoomMediaSync(), roomMediaLead, roomMediaTime,
         document:{hidden:false}, ctx:c, Date:{now:() => (c.currentTime + 1000 + offset()) * 1000},
         performance:{now:() => c.currentTime * 1000}, state, engine, clockOffset:1000,
-        roomAudioClock:{at:9.5, contextTime:9.5, pending:null}, roomDrainUntil:null, vocalGridDirty:false,
+        roomAudioClock:{at:9.5, contextTime:9.5, pending:null}, roomLifecycleAt:-Infinity, roomDrainUntil:null, vocalGridDirty:false,
         transportOrigin:1010000, abs:0, nextTime:10, queuedRoomSwitch:null, handoff:null, jamQueue:[], uiQueue:[],
         syncAudioClock, transportResync, slewTransport, roomTransportCorrection,
         seq:{origin:0, chainPos:1, songBars:256, advanceBar:noop, rewind:noop,

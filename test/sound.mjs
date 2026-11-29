@@ -312,7 +312,8 @@ for (const listener of ['dnb', 'euphoric', 'deephouse']) {
     assert.deepEqual(paletteColor(s).eq[0], [320, 0.8, -5], 'Rhodes and organ share the extra 3dB low-mid trim');
   }
   assert(paletteFor(s).bass.balance, 'the adaptive bass cap remains enabled');
-  assert.deepEqual(paletteFor(s).bass.lowBand, { cutoff: 120, trim: -6, duck: 6 });
+  assert.deepEqual(paletteFor(s).bass.lowBand, { cutoff: 120, trim: -3, duck: 18, lead: 0.015, hold: 0.08, duckCutoff: 250 });
+  assert.equal(paletteFor(s).bass.subHigh, 43, 'the Deep House sub doubles the bassline in its own octave, not below 60Hz');
   assert.equal(e.pocketBassOut(), e.ch.acid.input, 'other pocket basses keep their existing route');
   const lowOut = e.pocketBassOut(paletteFor(s).bass.lowBand), ducks = [];
   assert.notEqual(lowOut, e.ch.acid.input);
@@ -320,7 +321,22 @@ for (const listener of ['dnb', 'euphoric', 'deephouse']) {
   const target = e.pocketLow.duck.gain.setTargetAtTime;
   e.pocketLow.duck.gain.setTargetAtTime = function (...args) { ducks.push(args); return target.apply(this, args); };
   e.duckAt(0.1, 1);
-  assert(ducks.some(([gain, t]) => t === 0.1 && gain === -6), 'a kick ducks only the low band by 6dB');
+  assert(ducks.some(([gain, t]) => Math.abs(t - 0.085) < 1e-9 && gain === -18), 'a kick ducks only the low band by 18dB, starting 15ms ahead of its attack');
+  assert(ducks.some(([gain, t]) => Math.abs(t - 0.18) < 1e-9 && gain === 0), 'the low band holds its duck through the kick body for 80ms');
+  assert.equal(e.pocketLow.duck.frequency.value, 250, 'the duck shelf reaches the bass harmonics above the 120Hz trim');
+  const cancels = [], cancel = e.pocketLow.duck.gain.cancelScheduledValues;
+  e.pocketLow.duck.gain.cancelScheduledValues = function (t) { cancels.push(t); return cancel.call(this, t); };
+  e.scheduleDuck({ t: 0.1, parts: [[e.pocketLow.duck.gain, 18, 0.07, 0.002, 0.08, 0, 0.015]] });
+  cancels.length = 0; e.ducks = [];
+  e.rebuildDucks(0.1);
+  assert(cancels.some((t) => t <= 0.085 + 1e-9), 'removing a kick also cancels the low-band duck that leads it');
+  e.ducks = [];
+  e.duckAt(0.1, 1);
+  Object.defineProperty(e.ctx, 'currentTime', { value: 0.15, configurable: true });
+  e.duckAt(0.16, 1);
+  delete e.ctx.currentTime;
+  assert(e.ducks.some((d) => d.t === 0.1), 'a kick stays on record until its low-band release, so muting the next kick can restore it');
+  e.pocketLow.duck.gain.cancelScheduledValues = cancel;
   e.discardQueuedNotes(0.2);
   assert(ducks.some(([gain, t]) => gain === 0 && t === 0.2), 'discarding notes releases the low-band sidechain');
 }
@@ -1263,7 +1279,7 @@ console.log('recorded jazz leads: trumpet, airflute and piano finite/audible/lev
   {
     const s = freshSong('minimal', 42); s.artist = { style: 'minimal', seed: 42 };
     const e = new Engine(new OfflineAudioContext(1, SR, SR), s, { realtime: false });
-    assert(Math.abs(20 * Math.log10(e.out.gain.value / 0.78) - 0.32) < 1e-5, 'Minimal has its own post-limiter loudness trim');
+    assert(Math.abs(20 * Math.log10(e.outputGain.gain.value / 0.78) - 0.32) < 1e-5, 'Minimal has its own post-limiter loudness trim');
     const shelves = [], filter = e.filter;
     e.filter = function (...args) { const node = filter.apply(this, args); if (args[0] === 'lowshelf') shelves.push(node); return node; };
     e.minimalBass(0.05, { n: 0, a: true }, 0.15, false);
@@ -1315,11 +1331,11 @@ for (const start of [0, 17]) {
   s.chainOn = true; s.chain = 'A'; s.ending = false;
   const e = new Engine(new OfflineAudioContext(1, SR, SR), s, { realtime: false });
   const expected = 0.78 * 10 ** (0.32 / 20);
-  assert(Math.abs(e.out.gain.at(0) - expected) > 0.1, 'construction uses the selected Bossa slot before transport chooses Minimal');
+  assert(Math.abs(e.outputGain.gain.at(0) - expected) > 0.1, 'construction uses the selected Bossa slot before transport chooses Minimal');
   const q = new Sequencer(e, s); q.startAt(start, 0.05); s.current = q.cur;
   q.tick(start, 0.05);
   assert(e.minimal, 'the first playing pattern is Minimal');
-  assert(Math.abs(e.out.gain.at(0.05) - expected) < 1e-6, 'first tick applies the playing style trim, including mid-bar starts');
+  assert(Math.abs(e.outputGain.gain.at(0.05) - expected) < 1e-6, 'first tick applies the playing style trim, including mid-bar starts');
 }
 for (const seed of [42, 43]) {
   const s = freshSong('minimal', 42); s.artist = { style: 'hardtechno', seed };
@@ -1428,7 +1444,7 @@ for (const listener of ['trap', 'dnb', undefined]) {
   const native = new Engine(new OfflineAudioContext(1, SR, SR), own, { realtime: false });
   native.playingPattern = e.playingPattern;
   native.applyOutputTrim(true); e.applyOutputTrim(true);
-  assert.equal(e.out.gain.value, native.out.gain.value, 'Bossa does not inherit Minimal output calibration');
+  assert.equal(e.outputGain.gain.value, native.outputGain.gain.value, 'Bossa does not inherit Minimal output calibration');
   e.playingPattern = rec.playingPattern = s.patterns[0]; s.current = 6;
   assert(e.minimal && rec.minimal, 'a playing Minimal pattern does not inherit the selected Bossa slot');
   e.playingPattern = rec.playingPattern = { jazz: { style: 'unknown' } };

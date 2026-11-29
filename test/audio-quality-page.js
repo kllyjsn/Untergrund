@@ -1,6 +1,6 @@
 // Loaded inside headless Chrome by scripts/audio-benchmark.mjs: builds a song the way NEW SET does, renders it with
 // the real offline engine and measures the master output and the pre-master stems (js/audio-quality.js).
-import { defaultState, generate, applyOverrides, arrangement, applySongPlan, clone, STYLES, MAJOR_STYLES } from '/js/state.js';
+import { defaultState, generate, applyOverrides, arrangement, applySongPlan, songFeel, clone, STYLES, MAJOR_STYLES } from '/js/state.js';
 import { Engine, Sequencer, parseChain, scoreKinds } from '/js/engine.js';
 import { compose } from '/js/classical.js';
 import { loadPiece } from '/js/repertoire.js';
@@ -19,7 +19,7 @@ const NON_INSTRUMENTS = new Set(['kick', 'snare', 'clap', 'ch', 'oh', 'ride', 'p
 export function song(style, seed) {
   const s = defaultState();
   s.scale = style === 'euphoric' || MAJOR_STYLES.has(style) ? 'major' : 'minor';
-  const g = generate(style, seed, s.scale);
+  const g = generate(style, seed, s.scale, { feel: songFeel(style, seed) });
   s.patterns = arrangement(g.pattern, seed, g.bpm >= 115);
   s.key = g.key;
   applyOverrides(s, g, true);
@@ -71,6 +71,7 @@ export async function render(s, fromBar, toBar, { sampleRate = 48000, tail = 8, 
   const len = Math.ceil((START + span * sd + tail) * sampleRate), ctx = new OfflineAudioContext(channels, len, sampleRate);
   onContext?.(ctx);
   const engine = new Engine(ctx, snap, { realtime: false });
+  await engine.outputReady;
   onEngine?.(engine);
   const seq = new Sequencer(engine, snap), chain = snap.chainOn ? parseChain(snap.chain) : [];
   if (fromBar && chain.length > 1) { seq.chainPos = fromBar; seq.cur = chain[(fromBar - 1) % chain.length]; }
@@ -78,6 +79,7 @@ export async function render(s, fromBar, toBar, { sampleRate = 48000, tail = 8, 
   const q = 128 / sampleRate, ahead = () => {
     const stop = Math.min(to, abs + 2 * per);
     for (; abs < stop; abs++) { seq.tick(abs, t); t += engine.stepDur; }
+    engine.flushUkgVowels();
     if (abs >= to) return;
     const at = Math.floor((t - 0.5) / q) * q;
     if (at > ctx.currentTime + q) ctx.suspend(at).then(() => { ahead(); ctx.resume(); }); else ahead();

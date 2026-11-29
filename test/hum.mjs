@@ -1,6 +1,35 @@
 import assert from 'node:assert/strict';
+import './melody-sound.mjs';
 import { pitchTrack, segmentNotes, snapToScale, detectKey, quantize, hookFromNotes, analyzeHum, sliceChops, pickChop, tuneChops, noteLabel, tuningOffset, fillBars, fitProg, livePitch, prepareHum, hookFor } from '../js/hum.js';
 import { CHORDS } from '../js/params.js';
+import { applySongPlan, arrangement, freshSong, generate, songFeel } from '../js/state.js';
+import { placeHook } from '../js/hum-ui.js';
+import { patternAt } from '../js/scope.js';
+import { capture } from '../js/midi.js';
+
+{
+  const style = 'neosoul', seed = 960733779;
+  const hook = hookFromNotes([{ step: 0, len: 2, midi: 60, rms: 1 }, { step: 16, len: 2, midi: 62, rms: 1 }],
+    { key: 0, scale: [0, 2, 3, 5, 7, 8, 10] });
+  const generated = freshSong(style, seed);
+  const pickup = generated.chain.indexOf('D');
+  assert.equal(patternAt(generated.patterns[3], pickup).hm, 0);
+  placeHook(generated.patterns, hook);
+
+  const g = generate(style, seed, generated.scale, { feel: songFeel(style, seed) });
+  const built = { ...generated, patterns: arrangement(g.pattern, seed, g.bpm >= 115) };
+  placeHook(built.patterns, hook);
+  applySongPlan(built, style, seed);
+
+  for (const song of [generated, built]) {
+    const played = patternAt(song.patterns[3], pickup);
+    assert(played.hm > 0);
+    assert.deepEqual(played.hook, hook);
+    const c = capture(song, 16, { playbackStyle: style });
+    assert(c.notes.hook.some(({ t }) => t >= c.at[pickup * 16] && t < c.at[(pickup + 1) * 16]),
+      'the hummed lead reaches the sequencer through the pickup');
+  }
+}
 
 const SR = 48000;
 const hz = (m) => 440 * 2 ** ((m - 69) / 12);
@@ -199,3 +228,5 @@ console.log('hum: ok');
   assert.equal(livePitch(new Float32Array(2048).map(() => (Math.random() * 2 - 1) * 0.05), SR), null, 'noise is not a note');
 }
 console.log('hum refine: ok');
+
+await import('./harmon-retry.mjs');

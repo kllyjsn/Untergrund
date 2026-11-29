@@ -6,9 +6,11 @@ import { KEYS, SCALES } from './params.js';
 import { TRAITS } from './artist.js';
 import { createPlayer, songBars, songOf } from './player.js';
 import { follow, getAccount, fetchPublicTrack } from './account.js';
-import { createListens, songFingerprint } from './listen.js';
+import { createListens, songFingerprint, generationSettings } from './listen.js';
 import { analytics, signal, flushEvents } from './analytics.js';
 import { SHARE_REF, newShareRef } from './share-code.js';
+import { publicSongShape } from './song-shape.js';
+import { isFeel } from './feel.js';
 
 const data = JSON.parse(document.getElementById('page-data').textContent);
 const main = document.getElementById('page');
@@ -45,13 +47,55 @@ let current = null;
 // Listen signals for the release player (docs/listen-signals.md). A visitor who came through a shared link (?r=<ref>)
 // carries that ref as `via`; analytics' Do Not Track/GPC/automation opt-outs apply here as in the app.
 const listens = createListens({ emit: signal });
+const reactionPaints = [];
+const paintReactions = () => reactionPaints.forEach((paint) => paint());
 const arrivedVia = ((r) => (SHARE_REF.test(r) ? r : ''))(new URLSearchParams(location.search).get('r') || '');
 let heardPos = null, pageRef = '';
 addEventListener('pagehide', () => { if (listens.end(heardPos, { force: true })) flushEvents(); });
 
+function listenContext(track, song) {
+  const seed = +track.state?.artist?.seed;
+  return { fp: songFingerprint(track.state), tid: track.id, seed: Number.isFinite(seed) ? seed : -1, style: track.style || '', gen: generationSettings(song),
+    src: arrivedVia ? 'shared' : 'release', surf: 'release', arr: publicSongShape(song, songBars(song)), feel: isFeel(track.state.feel) ? track.state.feel : '',
+    ...(arrivedVia ? { via: arrivedVia } : {}) };
+}
+
+function updateHeardPosition(bar, bars) {
+  heardPos = { bar, bars, sec: '' };
+  return heardPos;
+}
+
+function publicReactions(ctx) {
+  const matches = () => {
+    const l = listens.recent(), song = ctx();
+    return !!(l && song && l.tid === song.tid && l.fp === song.fp);
+  };
+  const tap = (fn) => () => { if (matches()) fn(heardPos); paintReactions(); };
+  const down = h('button', { class: 'np-down', type: 'button', 'aria-label': 'Not for me', onclick: tap(listens.toggleDown) }, h('i', { 'aria-hidden': 'true' }));
+  const love = h('button', { class: 'np-love', type: 'button', 'aria-label': 'Love this song', onclick: tap(listens.toggleLove) }, h('i', { 'aria-hidden': 'true' }));
+  function paint() {
+    const fp = ctx()?.fp, enabled = matches();
+    for (const [btn, on, label] of [[down, listens.isDowned(fp), 'Not for me'], [love, listens.isLoved(fp), 'Love this song']]) {
+      btn.disabled = !enabled; btn.classList.toggle('on', on); btn.setAttribute('aria-pressed', String(on));
+      btn.title = on ? `${btn === love ? 'Loved' : label}. Tap to undo` : label;
+    }
+  }
+  paint();
+  reactionPaints.push(paint);
+  return h('span', { class: 'np-react pp-react' }, down, love);
+}
+
+function startTrack(ctl, state, releaseId) {
+  listens.end(heardPos);
+  current?.reset();
+  current = ctl;
+  player.play(state, releaseId);
+}
+
 function trackView(track, artist, { localOnly = false } = {}) {
   const page = main.querySelector('.pp-track') || h('article', { class: 'pp-track' });
   const song = songOf(track.state), total = songBars(song), secs = player.duration(song);
+  const ctx = listenContext(track, song), react = publicReactions(() => ctx);
   const cells = Array.from({ length: total }, () => h('i'));
   const time = h('span', { class: 'pp-time' }, fmt(secs));
   const btn = h('button', { class: 'pp-play', type: 'button', 'aria-label': `Play ${track.title}` }, h('i'), h('span', {}, 'Play'));
@@ -60,18 +104,15 @@ function trackView(track, artist, { localOnly = false } = {}) {
   const ctl = {
     onStart: () => {
       setBtn(true); countPlay(track.id);
-      const seed = +track.state?.artist?.seed;
-      listens.begin({ fp: songFingerprint(track.state), tid: track.id, seed: Number.isFinite(seed) ? seed : -1, style: track.style || '',
-        src: arrivedVia ? 'shared' : 'release', surf: 'release', ph: '', ...(arrivedVia ? { via: arrivedVia } : {}) }, heardPos = { bar: 0, bars: total, sec: '' });
+      listens.begin(ctx, updateHeardPosition(0, total)); paintReactions();
     },
-    onBar: (bar) => { heardPos = { bar, bars: total, sec: '' }; cells.forEach((c, i) => { c.className = i < bar ? 'past' : i === bar ? 'now' : ''; }); time.textContent = `${fmt((bar / total) * secs)} / ${fmt(secs)}`; },
+    onBar: (bar) => { updateHeardPosition(bar, total); cells.forEach((c, i) => { c.className = i < bar ? 'past' : i === bar ? 'now' : ''; }); time.textContent = `${fmt((bar / total) * secs)} / ${fmt(secs)}`; },
     reset,
     onEnd: () => { listens.end(heardPos, { finished: true }); reset(); },
   };
   btn.onclick = () => {
     if (player.playing && current === ctl) { player.stop(); listens.end(heardPos); reset(); return; }
-    current?.reset();
-    current = ctl; setBtn(true); player.play(track.state, localOnly ? '' : track.id);
+    startTrack(ctl, track.state, localOnly ? '' : track.id); setBtn(true);
     if (player.loading) btn.lastChild.textContent = 'Loading instruments…';
   };
   // Sharing from the release page mints its own ref, like the app's share sheet: one per page view, so every link
@@ -80,8 +121,7 @@ function trackView(track, artist, { localOnly = false } = {}) {
     const ref = analytics?.enabled ? (pageRef ||= newShareRef()) : '';
     share(ref ? `${url}?r=${ref}` : url, `${track.title} — ${artist?.name || track.artist || 'UNTERGRUND'}`)
       .then((sent) => {
-        if (sent) listens.share({ fp: songFingerprint(track.state), tid: track.id, style: track.style || '', src: arrivedVia ? 'shared' : 'release', surf: 'release',
-          ...(arrivedVia ? { via: arrivedVia } : {}) }, heardPos, ref ? { ref } : {});
+        if (sent) listens.share(ctx, heardPos, ref ? { ref } : {}, { matchSong: true });
       });
   };
   if ('mediaSession' in navigator) navigator.mediaSession.metadata = new MediaMetadata({ title: track.title, artist: artist?.name || track.artist || 'UNTERGRUND', album: 'UNTERGRUND' });
@@ -99,7 +139,7 @@ function trackView(track, artist, { localOnly = false } = {}) {
       h('div', { class: 'pp-meta' }, line(track)),
       remixOf(track),
       h('div', { class: 'pp-progress', 'aria-hidden': 'true' }, h('div', { class: total > 64 ? 'pp-cells dense' : 'pp-cells' }, cells), time),
-      h('div', { class: 'pp-actions' }, btn,
+      h('div', { class: 'pp-actions' }, btn, react,
         localOnly ? null : h('button', { class: 'pp-share', type: 'button', onclick: shareRelease }, 'Share'),
         data.room ? h('a', { class: 'pp-link', href: `/?room=${encodeURIComponent(data.room)}` }, 'Join the live room') : null),
       h('dl', { class: 'pp-facts' }, fact('Released', date), fact('Length', fmt(secs)), fact('Made in', 'UNTERGRUND')),
@@ -127,25 +167,27 @@ function trackRows(tracks, sub = line) {
   const rows = tracks.map((t) => {
     const play = h('button', { class: 'pp-row-play', type: 'button', 'aria-label': `Play ${t.title}` }, h('i'));
     const bar = h('i', { class: 'pp-row-bar' });
+    let song, ctx;
+    const react = publicReactions(() => ctx);
     const reset = () => { play.classList.remove('on'); play.setAttribute('aria-label', `Play ${t.title}`); bar.style.width = '0'; };
     const ctl = {
       reset,
-      onStart: () => countPlay(t.id),
-      onBar: (b, total) => { bar.style.width = `${((b + 1) / total) * 100}%`; },
-      onEnd: () => { reset(); const next = rows[rows.indexOf(row) + 1]; if (next && current === ctl) next.querySelector('.pp-row-play').click(); },
+      onStart: () => { countPlay(t.id); listens.begin(ctx, updateHeardPosition(0, songBars(song))); paintReactions(); },
+      onBar: (b, total) => { updateHeardPosition(b, total); bar.style.width = `${((b + 1) / total) * 100}%`; },
+      onEnd: () => { listens.end(heardPos, { finished: true }); reset(); const next = rows[rows.indexOf(row) + 1]; if (next && current === ctl) next.querySelector('.pp-row-play').click(); },
     };
     play.onclick = async () => {
-      if (player.playing && current === ctl) { player.stop(); current = null; reset(); return; }
+      if (player.playing && current === ctl) { player.stop(); listens.end(heardPos); current = null; reset(); return; }
       play.classList.add('busy');
       if (!t.state) t.state = (await fetchPublicTrack(t.id))?.track?.state;
       play.classList.remove('busy');
       if (!t.state) return toast('Couldn’t load that track');
-      listens.end(heardPos); current?.reset();
-      current = ctl; player.play(t.state, t.id); play.classList.add('on'); play.setAttribute('aria-label', `Stop ${t.title}`);
+      song = songOf(t.state); ctx = listenContext(t, song);
+      startTrack(ctl, t.state, t.id); play.classList.add('on'); play.setAttribute('aria-label', `Stop ${t.title}`);
     };
     const row = h('li', { class: 'pp-row' },
       h('a', { href: `/t/${t.id}` }, h('img', { src: `/api/page?og=${encodeURIComponent(t.id)}`, alt: '', loading: 'lazy' }),
-        h('span', {}, h('b', {}, t.title), h('small', {}, sub(t)))), play, bar);
+        h('span', {}, h('b', {}, t.title), h('small', {}, sub(t)))), h('div', { class: 'pp-row-actions' }, react, play), bar);
     return row;
   });
   return rows;
@@ -164,7 +206,7 @@ function artistView(artist, tracks) {
   root.replaceChildren(
     h('div', { class: 'pp-hero' }, avatar,
       h('div', { class: 'pp-who' },
-        h('span', { class: 'pp-eyebrow' }, 'ARTIST'),
+        h('span', { class: 'pp-eyebrow' }, 'ARTIST', artist.pro ? [' · ', h('a', { class: 'pp-pro', href: '/pricing' }, 'STUDIO PRO')] : null),
         h('h1', {}, artist.name),
         h('div', { class: 'pp-handle' }, `@${artist.handle}`),
         artist.bio ? h('p', { class: 'pp-bio' }, artist.bio) : null,
