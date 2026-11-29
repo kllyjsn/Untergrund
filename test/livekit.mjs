@@ -403,7 +403,7 @@ const other = { ...ukg, artist: { style: 'reggaeton' } };
 assert.ok(!liveSets(other).includes('org') && !liveSets(other).includes('abass'), 'other styles keep the synth organ and Reese');
 assert.deepEqual(BAND_LAYER.rock.chorus.parts, ['org']);
 {
-  // A3's 13th harmonic (2.86 kHz) rings on the acoustic's body resonance: both takes keep it near the other partials and end silent.
+  // A3's 13th (2.86 kHz) and 11th (2.42 kHz) harmonics, and 15th (3.32 kHz), ring on the acoustic's body resonance: the takes keep them near the other partials and end silent.
   const { execFileSync } = await import('node:child_process');
   for (const take of ['agtr_57', 'agtrb_57']) {
     const pcm = execFileSync('ffmpeg', ['-loglevel', 'error', '-i', new URL(`${take}.flac`, dir).pathname, '-f', 'f32le', '-ac', '1', 'pipe:1'], { maxBuffer: 1 << 26 });
@@ -417,7 +417,11 @@ assert.deepEqual(BAND_LAYER.rock.chorus.parts, ['org']);
     const partial = (k) => 10 * Math.log10([-6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6].map((d) => power(k * 220 * (1 + d * 0.0025))).reduce((p, q) => p + q));
     const h = Array.from({ length: 10 }, (_, i) => partial(9 + i)).sort((p, q) => p - q);
     const over = partial(13) - (h[4] + h[5]) / 2;
+    const near = [9, 10, 12, 14].map(partial).sort((p, q) => p - q), over11 = partial(11) - (near[1] + near[2]) / 2;
     assert(over < 4, `${take}: 13th harmonic ${over.toFixed(1)} dB over its neighbours`);
+    assert(over11 < 4 && over11 > -8, `${take}: 11th harmonic ${over11.toFixed(1)} dB from its neighbours`);
+    const near15 = [12, 14, 16, 17].map(partial).sort((p, q) => p - q), over15 = partial(15) - (near15[1] + near15[2]) / 2;
+    assert(over15 < 4 && over15 > -8, `${take}: 15th harmonic ${over15.toFixed(1)} dB from its neighbours`);
     const end = Math.max(...x.subarray(x.length - sr / 200).map(Math.abs));
     assert(end < 10 ** (-70 / 20), `${take}: ends at ${(20 * Math.log10(end)).toFixed(1)} dBFS, not silence`);
   }
