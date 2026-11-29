@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { pairSides, validateBlindKey, assignSides, verifyHalf } from '../scripts/blind-sides.mjs';
-import { encodeBlindPair, auditBlindPair } from '../scripts/blind-pack.mjs';
+import { pairSides, validateBlindKey, validateNullIsolation, assignSides, verifyHalf } from '../scripts/blind-sides.mjs';
+import { encodeBlindPair, auditBlindPair, planRenderGroups } from '../scripts/blind-pack.mjs';
 
 for (const coin of [0, 1]) {
   let calls = 0;
@@ -46,6 +47,32 @@ assert.throws(() => verifyHalf(candidates.original, candidates, 'revised'), /sou
 assert.throws(() => verifyHalf(Buffer.from('corrupt'), candidates, 'original'), /source identity mismatch/);
 assert.throws(() => verifyHalf(Buffer.alloc(0), candidates, 'original'), /invalid decoded audio/);
 assert.equal(verifyHalf(Buffer.from('null'), { original: Buffer.from('null'), revised: Buffer.from('null') }, 'original').matches.length, 2);
+const pcmHash = (pcm) => ({ sha256: createHash('sha256').update(pcm).digest('hex') });
+const decodedPair = (kind, first, second) => ({ kind, decodedPcm: { first: pcmHash(first), second: pcmHash(second) } });
+const unique = { pairs: [decodedPair('comparison', 'source one', 'source two'), decodedPair('null', 'null one', 'null two')] };
+assert(validateNullIsolation(unique));
+assert(validateNullIsolation({ pairs: [unique.pairs[0], decodedPair('null', 'same null', 'same null')] }));
+assert(validateNullIsolation({ pairs: [unique.pairs[0], { ...unique.pairs[0] }] }));
+for (const nullHalf of ['first', 'second']) {
+  for (const otherHalf of ['first', 'second']) {
+    const copied = structuredClone(unique);
+    copied.pairs[1].decodedPcm[nullHalf] = copied.pairs[0].decodedPcm[otherHalf];
+    assert.throws(() => validateNullIsolation(copied), /decoded audio reused across pairs/);
+    assert.throws(() => validateNullIsolation({ pairs: copied.pairs.toReversed() }), /decoded audio reused across pairs/);
+  }
+}
+assert.throws(() => validateNullIsolation({ pairs: [unique.pairs[1], structuredClone(unique.pairs[1])] }), /decoded audio reused across pairs/);
+for (const key of [null, {}, { pairs: [] }]) assert.throws(() => validateNullIsolation(key), /empty or invalid key/);
+for (const pair of [{}, { decodedPcm: { first: { sha256: 'bad' }, second: pcmHash('valid') } }]) {
+  assert.throws(() => validateNullIsolation({ pairs: [pair] }), /missing or invalid decoded PCM hash/);
+}
+const renderSpecs = [{ style: 'swing', kind: 'comparison', baselineCommit: 'base' }, { style: 'modal', kind: 'comparison', baselineCommit: 'other' }, { style: 'trap', kind: 'null', baselineCommit: 'head' }];
+const groups = planRenderGroups(renderSpecs, 'head'), nullGroups = groups.filter((group) => group.styles.includes('trap'));
+assert.equal(nullGroups.length, 2);
+assert(nullGroups.every((group) => group.commit === 'head'));
+assert.notEqual(nullGroups[0].version, nullGroups[1].version);
+assert.equal(groups.filter((group) => group.version === 'original' && group.commit === 'base').length, 1);
+assert.equal(planRenderGroups(renderSpecs.slice(0, 2), 'head').length, 3);
 const temp = mkdtempSync(join(tmpdir(), 'blind-source-audit-'));
 try {
   const matched = { original: join(temp, 'original.wav'), revised: join(temp, 'revised.wav') };
@@ -60,6 +87,8 @@ try {
   assert.throws(() => auditBlindPair(pair, file, matched, temp), /source identity mismatch/);
   const identical = { original: matched.original, revised: matched.original };
   encodeBlindPair(identical.original, identical.revised, file);
-  assert(auditBlindPair(pair, file, identical, temp).sha256);
+  const decodedPcm = auditBlindPair(pair, file, identical, temp);
+  assert(validateNullIsolation({ pairs: [{ ...pair, kind: 'null', decodedPcm }] }));
+  assert.throws(() => validateNullIsolation({ pairs: [{ ...pair, kind: 'null', decodedPcm }, { ...pair, kind: 'comparison', decodedPcm }] }), /decoded audio reused across pairs/);
 } finally { rmSync(temp, { recursive: true, force: true }); }
-console.log('blind-sides: crypto, redraw, key validation and decoded-PCM identity PASS');
+console.log('blind-sides: crypto, redraw, key validation, decoded-PCM identity and null isolation PASS');

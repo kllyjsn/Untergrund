@@ -51,3 +51,27 @@ export function verifyHalf(actual, candidates, claimed) {
   if (!matches.includes(claimed)) throw new Error('Blind key PCM audit FAIL: source identity mismatch');
   return { sha256, matches };
 }
+
+export function validateNullIsolation(key) {
+  if (!key || !Array.isArray(key.pairs) || !key.pairs.length) {
+    throw new Error('Blind key null isolation FAIL: empty or invalid key');
+  }
+  const hashes = new Map();
+  for (const [index, pair] of key.pairs.entries()) {
+    for (const half of ['first', 'second']) {
+      const hash = pair?.decodedPcm?.[half]?.sha256;
+      if (typeof hash !== 'string' || !/^[a-f0-9]{64}$/.test(hash)) {
+        throw new Error('Blind key null isolation FAIL: missing or invalid decoded PCM hash');
+      }
+      if (!hashes.has(hash)) hashes.set(hash, new Set());
+      hashes.get(hash).add(index);
+    }
+  }
+  for (const pair of key.pairs) {
+    if (pair.kind !== 'null') continue;
+    if (['first', 'second'].some((half) => hashes.get(pair.decodedPcm[half].sha256).size > 1)) {
+      throw new Error('Blind key null isolation FAIL: decoded audio reused across pairs');
+    }
+  }
+  return true;
+}

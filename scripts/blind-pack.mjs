@@ -4,7 +4,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { STYLES } from '../js/state.js';
-import { assignSides, validateBlindKey, verifyHalf } from './blind-sides.mjs';
+import { assignSides, validateBlindKey, validateNullIsolation, verifyHalf } from './blind-sides.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const git = (...args) => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8' }).trim();
@@ -151,6 +151,11 @@ export function planPairs(styles, seed, seeds, base, head, baselines = {}, nullC
   }
   return assignSides(shuffle(entries, rng).map((p, i) => ({ ...p, pair: String(i + 1).padStart(2, '0'), genre: STYLES[p.style].name, renderSeed: seeds[p.style] ?? (hash(`${seed}:${p.style}`) || 1), bars: 8, commits: { original: p.baselineCommit, revised: head } })), sideCoin);
 }
+export function planRenderGroups(pairs, head) {
+  return [{ version: 'revised', commit: head, styles: pairs.map((p) => p.style) },
+    ...[...new Set(pairs.filter((p) => p.kind !== 'null').map((p) => p.baselineCommit))].map((commit) => ({ version: 'original', commit, styles: pairs.filter((p) => p.kind !== 'null' && p.baselineCommit === commit).map((p) => p.style) })),
+    ...pairs.filter((p) => p.kind === 'null').map((p) => ({ version: 'original', commit: head, styles: [p.style] }))];
+}
 export function pcmDifference(original, revised, threshold = 0.001) {
   if (!original.length || !revised.length || !Number.isFinite(threshold) || threshold < 0) throw new Error('Invalid PCM comparison');
   let xx = 0, yy = 0, xy = 0, dd = 0;
@@ -269,7 +274,7 @@ export async function main(argv = process.argv.slice(2)) {
   mkdirSync(out, { recursive: true });
   const temp = mkdtempSync(join(tmpdir(), 'ug-blind-')), worktrees = [];
   try {
-    const renderGroups = [{ version: 'revised', commit: head, styles: pairs.map((p) => p.style) }, ...[...new Set(pairs.filter((p) => p.kind !== 'null').map((p) => p.baselineCommit))].map((commit) => ({ version: 'original', commit, styles: pairs.filter((p) => p.kind !== 'null' && p.baselineCommit === commit).map((p) => p.style) }))];
+    const renderGroups = planRenderGroups(pairs, head);
     for (const [groupIndex, { version, commit, styles }] of renderGroups.entries()) {
       const dir = join(temp, `revision-${groupIndex}`);
       git('worktree', 'add', '--detach', dir, commit); worktrees.push(dir);
@@ -315,9 +320,7 @@ export async function main(argv = process.argv.slice(2)) {
       } finally { process.chdir(cwd); }
     }
     for (const p of pairs) {
-      if (p.kind === 'null') {
-        p.windows = { original: [...p.barWindow], revised: [...p.barWindow] };
-      } else if (minDifference !== null) {
+      if (p.kind !== 'null' && minDifference !== null) {
         p.pcmDifference = compareFiles(join(temp, `${p.style}-original.wav`), join(temp, `${p.style}-revised.wav`), minDifference);
         console.log(`${p.style} PCM difference: ${JSON.stringify(p.pcmDifference)}`);
         if (!p.pcmDifference.different) throw new Error(`Near-identical comparison: ${p.style}`);
@@ -327,7 +330,7 @@ export async function main(argv = process.argv.slice(2)) {
     for (const f of readdirSync(pack)) rmSync(join(pack, f), { recursive: true, force: true });
     for (const p of pairs) {
       const normalized = {};
-      for (const version of ['original', 'revised']) { const f = join(temp, `${p.pair}-${version}-normalized.wav`); normalize(join(temp, `${p.style}-${p.kind === 'null' ? 'revised' : version}.wav`), f); normalized[version] = f; }
+      for (const version of ['original', 'revised']) { const f = join(temp, `${p.pair}-${version}-normalized.wav`); normalize(join(temp, `${p.style}-${version}.wav`), f); normalized[version] = f; }
       const levels = Object.fromEntries(Object.entries(normalized).map(([v, f]) => [v, measure(f)]));
       const target = Math.min(-16, ...Object.values(levels));
       const matched = {};
@@ -345,6 +348,8 @@ export async function main(argv = process.argv.slice(2)) {
       console.log(`Pair-${p.pair} decoded MP3: ${p.lufs.first} / ${p.lufs.second} LUFS; difference ${Math.abs(p.lufs.first - p.lufs.second).toFixed(2)} LU`);
       if (Math.abs(p.lufs.first - p.lufs.second) > 0.100001) throw new Error(`Decoded MP3 loudness mismatch: pair ${p.pair}`);
     }
+    validateNullIsolation({ pairs });
+    console.log('Blind key null isolation PASS');
     writeFileSync(join(pack, 'README.md'), ratingSheet(pairs));
     const zip = join(out, `blind-rating-pack-${date}.zip`);
     rmSync(zip, { force: true });
