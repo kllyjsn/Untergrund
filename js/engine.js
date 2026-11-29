@@ -190,9 +190,9 @@ const trapStrNotches = (m, chord, { lo, hi }) => {
   const doubled = chord?.filter((n) => (fold(n) - Math.round(m)) % 12 === 0).length > 1;
   return ringNotches(440 * 2 ** ((m - 69) / 12), TRAP_STR_RING.db, { ...ALTO_RING, ...TRAP_STR_RING, odd: doubled ? [1, 3, 5] : [1, 3] });
 };
-// Breaks' guitar chords restrike the same recorded notes, so each note's octave harmonics (k = 2^n) in 2.4-3.3 kHz
-// ring as fixed lines (the top voice's 8th, held through every chord); each note dips only those there.
-const BREAKS_GTR_RING = { db: -9, q: 24, odd: [1] };
+// Breaks' guitar chords restrike the same recorded notes, so each note's harmonics k = 2^n and 9·2^n in 2.4-3.3 kHz
+// ring as fixed lines (the top voice's 8th and 9th, held through every chord); each note dips only those there.
+const BREAKS_GTR_RING = { db: -9, q: 24, odd: [1, 9] };
 const SAX_TRIM = { pop: -2.4, neosoul: -5.7, boombap: 3.5, trap: 1.1, afrobeats: 6.5, reggaeton: 4.5, breaks: 7.1 };
 // Pop and Reggaeton hats live above 4 kHz, where the alto's breath otherwise fills the gaps between hits, so
 // those altos get a fixed high cut; the Afrobeats tenor's low register piles up at 220-260 Hz over the bass.
