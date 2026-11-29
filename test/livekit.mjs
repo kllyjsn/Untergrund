@@ -429,8 +429,9 @@ assert.deepEqual(BAND_LAYER.rock.chorus.parts, ['org']);
     const end = Math.max(...x.subarray(x.length - sr / 200).map(Math.abs));
     assert(end < 10 ** (-70 / 20), `${name}: ends at ${(20 * Math.log10(end)).toFixed(1)} dBFS, not silence`);
   }
-  // F#4's 9th (3.34 kHz) on both acoustic takes and the E5 fiddle's 5th (3.33 kHz) ring the same way, and stay notched to their neighbours.
-  for (const [name, f0, k, near] of [['agtr_66', 369.99, 9, [7, 8, 10, 11]], ['agtrb_66', 369.99, 9, [7, 8, 10, 11]], ['fiddle_76', 659.26, 5, [3, 4, 6, 7]]]) {
+  // F#4's 9th (3.34 kHz), E♭4's 8th and 10th (2.50 and 3.13 kHz) on both acoustic takes and the E5 fiddle's 5th (3.33 kHz) ring the same way, and stay notched to their neighbours.
+  for (const [name, f0, k, near] of [['agtr_66', 369.99, 9, [7, 8, 10, 11]], ['agtrb_66', 369.99, 9, [7, 8, 10, 11]], ['fiddle_76', 659.26, 5, [3, 4, 6, 7]],
+    ['agtr_63', 311.13, 8, [6, 7, 9, 10]], ['agtrb_63', 311.13, 8, [6, 7, 9, 10]], ['agtr_63', 311.13, 10, [8, 9, 11, 12]], ['agtrb_63', 311.13, 10, [8, 9, 11, 12]]]) {
     const { x, partial } = take(name, f0), over = fromNeighbours(partial, k, near);
     assert(over < 4 && over > -8, `${name}: harmonic ${k} ${over.toFixed(1)} dB from its neighbours`);
     assert(x[x.length - 1] === 0, `${name}: ends at ${x[x.length - 1]}, not digital zero`);
