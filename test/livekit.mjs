@@ -294,6 +294,60 @@ for (const style of ['gfunk', 'ukg', 'rock', undefined]) {
   assert.deepEqual(keys.windows, [], 'future silence excludes keys beyond its scheduled boundary');
 }
 console.log('Recorded organ low-cut: 110 Hz non-resonant HPF isolated to G-Funk organ');
+for (const flag of ['mute', 'solo']) {
+  const e = { ctx: { currentTime: 0 }, realtime: true, state: { params: { vox: { level: 1 } }, mutes: {}, solos: {} }, editableHits: [] };
+  const keys = e.ukgVowelKeys = new VowelKeys(e), live = { stop() {} }, queued = { stop() {} };
+  keys.add(1, 1, .02, live, 'vox');
+  keys.add(3, 1, .02, queued, 'vox');
+  e.ctx.currentTime = 1.5;
+  if (flag === 'mute') e.state.mutes.vox = true;
+  else e.state.solos.kick = true;
+  Engine.prototype.reviseHits.call(e);
+  assert.deepEqual(keys.windows, [[1, 2.1, 2.04]], `${flag} mid-vowel preserves the sounding source's natural window but drops queued keys`);
+  e.ctx.currentTime = 1.9; keys.update();
+  assert.deepEqual(keys.windows, [[1, 2.1, 2.04]], `${flag} cannot lose the live key when audibility history is pruned`);
+  keys.add(4, 1, .02, { stop() {} }, 'vox');
+  assert.deepEqual(keys.windows, [[1, 2.1, 2.04]], `new hits while ${flag}-silenced cannot key`);
+  live.stop(2);
+  assert.equal(keys.windows[0][1], 2, 'source stop still caps a preserved sounding window');
+  e.ctx.currentTime = 2.2; keys.update();
+  assert.deepEqual(keys.windows, [], `${flag} does not leave a stale key after the actual vowel ends`);
+}
+for (const mode of ['normal', 'scheduled', 'immediate', 'jam']) {
+  const ctx = new OfflineAudioContext(1, 48000, 48000), level = ctx.createGain();
+  const e = { ctx, realtime: true, state: { params: { vox: { level: 1 } } }, ch: { vox: { level } },
+    chordParam: (p, apply) => apply(p), setTo: Engine.prototype.setTo, jamParams: new Set() };
+  const keys = e.ukgVowelKeys = new VowelKeys(e);
+  keys.add(1, 1, .02, { stop() {} }, 'vox');
+  keys.add(3, 1, .02, { stop() {} }, 'vox');
+  ctx.currentTime = 1.5;
+  if (mode === 'scheduled') e.at = 1.6;
+  if (mode === 'jam') e.jamAt = 1.6;
+  e.state.params.vox.level = 0;
+  Engine.prototype.applyParam.call(e, 'vox', 'level', mode === 'immediate');
+  const at = e.jamAt ?? (e.at || ctx.currentTime), tau = mode === 'normal' ? .015 : mode === 'scheduled' ? .004 : 0;
+  assert.equal(keys.windows[0]?.[1] ?? ctx.currentTime, at + 5 * tau, `${mode} level zero retains live keys through the actual channel fade`);
+  assert(!keys.windows.some(w => w[0] >= 3), 'level zero still suppresses queued sources');
+  if (tau) {
+    assert(Math.abs(level.gain.at(at + 5 * tau) - Math.exp(-5)) < 1e-10, 'key cutoff matches five constants of setTo channel smoothing');
+    ctx.currentTime = at + tau; keys.update();
+    assert.equal(keys.windows[0][1], at + 5 * tau, 'the key persists across subsequent scheduling/pruning while the channel fades');
+  }
+  ctx.currentTime = at + 5 * tau + .02; keys.update();
+  assert.deepEqual(keys.windows, [], 'no key remains once the channel fade has finished');
+}
+console.log('VOX mid-vowel mute/solo natural tails and level-zero channel-fade key lifetimes passed');
+{
+  const e = { ctx: { currentTime: 0 }, realtime: true, state: { params: { vox: { level: 1 } }, mutes: {} } };
+  const keys = new VowelKeys(e);
+  e.state.mutes.vox = true; keys.audibility(1.5);
+  keys.add(1, 1, .02, { stop() {} }, 'vox');
+  assert.deepEqual(keys.windows, [[1, 2.1, 2.04]], 'a source queued after scheduling a future mute still rings through that mute');
+  e.ctx.currentTime = 1.6; e.state.params.vox.level = 0; keys.audibility(undefined, .075);
+  assert.equal(keys.windows[0][1], 1.675, 'lowering level while already muted caps the still-ringing key at the channel fade end');
+  e.ctx.currentTime = 1.7; keys.update();
+  assert.deepEqual(keys.windows, [], 'a completed fade cannot resurrect a naturally ringing muted source');
+}
 {
   const e = { ctx: { currentTime: 0 }, state: {}, realtime: false }, keys = new VowelKeys(e);
   let first = 0, second = 0;

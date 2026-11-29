@@ -16,13 +16,13 @@ export class VowelKeys {
     return (s.params?.vox?.level ?? 1) > 0 && !s.mutes?.vox && (!Object.values(s.solos || {}).some(Boolean) || !!s.solos.vox);
   }
 
-  audibility(at) {
+  audibility(at, fade = Infinity) {
     const now = this.engine.ctx.currentTime;
     if (at == null && this.vox.some(e => e.at > now)) return;
     at ??= now;
     const on = this.voxOn(), before = this.vox.filter(e => e.at <= at).at(-1)?.on;
-    if (on === before) return;
-    this.vox = [...this.vox.filter(e => e.at < at), { at, on }];
+    if (on === before && (on || fade === Infinity)) return;
+    this.vox = [...this.vox.filter(e => e.at < at), { at, on, fade }];
     this.update();
   }
 
@@ -55,15 +55,22 @@ export class VowelKeys {
   flush() {
     if (!this.dirty) return;
     const now = this.engine.ctx.currentTime, spans = [];
-    const last = this.vox.findLastIndex(e => e.at <= now);
-    if (last > 0) this.vox = this.vox.slice(last);
     this.notes = this.notes.filter(n => n.end + UKG_VOWEL_DUCK.attack > now);
+    const from = this.notes.reduce((a, n) => Math.min(a, n.t), now);
+    const last = this.vox.findLastIndex(e => e.at <= from);
+    if (last > 0) this.vox = this.vox.slice(last);
     for (const n of this.notes) {
       if (n.end <= n.t) continue;
       if (n.track !== 'vox') spans.push([n.t, n.end, n.release]);
-      else for (let i = 0; i < this.vox.length; i++) {
-        const a = Math.max(n.t, this.vox[i].at), b = Math.min(n.end, this.vox[i + 1]?.at ?? Infinity);
-        if (this.vox[i].on && b > a) spans.push([a, b, Math.min(n.release, b)]);
+      else {
+        let sounding = false;
+        for (let i = 0; i < this.vox.length; i++) {
+          const e = this.vox[i], next = this.vox[i + 1]?.at ?? Infinity;
+          const end = e.on ? n.end : sounding ? Math.min(n.end, e.at + (e.fade ?? Infinity)) : e.at;
+          const a = Math.max(n.t, e.at), b = Math.min(end, next);
+          if (b > a) spans.push([a, b, Math.min(n.release, b)]);
+          sounding = n.t < next && end > next;
+        }
       }
     }
     const merged = [];

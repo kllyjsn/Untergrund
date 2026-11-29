@@ -29,6 +29,7 @@ import { RHODES_STYLES, rhodesVoicing, rhodesLineOctave, rhodesLoFiVoicing, rhod
 import { rootsFor, fiddleRole, fiddlePitch, fiddleDuration, fiddleAnswerRoll, uprightNotes } from './roots.js';
 
 const DUCKED = new Set(['acid', 'stab', 'vox']);
+const PARAM_FADE = 0.015, HANDOFF_FADE = 0.004;
 const dampedChord = (e) => (e.state.artist?.style === 'breaks' && Math.round(e.state.params.stab.voice) === 1)
   || (e.state.artist?.style === 'reggaeton' && Math.round(e.state.params.stab.voice) === 3);
 const BASS_COLOR = {
@@ -980,9 +981,9 @@ export class Engine {
       }
       param.setValueAtTime(v, this.jamAt);
       this.jamParams.add(param);
-    } else if (this.at) param.setTargetAtTime(v, this.at, 0.004);
+    } else if (this.at) param.setTargetAtTime(v, this.at, HANDOFF_FADE);
     else if (immediate) param.value = v;
-    else param.setTargetAtTime(v, this.ctx.currentTime, 0.015);
+    else param.setTargetAtTime(v, this.ctx.currentTime, PARAM_FADE);
   }
 
   // Where a running Hard Techno section fade has a track level at t, for browsers without cancelAndHoldAtTime.
@@ -1182,7 +1183,10 @@ export class Engine {
     const ch = this.ch[tid];
     if (tid === 'stab' && id === 'voice') return this.applyOutputTrim(immediate);
     if (id === 'level') {
-      if (tid === 'vox') this.ukgVowelKeys?.audibility(this.jamAt ?? (this.at || this.ctx.currentTime));
+      if (tid === 'vox') {
+        const fade = this.jamAt != null || (!this.at && immediate) ? 0 : this.at ? HANDOFF_FADE : PARAM_FADE;
+        this.ukgVowelKeys?.audibility(this.jamAt ?? (this.at || this.ctx.currentTime), fade * 5);
+      }
       const trim = tid === 'ch' && this.playbackStyle === 'euphoric' ? 10 ** (-1 / 20) : 1;
       const gain = v * trim * (tid === 'stab' && this.smoothOn > 0 ? 10 ** (this.smoothOn / 20) : 1), fade = this.hardFade;
       if (tid === 'stab' && this.dubPadBus) this.setTo(this.dubPadBus.gain, this.state.artist?.style === 'dub' ? gain : 0, immediate);
