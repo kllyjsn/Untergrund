@@ -411,7 +411,7 @@ const REGGAETON_GUITAR_HOOK_EQ = [
   [2643.88, 33.41, -12.32], [2792, 32, -21],
   [2958.34, 18.65, -18.9], [3085.16, 75.05, -20.79],
 ];
-const DEEP_KEYS_GAIN = 4.2, DEEP_KEYS_STAB_UNDER = 0.35, DEEP_KEYS_CLAP_CARVE = -16, DEEP_KEYS_CLAP_AIR = 1.3, DEEP_KEYS_FELT = 1.0;
+const DEEP_KEYS_GAIN = 4.2, DEEP_KEYS_STAB_UNDER = 0.35, DEEP_KEYS_CLAP_CARVE = -16, DEEP_KEYS_CLAP_AIR = 1.4, DEEP_KEYS_FELT = 1.41, DEEP_KEYS_FELT_SOFT = 0.59;
 // Deep House's clap, hats and shaker carry the groove's snap and the top of the mix, so they ride above their faders.
 // The Studio's selected genre, for untagged patterns in projects with no song style; js/main.js sets it, so exports get it too.
 let studioStyle = () => undefined;
@@ -1546,10 +1546,10 @@ export class Engine {
     }
   }
 
-  noiseSrc(t, dur) {
+  noiseSrc(t, dur, at = (t * 7.31) % 1.5) {
     const s = this.ctx.createBufferSource();
     s.buffer = this.noise;
-    this.startSource(s, t, (t * 7.31) % 1.5);
+    this.startSource(s, t, at);
     s.stop(t + dur);
     return s;
   }
@@ -2116,10 +2116,12 @@ export class Engine {
   clap(t, v, underHook = false) {
     if (this.playbackStyle === 'bailefunk') return this.funkDrum('clap', t, v);
     const p = this.state.params.clap, out = this.ch.clap.input;
-    const sp = (0.6 + p.spread * 0.9) * (0.88 + hash(t * 997, 5) * 0.24);
-    const offs = [0, 0.0105 * sp * (0.9 + hash(t * 991, 6) * 0.2), 0.021 * sp, 0.031 * sp * (0.94 + hash(t * 983, 7) * 0.12)];
+    // Deep House claps come off one sampled hit: every backbeat has the same flam and noise grain.
+    const sampled = this.playbackStyle === 'deephouse', jit = (x, k) => sampled ? 0.5 : hash(x, k);
+    const sp = (0.6 + p.spread * 0.9) * (0.88 + jit(t * 997, 5) * 0.24);
+    const offs = [0, 0.0105 * sp * (0.9 + jit(t * 991, 6) * 0.2), 0.021 * sp, 0.031 * sp * (0.94 + jit(t * 983, 7) * 0.12)];
     const last = offs[offs.length - 1];
-    const n = this.noiseSrc(t, last + p.decay + 0.1);
+    const n = this.noiseSrc(t, last + p.decay + 0.1, sampled ? 0.37 : undefined);
     const bp = this.filter('bandpass', p.tone, 1.05);
     const hp = this.filter('highpass', 420);
     const body = this.filter('bandpass', Math.max(700, p.tone * 0.5), 0.9), bg = this.gain(0.6);
@@ -4361,9 +4363,9 @@ export class Engine {
       out.channelCount = 2; out.channelCountMode = 'explicit';
       const pres = (this.deepKeysPresence ||= new Map());
       if (!pres.has(out)) {
-        // The notch takes down the samples' G♯ partial at 2.52 kHz, which rings on as a line once the riff is up front.
-        const body = this.filter('peaking', 750, 0.9), f = this.filter('peaking', 3000, 0.8), gs = this.filter('peaking', 2522, 40);
-        body.gain.value = -9; f.gain.value = 7; gs.gain.value = -12;
+        // The notch takes down the samples' G♯ partial at 2.51 kHz, which rings on as a line once the riff is up front.
+        const body = this.filter('peaking', 750, 0.9), f = this.filter('peaking', 3000, 0.8), gs = this.filter('peaking', 2512, 20);
+        body.gain.value = -9; f.gain.value = 7; gs.gain.value = -18;
         body.connect(f).connect(gs).connect(out); pres.set(out, body);
       }
       if (set) {
@@ -4375,7 +4377,9 @@ export class Engine {
         hammer.gain.setValueAtTime(15, t); hammer.gain.setTargetAtTime(0, t + 0.02, 0.015);
         hammer.connect(pres.get(out));
         const nz = this.noiseSrc(t, 0.06), bp = this.filter('bandpass', 3000, 0.7), ng = this.gain(0);
-        this.adEnv(ng.gain, t, v * DEEP_KEYS_FELT, 0.001, 0.045);
+        // The felt swells over 6 ms, so it fills the attack's first 30 ms without a hard edge, and softer notes get more of it.
+        const felt = DEEP_KEYS_FELT + DEEP_KEYS_FELT_SOFT * Math.min(1, Math.max(0, (0.85 - v) / 0.35));
+        this.adEnv(ng.gain, t, v * 0.5 * felt, 0.006, 0.05);
         nz.connect(bp).connect(ng).connect(pres.get(out));
         this.recordedNote(set, t, v * DEEP_KEYS_GAIN * 0.5, top + 12, len, hammer, 0, null, v);
         return this.recordedNote(set, t, v * DEEP_KEYS_GAIN, m, len, hammer, 0, 'piano', v);
