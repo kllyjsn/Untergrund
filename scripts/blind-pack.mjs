@@ -168,6 +168,10 @@ export function pcmDifference(original, revised, threshold = 0.001) {
   const rawRelativeRMS = Math.sqrt(dd / yy), gainMatchedRelativeRMS = Math.sqrt(Math.max(0, yy - xy * xy / xx) / yy);
   return { rawRelativeRMS, gainMatchedRelativeRMS, baselineGain: xy / xx, threshold, different: gainMatchedRelativeRMS > threshold };
 }
+export function assertNullMatches(difference, style) {
+  if (difference.different) throw new Error(`Null control renders differ: ${style}`);
+  return difference;
+}
 function compareFiles(original, revised, threshold) {
   const decode = (file) => {
     const bytes = execFileSync('ffmpeg', ['-v', 'error', '-i', file, '-ar', '48000', '-ac', '2', '-f', 'f32le', 'pipe:1'], { maxBuffer: 64 * 1024 * 1024 });
@@ -324,6 +328,8 @@ export async function main(argv = process.argv.slice(2)) {
         p.pcmDifference = compareFiles(join(temp, `${p.style}-original.wav`), join(temp, `${p.style}-revised.wav`), minDifference);
         console.log(`${p.style} PCM difference: ${JSON.stringify(p.pcmDifference)}`);
         if (!p.pcmDifference.different) throw new Error(`Near-identical comparison: ${p.style}`);
+      } else if (p.kind === 'null') {
+        p.pcmDifference = assertNullMatches(compareFiles(join(temp, `${p.style}-original.wav`), join(temp, `${p.style}-revised.wav`), minDifference ?? 0.001), p.style);
       }
     }
     mkdirSync(pack, { recursive: true });

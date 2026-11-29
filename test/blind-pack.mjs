@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { baseSelection, detectStyles, hash, random, shuffle, main, seedOverrides, parseMergedPR, excerptWithFrom, checkBarWindow, selectStyles, edgeFadeFilter, baselineOverrides, planPairs, pcmDifference, selectExcerptWindow, ratingSheet } from '../scripts/blind-pack.mjs';
+import { baseSelection, detectStyles, hash, random, shuffle, main, seedOverrides, parseMergedPR, excerptWithFrom, checkBarWindow, selectStyles, edgeFadeFilter, baselineOverrides, planPairs, pcmDifference, assertNullMatches, selectExcerptWindow, ratingSheet } from '../scripts/blind-pack.mjs';
 
 const songWindow = { sections: [['i', 8], ['v', 16], ['c', 8], ['v', 16], ['c', 16]], bars: 64, peakBar: 48 };
 assert.deepEqual(selectExcerptWindow(songWindow), { barWindow: [24, 32], method: 'section', section: { role: 'chorus', label: 'chorus', from: 24, to: 32 } });
@@ -58,6 +58,8 @@ assert.equal(pcmDifference([1, 2], [1, 2]).different, false);
 assert.equal(pcmDifference([1, 2], [2, 4]).different, false);
 assert.equal(pcmDifference([1, 2], [1.0001, 2]).different, false);
 assert.equal(pcmDifference([1, 2], [2, 1]).different, true);
+assert.equal(assertNullMatches(pcmDifference([1, 2], [1, 2]), 'trap').different, false);
+assert.throws(() => assertNullMatches(pcmDifference([1, 2], [2, 1]), 'trap'), /Null control renders differ/);
 assert.equal(pcmDifference([1], [1, 1]).different, true);
 for (const [a, b] of [[[], [1]], [[0], [0]], [[NaN], [1]], [[1], [Infinity]]]) assert.throws(() => pcmDifference(a, b));
 assert.throws(() => pcmDifference([1], [1], -1), /Invalid/);
