@@ -5,6 +5,7 @@ import { withChrome } from './chrome.mjs';
 import { defaultState, clone } from '../js/state.js';
 import { parseChain } from '../js/engine.js';
 import { resumeStep } from '../js/media-session.js';
+import { createHistory } from '../js/undo.js';
 import { trackTiming } from '../js/track-timing.js';
 import { reanchor } from '../js/handoff.js';
 
@@ -125,7 +126,7 @@ else console.log('Pause queued-attack PCM SKIP: Chrome is unavailable');
 // from the incoming bar1; advancing the Library cursor is reversible until heard.
 const main = readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
 const extract = (name) => main.match(new RegExp(`function ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n\\}`))[0];
-for (const before of [true, false]) {
+for (const undoable of [false, true]) for (const before of [true, false]) {
   const state = defaultState();
   Object.assign(state, { bpm: 120, artist: { title: 'Outgoing', style: 'acid', seed: 42 }, oldOnly: true });
   const incoming = clone(state);
@@ -133,6 +134,9 @@ for (const before of [true, false]) {
   delete incoming.oldOnly;
   const queue = { i: 3, pendingI: 4 }, clock = { timing: trackTiming(state) }, origin = { src: 'library', id: 'old' };
   const source = { trackId: 'old' }, playbackSources = new WeakMap([[state, source]]), calls = [], noop = () => {};
+  const history = createHistory();
+  history.push('before-edit', 'MUTATE'); history.push('redo-before', 'EDIT'); history.undo('outgoing');
+  const historyEntry = history.peek();
   const engine = { stepDur: .125, syncLatency: .02, editableHits: [], recLock: new Map(), replay808Style: 'acid', replaySeed: 42,
     handoffIn() { this.stepDur = 15 / state.bpm; }, discardQueuedNotes: () => calls.push('discard'),
     applyAll: (opts) => { assert.equal(state.artist.title, 'Outgoing'); assert.equal(opts.cancelScheduled, true); calls.push('restore'); }, panic: noop };
@@ -141,15 +145,16 @@ for (const before of [true, false]) {
     ctx: { currentTime: 9.9 }, seq: { origin: 160 }, abs: 224, nextTime: 10,
     listeningClock: clock, songOrigin: origin, autoMajor: true, transportOrigin: 123, pendingListening: null,
     playing: true, paused: null, tuning: null, songOver: false, artistLive: null, roomResume: null, roomPlayback: false, roomEditor: false,
-    trackingReplay: false, playbackStats: { end: noop }, listens: { end: noop, hold: noop }, listenPos: noop, pushUndo: noop,
+    trackingReplay: false, playbackStats: { end: noop }, listens: { end: noop, hold: noop }, listenPos: noop,
+    history, touched: noop, knobGesture: { reset: noop }, snapshot: () => JSON.stringify(state), syncHistory: noop,
     uiQueue: [], lastPlayedPat: null, lastPlayedPos: null, ui: {}, clearTimeout: () => calls.push('clear-timer'),
     waitForListeningHandoff: noop, document: { body: { classList: { add: noop } } },
     build: () => calls.push('build'), persist: () => calls.push('persist'), renderHome: noop, syncNowPlaying: noop,
     play: (opts) => calls.push(opts),
   };
-  env.handoff = { plan: { next: incoming, origin: { src: 'library', id: 'new' }, finish: () => { queue.i = 4; delete queue.pendingI; } } };
+  env.handoff = { plan: { undo: undoable, next: incoming, origin: { src: 'library', id: 'new' }, finish: () => { queue.i = 4; delete queue.pendingI; } } };
   env.stop = () => { env.pendingListening = null; env.playing = false; engine.panic(); };
-  runInNewContext(extract('landSong') + '\n' + extract('rollbackListeningHandoff') + '\n' + extract('pause') + '\nglobalThis.api = {landSong,pause};', env);
+  runInNewContext(extract('pushUndo') + '\n' + extract('landSong') + '\n' + extract('rollbackListeningHandoff') + '\n' + extract('pause') + '\nglobalThis.api = {landSong,pause};', env);
   env.api.landSong(10)();
   assert.equal(state.artist.title, 'Incoming', 'the scheduler has adopted the waiting song');
   assert.equal(env.pendingListening.previous.artist.title, 'Outgoing', 'the audible identity has not yet switched');
@@ -175,5 +180,13 @@ for (const before of [true, false]) {
   const start = calls.find((value) => typeof value === 'object');
   assert.equal(start.step, before ? 48 : 0);
   if (before) { assert.equal(start.replay808Style, 'acid'); assert.equal(start.replaySeed, 42); }
+  if (before || !undoable) {
+    assert.equal(history.peek(), historyEntry, 'an inaudible switch leaves no no-op undo entry');
+    assert(history.canRedo, 'rollback retains the preceding redo branch');
+    assert.equal(history.undo(JSON.stringify(state)).snap, 'before-edit', 'the next Undo reaches the preceding edit');
+  } else {
+    assert.equal(history.depth, 2, 'an audible generated switch keeps its real undo entry');
+    assert(!history.canRedo);
+  }
 }
 console.log('Pause committed-handoff rollback PASS');

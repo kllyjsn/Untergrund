@@ -127,6 +127,7 @@ function rollbackListeningHandoff() {
   // not just the title/state; otherwise they would fire while the old song rests.
   engine.playingPattern = state.patterns[old.cur ?? state.current];
   engine.applyAll({ cancelScheduled: true });
+  if (old.rollbackUndo?.()) syncHistory();
   return { step, replay808Style: old.replay808Style, replaySeed: old.replaySeed };
 }
 function waitForListeningHandoff(p) {
@@ -563,7 +564,7 @@ function landSong(t) {
   handoff = null;
   const fromBpm = state.bpm;
   if (!trackingReplay) playbackStats.end('skip');
-  if (plan.undo) pushUndo(plan.label || 'GENERATE');
+  previousTransport.rollbackUndo = plan.undo ? pushUndo(plan.label || 'GENERATE', true) : null;
   listens.end(listenPos());
   playbackSources.delete(state);
   songOrigin = plan.origin || { src: 'crate' };
@@ -1009,12 +1010,13 @@ const touched = () => {
   state.fresh = 0;
   if (playbackSources.delete(state)) playbackStats.end();
 };
-function pushUndo(label = '') {
+function pushUndo(label = '', reversible = false) {
   if (typeof label !== 'string') label = '';
   touched();
   knobGesture.reset();
-  history.push(snapshot(), label);
+  const rollback = history.push(snapshot(), label, reversible);
   syncHistory();
+  return rollback;
 }
 function restore(entry, verb) {
   knobGesture.reset();
