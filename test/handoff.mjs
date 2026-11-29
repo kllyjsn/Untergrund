@@ -56,3 +56,4 @@ for (const bpm of [70, 90, 120, 140, 174]) for (let abs = 0; abs < 64; abs++) {
   assert.equal(reanchor(o, step, a, a), o);
 }
 console.log('handoff ok');
+await import('./transport-pause.mjs');

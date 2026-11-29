@@ -663,10 +663,10 @@ function cancelRoomStart() {
   }
 }
 
-function cancelRoomPrime() {
+function cancelRoomPrime(discard = true) {
   if (!roomPlayback) return;
   const now = ctx.currentTime;
-  if (mediaRoute && roomMediaSync.cancel(now)) engine.discardQueuedNotes(now);
+  if (mediaRoute && roomMediaSync.cancel(now) && discard) engine.discardQueuedNotes(now);
   engine.cancelJamParams();
 }
 
@@ -679,8 +679,7 @@ function stop(playbackOutcome = 'stop') {
   const next = playbackOutcome === 'complete' ? queuedRoomSwitch : null;
   if (next?.track) return;
   queuedRoomSwitch = roomReplayLoad = null;
-  if (roomStartPending() && !(mediaRoute && roomPlayback && roomMediaSync.active(ctx.currentTime))) engine.discardQueuedNotes(ctx.currentTime);
-  cancelRoomPrime();
+  cancelRoomPrime(false); // panic below cancels the queue once, for solo and room playback alike.
   playbackStats.end(playbackOutcome);
   trackingReplay = false;
   listens.end(listenPos(), { finished: songOver });

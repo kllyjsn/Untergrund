@@ -50,7 +50,7 @@ function ensureAudio() {
   try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch {}
   if (ctx) { if (ctx.state !== 'running') ctx.resume(); if (media?.paused) media.play().catch(() => {}); return; }
   ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'playback' });
-  engine = new Engine(ctx, song.state);
+  engine = new Engine(ctx, song.state, { trackQueuedNotes: true });
   if (/iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) {
     const route = ctx.createMediaStreamDestination();
     try { engine.out.disconnect(ctx.destination); } catch { engine.out.disconnect(); }

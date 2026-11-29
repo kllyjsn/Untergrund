@@ -28,7 +28,7 @@ export function createPlayer({ onStart = () => {}, onBar = () => {}, onTime = ()
     try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch {}
     if (!ctx) {
       ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'playback' });
-      engine = new Engine(ctx, s);
+      engine = new Engine(ctx, s, { trackQueuedNotes: true });
       if (isIOS() && ctx.createMediaStreamDestination) {
         const route = ctx.createMediaStreamDestination();
         try { engine.out.disconnect(ctx.destination); } catch { engine.out.disconnect(); if (engine.analyser) engine.out.connect(engine.analyser); }

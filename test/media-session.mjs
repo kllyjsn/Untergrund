@@ -52,7 +52,10 @@ import { trackTiming, trackSection, formatTime } from '../js/track-timing.js';
       get currentTime() { return now; }
     }
     class FakeEngine {
-      constructor(ctx, state) { engine = this; this.state = state; this.stepDur = 15 / state.bpm; this.syncLatency = .05; }
+      constructor(ctx, state, options) {
+        assert.equal(options.trackQueuedNotes, true, 'public Pause/Stop tracks already queued attacks');
+        engine = this; this.state = state; this.stepDur = 15 / state.bpm; this.syncLatency = .05;
+      }
       applyAll() {}
       panic() {}
     }
