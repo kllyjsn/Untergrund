@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFil
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { withChrome } from '../test/chrome.mjs';
-import { edgeFadeFilter, encodeBlindPair, hash, random, shuffle } from './blind-pack.mjs';
+import { edgeFadeFilter, encodeBlindPair, privateSeed, random, shuffle } from './blind-pack.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const exec = (name, args, options = {}) => execFileSync(name, args, { encoding: 'utf8', maxBuffer: 128 * 1024 * 1024, ...options });
@@ -91,8 +91,8 @@ function measure(file, filter = '') {
 export async function main(argv = process.argv.slice(2)) {
   const options = {};
   for (let i = 0; i < argv.length; i += 2) {
-    if (!['--key', '--work-dir'].includes(argv[i]) || !argv[i + 1]) throw new Error('Expected --key FILE --work-dir DIR');
-    options[argv[i].slice(2)] = resolve(argv[i + 1]);
+    if (!['--key', '--work-dir', '--seed'].includes(argv[i]) || !argv[i + 1]) throw new Error('Expected --key FILE --work-dir DIR [--seed INTEGER]');
+    options[argv[i].slice(2)] = argv[i] === '--seed' ? argv[i + 1] : resolve(argv[i + 1]);
   }
   if (!options.key || !options['work-dir']) throw new Error('Expected --key FILE --work-dir DIR');
   const work = options['work-dir'], keyText = readFileSync(options.key, 'utf8'), key = JSON.parse(keyText);
@@ -128,7 +128,7 @@ export async function main(argv = process.argv.slice(2)) {
   const python = join(ROOT, 'scripts/attack-margin-audio.py');
   const candidates = JSON.parse(exec('python3', [python, 'score', work]));
   writeFileSync(join(work, 'candidates.json'), JSON.stringify(candidates, null, 2));
-  const orderSeed = hash(`${key.seed}:attack-margin`), items = selectItems(candidates, orderSeed);
+  const orderSeed = privateSeed(options.seed), items = selectItems(candidates, orderSeed);
   writeFileSync(join(work, 'selection.json'), JSON.stringify(items, null, 2));
   console.log(exec('python3', [python, 'prepare', work]).trim());
   const prepared = JSON.parse(readFileSync(join(work, 'prepared.json')));

@@ -3,11 +3,18 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
+import { randomBytes } from 'node:crypto';
 import { STYLES } from '../js/state.js';
 import { assignSides, validateBlindKey, validateNullIsolation, verifyHalf } from './blind-sides.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const git = (...args) => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8' }).trim();
+export function privateSeed(value) {
+  if (value === undefined) return randomBytes(4).readUInt32LE();
+  const seed = Number(value);
+  if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) throw new Error('Invalid seed');
+  return seed;
+}
 export function hash(text) {
   let n = 2166136261;
   for (const c of String(text)) n = Math.imul(n ^ c.charCodeAt(0), 16777619);
@@ -251,7 +258,7 @@ export async function main(argv = process.argv.slice(2)) {
   }
   const date = options.date || new Date().toISOString().slice(0, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || new Date(date).toISOString().slice(0, 10) !== date) throw new Error('Invalid date');
-  const seed = options.seed === undefined ? hash(date) : Number(options.seed);
+  const seed = privateSeed(options.seed);
   if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) throw new Error('Seed must be a uint32');
   const seeds = seedOverrides(options.seeds);
   const baselines = baselineOverrides(options.baselines);

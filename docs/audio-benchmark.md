@@ -34,6 +34,9 @@ intervals. Each item uses a different seed, identical backing and one common
 playback gain. Private work files retain the original key, calibration snapshot,
 candidate measurements and exact treatment metadata. Existing attack items are
 never overwritten. Tests: `node test/attack-margin.mjs` and `python3 test/attack-margin.py`.
+Both pack generation and attack-item ordering default to independent cryptographic
+seeds stored only in the private key, not derived from the public date. Use
+`--seed INTEGER` on either command to reproduce its private seed explicitly.
 
 Use `--max-pairs 6` to retain the four core genres and cap additional styles.
 Styles supplied with `--genres pop,hypnotic` take priority over detected additions.
