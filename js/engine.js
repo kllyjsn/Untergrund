@@ -190,6 +190,9 @@ const trapStrNotches = (m, chord, { lo, hi }) => {
   const doubled = chord?.filter((n) => (fold(n) - Math.round(m)) % 12 === 0).length > 1;
   return ringNotches(440 * 2 ** ((m - 69) / 12), TRAP_STR_RING.db, { ...ALTO_RING, ...TRAP_STR_RING, odd: doubled ? [1, 3, 5] : [1, 3] });
 };
+// Breaks' guitar chords restrike the same recorded notes, so each note's octave harmonics (k = 2^n) in 2.4-3.3 kHz
+// ring as fixed lines (the top voice's 8th, held through every chord); each note dips only those there.
+const BREAKS_GTR_RING = { db: -9, q: 24, odd: [1] };
 const SAX_TRIM = { pop: -2.4, neosoul: -5.7, boombap: 3.5, trap: 1.1, afrobeats: 6.5, reggaeton: 4.5, breaks: 7.1 };
 // Pop and Reggaeton hats live above 4 kHz, where the alto's breath otherwise fills the gaps between hits, so
 // those altos get a fixed high cut; the Afrobeats tenor's low register piles up at 220-260 Hz over the bass.
@@ -3697,7 +3700,7 @@ export class Engine {
     }
     return this.playBuf(buf, t, level * touch, out, Math.pow(2, (m - c) / 12), dur, {
       hp: kind === 'org' && this.playbackStyle === 'gfunk' ? 110 : 0, hpQ: -3.01,
-      shelves: [[3000, tone]], peaks: [...(R?.peak ? [R.peak] : []), ...(kind === 'org' && this.playbackStyle === 'gfunk' ? [[2200, 1.2, -3], [3300, 0.8, -6]] : []), ...(kind === 'str' ? HIPHOP[this.state.artist?.style]?.strEq ?? [] : []), ...(kind === 'str' && this.playbackStyle === 'trap' ? trapStrNotches(m, this.strChord, R) : []), ...(jazzStyle(this.state, this.playingPattern) === 'bossa' && (kind === 'jazz' || kind === 'nylon') ? jazzNotches(kind, c, Math.pow(2, (m - c) / 12)) : [])], stop: kind === 'str' ? HIPHOP[this.state.artist?.style]?.strStop : null, lp: R ? R.lp * (F ? F[1] : 1) * (0.4 + 0.6 * hv) : 0, ...(kind === 'upright' ? { lpStages: 2, lpQ: -6.0206 } : {}), lpFrom: F ? F[0] : R?.soft ?? 0, fade: R?.fade ?? 0, release: R ? R.rel : 0.05, vib: R?.vib || 0, bend,
+      shelves: [[3000, tone]], peaks: [...(R?.peak ? [R.peak] : []), ...(kind === 'org' && this.playbackStyle === 'gfunk' ? [[2200, 1.2, -3], [3300, 0.8, -6]] : []), ...(kind === 'str' ? HIPHOP[this.state.artist?.style]?.strEq ?? [] : []), ...(kind === 'str' && this.playbackStyle === 'trap' ? trapStrNotches(m, this.strChord, R) : []), ...(kind === 'gtr' && this.playbackStyle === 'breaks' ? ringNotches(440 * 2 ** ((m - 69) / 12), BREAKS_GTR_RING.db, { ...ALTO_RING, ...BREAKS_GTR_RING }) : []), ...(jazzStyle(this.state, this.playingPattern) === 'bossa' && (kind === 'jazz' || kind === 'nylon') ? jazzNotches(kind, c, Math.pow(2, (m - c) / 12)) : [])], stop: kind === 'str' ? HIPHOP[this.state.artist?.style]?.strStop : null, lp: R ? R.lp * (F ? F[1] : 1) * (0.4 + 0.6 * hv) : 0, ...(kind === 'upright' ? { lpStages: 2, lpQ: -6.0206 } : {}), lpFrom: F ? F[0] : R?.soft ?? 0, fade: R?.fade ?? 0, release: R ? R.rel : 0.05, vib: R?.vib || 0, bend,
       ...fx,
     });
   }
