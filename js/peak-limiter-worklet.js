@@ -9,6 +9,7 @@ class FinalPeakLimiter extends AudioWorkletProcessor {
 
   constructor() {
     super();
+    this.port.onmessage = ({ data }) => { if (data === 'retire') this.retired = true; };
     this.delay = Math.ceil(sampleRate * 0.003) + HALF;
     const size = 2 ** Math.ceil(Math.log2(this.delay + 2 * TAPS));
     this.mask = size - 1;
@@ -40,6 +41,7 @@ class FinalPeakLimiter extends AudioWorkletProcessor {
   }
 
   process([input], [output, [trace]], { enable }) {
+    if (this.retired) return false;
     const { delay, mask, samples, peaks, gains } = this;
     for (let i = 0; i < output[0].length; i++) {
       const frame = this.frame++, index = frame & mask, delayed = (frame - delay) & mask;

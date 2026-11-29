@@ -42,6 +42,42 @@ const finalPeakGuard = await withChrome((run) => run(`(async () => {
 })()`));
 if (finalPeakGuard) console.log('Jazz-Funk final limiter: transparent quiet gain, intersample peak after boost, and exact Trap bypass passed');
 
+const roomLimiterRetired = await withChrome(run => run(`(async () => {
+  const { Engine } = await import('/js/engine.js');
+  const { song } = await import('/test/audio-quality-page.js');
+  const fs = 48000, ctx = new OfflineAudioContext(2, fs / 3, fs), sources = [];
+  const create = ctx.createConstantSource.bind(ctx);
+  ctx.createConstantSource = () => {
+    const node = create();
+    sources.push(node);
+    return node;
+  };
+  const options = { destination: ctx.destination, trackQueuedNotes: true };
+  let e = new Engine(ctx, song('trap', 42), options);
+  const retired = [];
+  for (const [at, style] of [[0.08, 'jazzfunk'], [0.16, 'trap']]) {
+    await e.outputReady;
+    const limiter = e.finalPeakLimiter, source = sources.find(s => s.offset === e.peakEnable);
+    if (!limiter || !source) throw Error('Room peak stage missing');
+    const ended = new Promise(resolve => source.addEventListener('ended', resolve, { once: true }));
+    const messages = [], post = limiter.port.postMessage.bind(limiter.port);
+    limiter.port.postMessage = data => { messages.push(data); post(data); };
+    retired.push({ e, ended, messages });
+    e.fadeRoomTail(at);
+    e = new Engine(ctx, song(style, 42), options);
+  }
+  await e.outputReady;
+  await ctx.startRendering();
+  await Promise.race([
+    Promise.all(retired.map(r => r.ended)),
+    new Promise((_, reject) => setTimeout(() => reject(Error('Room limiter source never ended')), 1000)),
+  ]);
+  if (retired.some(r => r.e.finalPeakLimiter || !r.messages.includes('retire')) || !e.finalPeakLimiter)
+    throw Error('Room did not retire exactly the outgoing limiter nodes');
+  return true;
+})()`));
+if (roomLimiterRetired) console.log('Room handoffs retire both outgoing peak limiter nodes and control sources');
+
 for (const args of [[48000, 0, 4220], [48000, 4220, 1790], [8000, 1790, 4220], [NaN, 1790, 4220], [Infinity, 1790, 4220], [48000, 1790, 4220, 0], [48000, 1790, 4220, -16], [48000, 1790, 4220, NaN]]) {
   assert.throws(() => stringStopSections(...args), RangeError);
 }

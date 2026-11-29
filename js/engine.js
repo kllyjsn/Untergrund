@@ -776,10 +776,14 @@ export class Engine {
     const enable = c.audioWorklet && c.createConstantSource ? c.createConstantSource() : null;
     if (enable) {
       enable.offset.value = 0;
-      enable.start();
+      this.startContinuous(enable);
       this.peakEnable = enable.offset;
       this.outputReady = loadFinalPeakLimiter(c).then(node => {
         if (!node) return;
+        if (this.roomTailEnded) {
+          node.port.postMessage('retire');
+          return;
+        }
         this.finalPeakLimiter = node;
         enable.connect(node.parameters.get('enable'));
         this.outputGain.disconnect(this.peakDry);
@@ -1322,6 +1326,14 @@ export class Engine {
     endSignal.offset.value = 0;
     endSignal.connect(this.tailGain);
     endSignal.onended = () => {
+      this.roomTailEnded = true;
+      const limiter = this.finalPeakLimiter;
+      if (limiter) {
+        this.outputGain.disconnect(limiter);
+        limiter.disconnect();
+        limiter.port.postMessage('retire');
+        this.finalPeakLimiter = null;
+      }
       this.tailGain.disconnect();
       this.out.disconnect();
     };
