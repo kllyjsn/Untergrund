@@ -98,13 +98,17 @@ KIT = {
 
 # A3's 13th harmonic (2.86 kHz) sits on the guitar's body ring and stands 11-19 dB over its neighbours in every take;
 # a narrow notch per take brings it back to the level of the other notes' partials.
-A3_NOTCH = {'agtr': -14.0, 'agtrb': -6.5}
+A3_NOTCH = {'agtr': -24.0, 'agtrb': -16.0}
 
 def notch(x, hz, db, width=20.0):
+    # Zero-padded so the filter's ring can't wrap the attack onto the file's end, then faded out again like process().
     import numpy as np
-    X = np.fft.rfft(x); f = np.fft.rfftfreq(len(x), 1 / orch.SR)
+    n = 1 << int(np.ceil(np.log2(2 * len(x))))
+    X = np.fft.rfft(x, n); f = np.fft.rfftfreq(n, 1 / orch.SR)
     X *= 10 ** (db / 20 * np.exp(-0.5 * ((f - hz) / width) ** 2))
-    return np.fft.irfft(X, len(x)).astype(np.float32)
+    y, fade = np.fft.irfft(X, n)[:len(x)], int(0.08 * orch.SR)
+    y[-fade:] *= np.linspace(1, 0, fade)
+    return y.astype(np.float32)
 
 def a3(prefix, m, x):
     return notch(x, 13 * 220.0, A3_NOTCH[prefix]) if m == 57 and prefix in A3_NOTCH else x
