@@ -90,7 +90,7 @@ function markListeningClock(step, at) {
 function listeningTime() {
   const timing = playing || paused ? listeningClock?.timing || ui.npTiming : ui.npTiming || listeningClock?.timing;
   const live = artistLive || roomResume;
-  const duration = live || !audibleState().ending ? null : timing?.duration;
+  const duration = live || !timing?.finite ? null : timing.duration;
   const elapsed = paused ? (timing?.at(paused.step) || 0) : playing && listeningClock
     ? listeningClock.offset + Math.max(0, ctx.currentTime - listeningClock.at) : listeningOutcome === 'complete' ? duration || 0 : 0;
   return { elapsed: duration ? Math.min(duration, elapsed) : elapsed, duration, mode: live ? 'LIVE' : timing?.waiting ? '—' : 'LOOP' };

@@ -37,13 +37,13 @@ export function trackTiming(state, { loopBars = 0 } = {}) {
     : chain.length ? feelTempo(state, chain, Math.floor(i / 16), i % 16) : 1);
   const value = {
     duration: steps && !score?.waiting ? offsets[steps] : null,
+    finite: !!state.ending && !score?.waiting && (!!score || chain.length >= 16),
     steps, barLen: score?.barLen || 16, sections: score?.sections || null, chain, waiting: !!score?.waiting,
     at(step) {
       const pos = Math.max(0, Number.isFinite(step) ? step : 0);
       if (!steps) return pos * base;
-      if (pos >= steps) return offsets[steps];
-      const i = Math.floor(pos);
-      return offsets[i] + (offsets[i + 1] - offsets[i]) * (pos - i);
+      const cycles = Math.floor(pos / steps), within = pos % steps, i = Math.floor(within);
+      return cycles * offsets[steps] + offsets[i] + (offsets[i + 1] - offsets[i]) * (within - i);
     },
   };
   cache.set(state, { key, score, value });

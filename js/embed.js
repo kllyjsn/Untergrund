@@ -34,7 +34,7 @@ function paintControls() {
 }
 function paintClock() {
   if (!timing) return;
-  const duration = song.state.ending ? timing.duration : null;
+  const duration = timing.finite ? timing.duration : null;
   const elapsed = pausedStep !== null ? timing.at(pausedStep) : playing
     ? clockFrom + Math.max(0, ctx.currentTime - clockAt - (engine.syncLatency || 0)) : ended ? duration || 0 : 0;
   const text = `${formatTime(duration ? Math.min(duration, elapsed) : elapsed)}${duration ? ` / ${formatTime(duration)}` : timing.waiting ? ' / —' : ' · LOOP'}`;
