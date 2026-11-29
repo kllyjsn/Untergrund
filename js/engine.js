@@ -393,6 +393,9 @@ const REGGAETON_GUITAR_HOOK_EQ = [
 ];
 const DEEP_KEYS_GAIN = 4.2, DEEP_KEYS_STAB_UNDER = 0.35;
 // Deep House's clap, hats and shaker carry the groove's snap and the top of the mix, so they ride above their faders.
+// The Studio's selected genre, for untagged patterns in projects with no song style; js/main.js sets it, so exports get it too.
+let studioStyle = () => undefined;
+export function setStudioStyle(fn) { studioStyle = fn; }
 const DEEP_HOUSE_DRUMS = { clap: 1 / 0.55, ch: 0.75 / 0.42, oh: 0.45 / 0.38, perc: 0.7 / 0.45, ride: 0.36 / 0.3 };
 const BAND_PLAY = {
   marimba: { gain: 1.35, len: 0.9, min: 0.15, max: 0.44, strum: 0.0015, shift: 0, lo: 48, hi: 84, lp: 7000, fade: 0.002, rel: 0.07, even: 0.35 },
@@ -765,10 +768,10 @@ function metallicBuf(mul, sr) {
 export class Engine {
   get playbackStyle() { return rootsFor(this.state, this.playingPattern)?.style ?? this.replay808Style ?? this.state.artist?.style; }
   // The style whose level trims apply: a Studio pattern carries its own genre, whatever song the project came from;
-  // an untagged pattern with no song style takes the Studio's selected genre (studioStyle, set by js/main.js).
+  // an untagged pattern with no song style takes the Studio's selected genre.
   get trimStyle() {
     const p = this.playingPattern ?? this.state.patterns?.[this.state.current || 0];
-    return rootsFor(this.state, p)?.style ?? p?.genre ?? this.playbackStyle ?? this.studioStyle?.();
+    return rootsFor(this.state, p)?.style ?? p?.genre ?? this.playbackStyle ?? studioStyle();
   }
   get minimal() { return (jazzStyle(this.state, this.playingPattern) ?? this.playbackStyle) === 'minimal'; }
   get playbackSeed() { return this.replaySeed ?? this.state.artist?.seed; }

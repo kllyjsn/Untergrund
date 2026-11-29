@@ -3,7 +3,7 @@ import { createPlaybackAnalytics, RELEASE_ID } from './playback-analytics.js';
 import { assign as assignExperiment } from './experiments.js';
 import { createListens, songFingerprint, promptHash, promptText, generationSettings } from './listen.js';
 import { TRACKS, TRACK_IDS, TRACK_BY_ID, MIX_PARAMS, MASTER_PARAMS, KEYS, SCALES, PATTERN_NAMES, STEPS, formatValue, VOICE_HIDDEN } from './params.js';
-import { Engine, Sequencer, parseChain } from './engine.js';
+import { Engine, Sequencer, parseChain, setStudioStyle } from './engine.js';
 import { setChain } from './chain.js';
 import { editGridStep, gridSteps } from './scope.js';
 import { defaultState, generate, mutate, arrangement, songChain, applySongPlan, songFeel, songScale, applyOverrides, clone, save, load, sanitize, STYLES, MAJOR_STYLES, emptyPattern, emptyAcidStep, fitLyrics, refreshSong } from './state.js';
@@ -83,6 +83,7 @@ let family = localStorage.getItem('untergrund.family') || 'TECHNO';
 let style = STYLES[state.artist?.style]?.family === family ? state.artist.style
   : Object.keys(STYLES).find((id) => STYLES[id].family === family) || 'hypnotic';
 family = STYLES[style].family;
+setStudioStyle(() => style);
 let favoriteGenres = [], listenerDefault = null, listenerAccountID;
 let generatedAt = 0;
 function showCrash(err) {
@@ -212,7 +213,6 @@ function ensureAudio() {
     unlockMediaChannel();
   } else roomOutput.connect(ctx.destination);
   engine = new Engine(ctx, state, { vocal: vocalStem, trackQueuedNotes: true, destination:roomOutput });
-  engine.studioStyle = () => style;
   ctx.addEventListener?.('statechange', onAudioState);
   seq = new Sequencer(engine, state);
   const src = "let id=null;onmessage=e=>{if(e.data==='start'&&!id)id=setInterval(()=>postMessage(0),15);if(e.data==='stop'){clearInterval(id);id=null;}}";
@@ -1125,7 +1125,6 @@ function installRoomSong(next, at, replay808Style, replaySeed, mixSpin = false) 
   if ((mixSpin || changesLookahead) && at > ctx.currentTime) {
     engine.fadeRoomTail(at);
     engine = new Engine(ctx, state, { vocal:vocalStem, trackQueuedNotes:true, destination:roomOutput, fixedPeakLatency:true });
-    engine.studioStyle = () => style;
     seq = new Sequencer(engine, state);
   }
   engine.state = seq.s = state;
