@@ -405,25 +405,35 @@ assert.deepEqual(BAND_LAYER.rock.chorus.parts, ['org']);
 {
   // A3's 13th (2.86 kHz) and 11th (2.42 kHz) harmonics, and 15th (3.32 kHz), ring on the acoustic's body resonance: the takes keep them near the other partials and end silent.
   const { execFileSync } = await import('node:child_process');
-  for (const take of ['agtr_57', 'agtrb_57']) {
-    const pcm = execFileSync('ffmpeg', ['-loglevel', 'error', '-i', new URL(`${take}.flac`, dir).pathname, '-f', 'f32le', '-ac', '1', 'pipe:1'], { maxBuffer: 1 << 26 });
-    const x = new Float32Array(pcm.buffer, pcm.byteOffset, pcm.byteLength / 4), sr = 44100;
+  const sr = 44100;
+  const take = (name, f0) => {
+    const pcm = execFileSync('ffmpeg', ['-loglevel', 'error', '-i', new URL(`${name}.flac`, dir).pathname, '-f', 'f32le', '-ac', '1', 'pipe:1'], { maxBuffer: 1 << 26 });
+    const x = new Float32Array(pcm.buffer, pcm.byteOffset, pcm.byteLength / 4);
     const power = (hz) => {
       const w = 2 * Math.cos((2 * Math.PI * hz) / sr);
       let a = 0, b = 0;
       for (let i = 0; i < x.length; i++) { const c = x[i] * (0.5 - 0.5 * Math.cos((2 * Math.PI * i) / x.length)) + w * a - b; b = a; a = c; }
       return a * a + b * b - w * a * b;
     };
-    const partial = (k) => 10 * Math.log10([-6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6].map((d) => power(k * 220 * (1 + d * 0.0025))).reduce((p, q) => p + q));
+    return { x, partial: (k) => 10 * Math.log10([-6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6].map((d) => power(k * f0 * (1 + d * 0.0025))).reduce((p, q) => p + q)) };
+  };
+  const fromNeighbours = (partial, k, near) => { const v = near.map(partial).sort((p, q) => p - q); return partial(k) - (v[1] + v[2]) / 2; };
+  for (const name of ['agtr_57', 'agtrb_57']) {
+    const { x, partial } = take(name, 220);
     const h = Array.from({ length: 10 }, (_, i) => partial(9 + i)).sort((p, q) => p - q);
     const over = partial(13) - (h[4] + h[5]) / 2;
-    const near = [9, 10, 12, 14].map(partial).sort((p, q) => p - q), over11 = partial(11) - (near[1] + near[2]) / 2;
-    assert(over < 4, `${take}: 13th harmonic ${over.toFixed(1)} dB over its neighbours`);
-    assert(over11 < 4 && over11 > -8, `${take}: 11th harmonic ${over11.toFixed(1)} dB from its neighbours`);
-    const near15 = [12, 14, 16, 17].map(partial).sort((p, q) => p - q), over15 = partial(15) - (near15[1] + near15[2]) / 2;
-    assert(over15 < 4 && over15 > -8, `${take}: 15th harmonic ${over15.toFixed(1)} dB from its neighbours`);
+    const over11 = fromNeighbours(partial, 11, [9, 10, 12, 14]), over15 = fromNeighbours(partial, 15, [12, 14, 16, 17]);
+    assert(over < 4, `${name}: 13th harmonic ${over.toFixed(1)} dB over its neighbours`);
+    assert(over11 < 4 && over11 > -8, `${name}: 11th harmonic ${over11.toFixed(1)} dB from its neighbours`);
+    assert(over15 < 4 && over15 > -8, `${name}: 15th harmonic ${over15.toFixed(1)} dB from its neighbours`);
     const end = Math.max(...x.subarray(x.length - sr / 200).map(Math.abs));
-    assert(end < 10 ** (-70 / 20), `${take}: ends at ${(20 * Math.log10(end)).toFixed(1)} dBFS, not silence`);
+    assert(end < 10 ** (-70 / 20), `${name}: ends at ${(20 * Math.log10(end)).toFixed(1)} dBFS, not silence`);
+  }
+  // F#4's 9th (3.34 kHz) on both acoustic takes and the E5 fiddle's 5th (3.33 kHz) ring the same way, and stay notched to their neighbours.
+  for (const [name, f0, k, near] of [['agtr_66', 369.99, 9, [7, 8, 10, 11]], ['agtrb_66', 369.99, 9, [7, 8, 10, 11]], ['fiddle_76', 659.26, 5, [3, 4, 6, 7]]]) {
+    const { x, partial } = take(name, f0), over = fromNeighbours(partial, k, near);
+    assert(over < 4 && over > -8, `${name}: harmonic ${k} ${over.toFixed(1)} dB from its neighbours`);
+    assert(x[x.length - 1] === 0, `${name}: ends at ${x[x.length - 1]}, not digital zero`);
   }
 }
 console.log('live kit samples + license manifest passed');

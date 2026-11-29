@@ -96,9 +96,10 @@ KIT = {
     'hh_open_2': (['oh/hh/oh_hh_open_vl3_rr2.flac'], 1.2),
 }
 
-# A3's 13th (2.86 kHz), 11th (2.42 kHz) and 15th (3.32 kHz) harmonics sit on the guitar's body ring and stand 6-19 dB
-# over their neighbours; a narrow notch per partial and take brings them back to the other partials.
-A3_NOTCH = {'agtr': ((13 * 220.0, -24.0), (2424.0, -13.0), (3316.0, -10.0)), 'agtrb': ((13 * 220.0, -21.0), (2424.0, -8.0), (3316.0, -18.0))}
+# A3's 13th (2.86 kHz), 11th (2.42 kHz) and 15th (3.32 kHz) harmonics, and F#4's 9th (3.34 kHz), sit on the guitar's
+# body ring and stand 6-19 dB over their neighbours; a narrow notch per partial and take brings them back to the others.
+BODY_NOTCH = {('agtr', 57): ((13 * 220.0, -24.0), (2424.0, -13.0), (3316.0, -10.0)), ('agtrb', 57): ((13 * 220.0, -21.0), (2424.0, -8.0), (3316.0, -18.0)),
+              ('agtr', 66): ((3341.0, -14.0),), ('agtrb', 66): ((3341.0, -10.0),)}
 
 def notch(x, bands, width=20.0):
     # Zero-padded so the filter's ring can't wrap the attack onto the file's end, then faded out again like process().
@@ -110,8 +111,8 @@ def notch(x, bands, width=20.0):
     y[-fade:] *= np.linspace(1, 0, fade)
     return y.astype(np.float32)
 
-def a3(prefix, m, x):
-    return notch(x, A3_NOTCH[prefix]) if m == 57 and prefix in A3_NOTCH else x
+def body(prefix, m, x):
+    return notch(x, BODY_NOTCH[prefix, m]) if (prefix, m) in BODY_NOTCH else x
 
 def onset(x, frac=0.1):
     import numpy as np
@@ -139,7 +140,7 @@ def takes():
     import numpy as np
     for prefix, (tpl, secs, ref, win) in TAKES.items():
         for m in AGTR:
-            x = a3(prefix, m, process(decode(tpl.format(h=HOFNER[m], a=AGTR[m])), secs))
+            x = body(prefix, m, process(decode(tpl.format(h=HOFNER[m], a=AGTR[m])), secs))
             y, n = load(f'{ref}_{m}'), int(win * orch.SR)
             rms = lambda z: np.sqrt(np.mean(z[:n] ** 2))
             write(f'{prefix}_{m}', x * min(rms(y) / rms(x), 0.98 / np.max(np.abs(x)))); print(prefix, m)
@@ -171,7 +172,7 @@ if __name__ == '__main__':
         for name, (files, secs) in KIT.items(): write(name, drum(files, secs, ref(name))); print(name)
         sys.exit()
     for m, n in AGTR.items():
-        write(f'agtr_{m}', a3('agtr', m, process(decode(f'{SHINY}acoustic/{n}_vl3_rr1_1.wav'), 3.4))); print('agtr', n, m)
+        write(f'agtr_{m}', body('agtr', m, process(decode(f'{SHINY}acoustic/{n}_vl3_rr1_1.wav'), 3.4))); print('agtr', n, m)
     for m, n in EBASS.items():
         write(f'ebass_{m}', process(decode(f'{BASSES}darkblack/reg/darkblack_{n}_mf_rr1.wav'), 3.0)); print('ebass', n, m)
     for m, n in TELE_NOTES.items():
