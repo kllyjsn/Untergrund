@@ -198,13 +198,14 @@ function schedule(lead) {
     roomPlayback ? {at:performance.now() / 1000, contextTime:now, state:roomAudioClock, lifecycleAt:roomLifecycleAt} : null);
   clockOffset = clock.offset;
   roomAudioClock = clock.state ?? null;
-  const switchAt = queuedRoomSwitch ? roomMediaTime(queuedRoomSwitch.startsAt / 1000 - clockOffset, roomPlayback, mediaRoute) : Infinity;
+  const outputOffset = clockOffset + (roomPlayback ? engine.finalPeakLatency ?? 0 : 0);
+  const switchAt = queuedRoomSwitch ? roomMediaTime(queuedRoomSwitch.startsAt / 1000 - outputOffset, roomPlayback, mediaRoute) : Infinity;
   if (songOver) {
     if (switchAt < now + ahead) switchRoomSet(switchAt);
     return;
   }
   let base = 60 / state.bpm / 4, landed = null;
-  const target = roomMediaTime(transportOrigin / 1000 + abs * base - clockOffset, roomPlayback, mediaRoute);
+  const target = roomMediaTime(transportOrigin / 1000 + abs * base - outputOffset, roomPlayback, mediaRoute);
   const playableFirst = firstEstimate && target < now && nextTime >= now;
   if (firstEstimate && !playableFirst && Math.abs(target - nextTime) > 0.000001) nextTime = target;
   if (roomPlayback && Math.abs(target - nextTime) > 0.000001) vocalGridDirty = true;
@@ -240,12 +241,12 @@ function schedule(lead) {
     for (let i = 0; i < fix.skip; i++, abs++) {
       const gridTime = target + i * base, t = adoptedTime ?? (roomPlayback ? Math.max(now, gridTime) : now);
       if (roomPlayback && jamQueue.length && (abs - seq.origin) % 16 === 0)
-        landJamParts((gridTime + roomMediaLead(roomPlayback, mediaRoute) + clockOffset) * 1000 + base * 500, t);
+        landJamParts((gridTime + roomMediaLead(roomPlayback, mediaRoute) + outputOffset) * 1000 + base * 500, t);
       artistTick(abs - seq.origin);
       seq.advanceBar(abs - seq.origin, t);
     }
     if (roomPlayback && fix.skip > 0 && jamQueue.length)
-      landJamParts((fix.nextTime + roomMediaLead(roomPlayback, mediaRoute) + clockOffset) * 1000, adoptedTime ?? fix.nextTime);
+      landJamParts((fix.nextTime + roomMediaLead(roomPlayback, mediaRoute) + outputOffset) * 1000, adoptedTime ?? fix.nextTime);
     nextTime = fix.nextTime;
     if (fix.adopted) {
       midiClockStart(ctx, abs, adoptedTime);
@@ -258,7 +259,7 @@ function schedule(lead) {
   while (true) {
     const horizon = ctx.currentTime + (landed ? Math.max(ahead, 0.5) : ahead);
     if (!(Math.min(nextTime, switchAt) < horizon)) break;
-    const gridTarget = roomMediaTime(transportOrigin / 1000 + abs * base - clockOffset, roomPlayback, mediaRoute);
+    const gridTarget = roomMediaTime(transportOrigin / 1000 + abs * base - outputOffset, roomPlayback, mediaRoute);
     if (roomPlayback && !(playableFirst && firstTime !== undefined)) {
       if (engine.vocalNow?.correction || (Math.abs(gridTarget - nextTime) > 0.03 && (engine.roomSlewRate ?? 1) === 1)) {
         nextTime = slewTransport(gridTarget, nextTime, 0.05);
@@ -292,7 +293,7 @@ function schedule(lead) {
     }
     if (jamQueue.length && ((abs - seq.origin) % 16 === 0 || (fix?.adopted && fix.skip > 0) || (roomPlayback && mediaRoute && roomMediaSync.active(now)))) {
       const gridTime = roomPlayback && mediaRoute ? nextTime + roomMediaLead(roomPlayback, mediaRoute) : nextTime;
-      landJamParts((gridTime + clockOffset) * 1000 + base * 500, t);
+      landJamParts((gridTime + outputOffset) * 1000 + base * 500, t);
     }
     artistTick(abs - seq.origin);
     const crackleUntil = queuedRoomSwitch?.track ? switchAt - 0.15 : Infinity;
@@ -354,7 +355,7 @@ function schedule(lead) {
 let jamQueue = [], jamRedraw = 0, jamReschedule = false;
 function refreshJamPrime(wall = null) {
   if (!playing || !roomPlayback || !mediaRoute || !roomMediaSync.active(ctx.currentTime)) return;
-  const safe = Math.max(ctx.currentTime + ROOM_LEAD, wall == null ? 0 : roomMediaTime(wall / 1000 - clockOffset, true, mediaRoute));
+  const safe = Math.max(ctx.currentTime + ROOM_LEAD, wall == null ? 0 : roomMediaTime(wall / 1000 - clockOffset - (engine.finalPeakLatency ?? 0), true, mediaRoute));
   const steps = Math.floor((nextTime - safe) / engine.stepDur + 1e-7);
   if (steps <= 0) return;
   nextTime -= steps * engine.stepDur;
@@ -523,7 +524,7 @@ function start({ step = 0, delay = 0.06, startsAt = null, stepWall = null, room 
   abs = Math.max(0, Math.floor(step));
   if (handoff) { handoff = null; engine.handoffCancel(); }
   const wait = stepWall === null ? Math.max(0.01, delay) : (stepWall - wallNow) / 1000;
-  nextTime = switchAt ?? roomMediaTime(audioNow + wait, room, mediaRoute);
+  nextTime = switchAt ?? roomMediaTime(audioNow + wait - (room ? engine.finalPeakLatency ?? 0 : 0), room, mediaRoute);
   seq.startAt(abs, Math.max(audioNow, nextTime));
   state.current = seq.cur;
   songOver = false;
@@ -2887,7 +2888,7 @@ function drawLights() {
 
 function frame() {
   if (playing && ctx) {
-    const lat = (ctx.outputLatency || 0) + (ctx.baseLatency || 0);
+    const lat = engine.syncLatency;
     let ev = null;
     while (uiQueue.length && uiQueue[0].t + lat <= ctx.currentTime) ev = uiQueue.shift();
     if (ev) {
@@ -3052,7 +3053,7 @@ initMidi({
   pad: (k, down) => ui.perf?.[k]?.[down ? 'down' : 'up'](),
   // External clock: pull the transport toward where that clock says `step` started (Date ms).
   align: (step, at, blend) => { if (playing) transportOrigin += (at - step * (15000 / state.bpm) - transportOrigin) * blend; },
-  latency: () => (ctx ? (ctx.outputLatency || 0) + (ctx.baseLatency || 0) : 0),
+  latency: () => engine?.syncLatency ?? 0,
   graphLatency: () => engine?.finalPeakLatency ?? 0,
 });
 restoreVoice();

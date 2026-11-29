@@ -92,7 +92,7 @@ function onClock(ev) {
   }
   if (ev.type === 'stop') return api.stop();
   // A step from the clock's sender: line our transport up with it (it already sounded there).
-  const at = dateAt(ev.ts) - (api.latency() + api.graphLatency()) * 1000;
+  const at = dateAt(ev.ts) - api.latency() * 1000;
   if (ev.type === 'start' || ev.type === 'continue') { api.play(ev.step); api.align(ev.step, at, 1); return; }
   if (ev.type === 'step' && api.playing()) api.align(ev.step, at, 0.2);
 }

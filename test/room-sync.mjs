@@ -698,6 +698,16 @@ for (const [action, currentTime, playing, expected] of [
   close(initialNotes[0].time, 10.1);
   assert.equal(initial.transportOrigin, 10100, 'the first unqueued room estimate snaps its audio deadline, never the shared broadcast origin');
   {
+    const hits = [], finalPeakLatency = 152 / 48000;
+    const live = {...initial, abs:0, nextTime:10.06, roomAudioClock:null, uiQueue:[],
+      engine:{...initial.engine, finalPeakLatency},
+      seq:{...initial.seq, tick:(step, t) => { hits.push(t); return {}; }}};
+    runInNewContext(`${schedulerSource}\nschedule()`, live);
+    close(hits[0] + finalPeakLatency, 10.1);
+    assert.equal(live.transportOrigin, 10100, 'the limiter lead changes only the local audible deadline');
+    console.log('Room sync compensates the final peak lookahead without moving the shared downbeat');
+  }
+  {
     const notes = [], cold = {...initial, abs:0, nextTime:13, transportOrigin:13000,
       ctx:{currentTime:11.6}, Date:{now:() => 12100}, clockOffset:0,
       roomAudioClock:{at:12, contextTime:11.5, pending:{since:9, values:[.5, .5, .5]}},

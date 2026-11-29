@@ -49,6 +49,11 @@ const midiPeakLatency = await withChrome(run => run(`(async () => {
   const e = new Engine(ctx, song('trap', 42));
   if (e.finalPeakLatency !== 0) throw Error('Delay reported before the worklet loads');
   await e.outputReady;
+  Object.defineProperties(ctx, { baseLatency: { value: 0.01 }, outputLatency: { value: 0.01 } });
+  const graphDelay = 152 / fs;
+  if (Math.abs(e.syncLatency - (0.02 + graphDelay)) > 1e-9 ||
+      Math.abs(e.audibleTime(1) - (0.98 - graphDelay)) > 1e-9)
+    throw Error('Sync latency omitted the actual lookahead');
   const input = new EventTarget(), sent = [], aligned = [];
   input.name = 'External clock';
   const output = { name: 'Clock output', send: (bytes, time) => sent.push([bytes[0], time]) };
@@ -59,11 +64,13 @@ const midiPeakLatency = await withChrome(run => run(`(async () => {
   localStorage.setItem('untergrund.midi', '1');
   localStorage.setItem('untergrund.midi.clock', JSON.stringify({ follow: input.name, out: output.name }));
   const { initMidi, midiClockStart, midiClockStep } = await import('/js/midi-studio.js');
-  initMidi({ latency: () => 0.02, graphLatency: () => e.finalPeakLatency, play() {}, align: (_, at) => aligned.push(at) });
+  initMidi({ latency: () => e.syncLatency, graphLatency: () => e.finalPeakLatency, play() {}, align: (_, at) => aligned.push(at) });
   await new Promise(r => setTimeout(r, 0));
   Date.now = () => 8000;
   Object.defineProperty(performance, 'now', { value: () => 1000 });
   ctx.getOutputTimestamp = () => ({ contextTime: 1, performanceTime: 2000 });
+  if (Math.abs(e.audibleTime(1.1) - (1 - graphDelay)) > 1e-9)
+    throw Error('Output timestamp omitted the actual lookahead');
   midiClockStart(ctx, 0, 2);
   midiClockStep(ctx, 0, 2, 0.125);
   for (const byte of [0xfa, 0xf8]) {
@@ -87,7 +94,7 @@ const midiPeakLatency = await withChrome(run => run(`(async () => {
     throw Error('MIDI clock follow omitted the live lookahead');
   return true;
 })()`));
-if (midiPeakLatency) console.log('Studio MIDI Start, Tick, and clock follow compensate the measured Trap lookahead');
+if (midiPeakLatency) console.log('Sync latency, audible time and Studio MIDI compensate the measured Trap lookahead');
 
 const roomLimiterRetired = await withChrome(run => run(`(async () => {
   const { Engine } = await import('/js/engine.js');

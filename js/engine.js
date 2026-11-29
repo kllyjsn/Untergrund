@@ -723,6 +723,7 @@ export class Engine {
 
   get stepDur() { return (60 / this.state.bpm / 4) * (this.stepScale || 1); }
   get finalPeakLatency() { return this.finalPeakLimiter ? this.peakLookahead : 0; }
+  get syncLatency() { return (this.ctx.outputLatency || 0) + (this.ctx.baseLatency || 0) + this.finalPeakLatency; }
   get vocalStepDur() { return 60 / this.state.bpm / 4; }
   get vocalRubato() { return this.variableScoreTempo || this.stepDur !== this.vocalStepDur; }
 
@@ -1293,7 +1294,7 @@ export class Engine {
   // ---------- helpers ----------
   audibleTime(now) {
     const t = this.ctx.getOutputTimestamp?.()?.contextTime;
-    return t > 0 && t <= now ? t : now - ((this.ctx.baseLatency || 0) + (this.ctx.outputLatency || 0));
+    return t > 0 && t <= now ? t - this.finalPeakLatency : now - this.syncLatency;
   }
 
   startSource(src, t, ...args) {
