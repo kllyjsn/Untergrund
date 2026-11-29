@@ -9,6 +9,7 @@
     "start": "node server.mjs",
     "dev": "SC_MOCK=1 node server.mjs",
     "loudness": "node scripts/loudness.mjs --write",
+    "report:taste": "node scripts/taste-report.mjs",
     "composition": "node scripts/composition.mjs",
     "research": "node scripts/research.mjs",
     "benchmark:music": "node scripts/music-benchmark.mjs --assert --json test/out/music-benchmark.json",

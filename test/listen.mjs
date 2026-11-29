@@ -121,8 +121,13 @@ assert.equal(L.rewind(pos(0), 0), null, 'restarting from bar 0 is not a rewind')
 L.hold(pos(12));
 assert.equal(L.rewind(pos(12), 0), null, 'not while paused');
 // The song's structure rides on start.
-L.begin(ctx(B, { arr: 'intro-8.drop-16' }), pos(0));
+const gen = { bpm: 130, key: 0, scale: 'minor', swing: 0.06 };
+L.begin(ctx(B, { arr: 'intro-8.drop-16', gen }), pos(0));
 assert.equal(sent.find((x) => x.kind === 'start').arr, 'intro-8.drop-16');
+assert.deepEqual(sent.find((x) => x.kind === 'start').gen, gen);
+L.toggleLove(pos(1)); L.end(pos(2));
+assert.ok(sent.filter((x) => x.kind !== 'start').every((x) => !('gen' in x)), 'generation settings only ride on start');
+assert.equal(start.gen, undefined, 'no settings, no field');
 
 // Every kind emitted is part of the contract the server accepts.
 assert.ok(sent.every((s) => LISTEN_KINDS.includes(s.kind)));
@@ -158,6 +163,10 @@ console.log('listen signals passed');
   assert.deepEqual(out.map((r) => [r.kind, r.via, r.ref]), [['start', 'k3j9x0aa', undefined], ['share', 'k3j9x0aa', 'zz11yy22']]);
   S.begin(ctx(B));
   assert.equal(out.at(-1).via, undefined, 'no ref, no via');
+  const other = S.share({ fp: A, tid: 'release-1', surf: 'release' }, null, { ref: 'zz11yy55' }, { matchSong: true });
+  assert.deepEqual([other.lis, other.fp, other.tid], ['', A, 'release-1'], 'sharing a release while another track plays does not credit the other track');
+  const matching = S.share(ctx(B), null, { ref: 'zz11yy66' }, { matchSong: true });
+  assert.equal(matching.lis, S.current().id, 'sharing the playing release still credits its listen');
   const lone = [], L = createListens({ emit: (kind, rec) => lone.push({ kind, ...rec }), now: () => 0, store: storage() });
   assert.equal(L.share(null, null, { ref: 'zz11yy44' }), null, 'no song, no share');
   L.share({ fp: 'other00000000', tid: 'trk-9', style: 'acid', surf: 'studio' }, null, { ref: 'zz11yy44' });

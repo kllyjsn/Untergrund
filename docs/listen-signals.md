@@ -43,6 +43,7 @@ Sent as `{ n: 'listen', p: { kind, genre }, l: <record>, t }`. The server keeps 
 | `pt` | the prompt text itself, **only on `start`**, max 120 chars, dropped if it looks like an email, URL or phone number |
 | `bar`, `bars`, `sec`, `pct` | position when the signal fired: bar, song length in bars, section name, percent (`-1` if length unknown) |
 | `arr` | song structure, **only on `start`**: score sections with bar counts (`intro-8.verse-16.drop-8`) or the pattern chain (`aabbc`, one letter per bar); max 80 chars |
+| `gen` | optional generation settings, **only on `start`**: `bpm` (40–240), `key` (0-based index into `KEYS`), `scale` (id from `SCALES`), `swing` (0–0.6). Unknown fields and invalid values are omitted. Join reactions and outcomes to the start by `lis` |
 | `via` | the share ref (`r` in the link, 8 chars) of the shared link this listen arrived through; absent otherwise. A `start` with `via` is a share-origin start; later visits by the same `lid` are returns |
 | `ref` | the share ref minted for the link, **only on `share`** (joins to `via` on the listens it brought) |
 | `why` | the down reason, only on `why` |
@@ -74,6 +75,8 @@ Anything else is dropped by `cleanListen()`; unknown kinds or a missing fingerpr
 `GET /api/events?signals=1&limit=500[&fp=<fp>]` (stats token) returns `{ version, signals, song? }`: the raw log for offline learning and automations, plus counts/rates for one song.
 
 `GET /api/events?improve=1[&min=<listens>]` (stats token) runs the improvement engine over the last 28 days of day logs (`&days=` for fewer): ranked findings, proposed experiments and the read-out of running ones. `GET /api/events?digest=1` returns the latest daily digest. See [improvement-engine.md](improvement-engine.md).
+
+`GET /api/events?taste=1[&days=N]` (stats token) uses those same day logs. It returns coverage, per-genre rates, liked and skipped profiles, signed liked-minus-skipped differences, and Markdown. Rates use genre listens with an outcome or a current reaction; **liked** means loved, replayed, or completed and kept, and **skipped** means an early skip or down. The groups can overlap. Medians omit missing settings; mix differences are in percentage points among known values. Section counts use the recorded `arr` (which can be truncated); song length uses the recorded bar total when available. The hints are descriptive, not causal, and require at least 20 listens in each group by default. The report is also available in `stats.html`, or run `npm run report:taste -- --days 7` with `STATS_TOKEN` in the environment (add `--json` for the full payload).
 
 ## Privacy
 

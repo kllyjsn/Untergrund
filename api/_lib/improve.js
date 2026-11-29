@@ -52,7 +52,7 @@ export function listensFrom(signals = [], { returnAfterMs = DEFAULTS.returnAfter
     let l = by.get(s.lis);
     if (!l) by.set(s.lis, l = { lis: s.lis, lid: s.lid || '', sid: s.sid || '', fp: s.fp, t: s.t || 0, outcome: null, love: false, down: false, why: null,
       replay: false, rewind: false, keep: false, spread: false, rewinds: [], end: null, downAt: null, loveAt: null });
-    for (const k of ['tid', 'seed', 'style', 'src', 'surf', 'ph', 'co', 'dev', 'arr', 'xp', 'arm', 'via', 'feel']) if (l[k] == null || l[k] === '' || l[k] === -1) if (s[k] != null && s[k] !== '') l[k] = s[k];
+    for (const k of ['tid', 'seed', 'style', 'src', 'surf', 'ph', 'co', 'dev', 'arr', 'gen', 'xp', 'arm', 'via', 'feel']) if (l[k] == null || l[k] === '' || l[k] === -1) if (s[k] != null && s[k] !== '') l[k] = s[k];
     if (s.kind === 'start' && s.pt) l.pt = s.pt;
     if (s.kind === 'complete' || s.kind === 'skip' || s.kind === 'partial') { l.outcome = s.kind; l.end = { bar: s.bar, bars: s.bars, pct: s.pct, ms: s.ms, sec: s.sec }; }
     else if (s.kind === 'love') { l.love = true; l.down = false; l.why = null; l.loveAt = { bar: s.bar, pct: s.pct, sec: s.sec }; }

@@ -2,9 +2,11 @@
 // daily Redis counters (HINCRBY), daily unique sessions (HyperLogLog) and a short error log.
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { redisEnv } from './crate.js';
-import { analyze, toMarkdown } from './improve.js';
+import { analyze, listensFrom, toMarkdown } from './improve.js';
+import { tasteReport, toMarkdown as tasteMarkdown } from './taste.js';
 import { EXPERIMENTS, ARMS, XP_ID } from '../../js/experiments.js';
 import { isFeel } from '../../js/feel.js';
+import { generationSettings } from '../../js/listen.js';
 
 export const EVENTS = ['app_open', 'generate', 'play_start', 'play_30s', 'save_track', 'publish', 'share_link_copied',
   'room_join', 'room_go_live', 'export_wav', 'export_stems', 'export_midi', 'return_visit', 'shared_open', 'remix', 'video_export', 'hum', 'voice_chops', 'song_edit', 'set_replay', 'daily_drop', 'describe', 'push', 'live_rooms', 'go_live_nudge', 'room_create', 'room_privacy', 'listen', 'radio', 'library', 'error'];
@@ -58,9 +60,10 @@ export function cleanListen(l, p = {}) {
   if (co) out.co = co;
   if (dev) out.dev = dev;
   if (kind === 'start') {
-    const pt = text(l.pt, 120), arr = id(l.arr, /^[a-z0-9_.-]{1,80}$/);
+    const pt = text(l.pt, 120), arr = id(l.arr, /^[a-z0-9_.-]{1,80}$/), gen = generationSettings(l.gen);
     if (pt) out.pt = pt;
     if (arr) out.arr = arr;
+    if (gen) out.gen = gen;
   }
   // Share attribution: `via` is the ref of the link a listen arrived through; a `share` carries the ref it minted.
   const via = id(l.via, SHARE_REF), ref = kind === 'share' ? id(l.ref, SHARE_REF) : '';
@@ -314,6 +317,12 @@ export async function improveReport(kv, { now = Date.now(), days = HISTORY_DAYS,
   return { enabled: true, coverage, ...analyze(signals, { now, running, ...options }) };
 }
 
+async function readTaste(kv, { now, days, minListens }) {
+  const { signals, coverage } = await readHistory(kv, { now, days });
+  const report = { enabled: true, coverage, ...tasteReport(listensFrom(signals), { minListens }) };
+  return { ...report, markdown: tasteMarkdown(report) };
+}
+
 // The daily digest (Vercel cron → /api/improve-digest): the report, stored for stats.html, and posted to
 // DIGEST_WEBHOOK_URL (Slack-style `{ text }`) when set. Once per UTC day unless forced.
 export async function runDigest(kv, { now = Date.now(), webhook = '', fetchImpl = globalThis.fetch, force = false, ...options } = {}) {
@@ -353,7 +362,7 @@ export function validToken(given, expected) {
 }
 
 export async function handleEvents({ method, query = {}, headers = {}, body, kv, client = 'anon', statsToken = '', cronSecret = '', webhook = '', fetchImpl, now = Date.now() }) {
-  if (method === 'GET' && (query.summary || query.signals || query.improve || query.digest)) {
+  if (method === 'GET' && (query.summary || query.signals || query.improve || query.digest || query.taste === '1')) {
     if (!statsToken) return { status: 404, json: { error: 'stats_disabled' } };
     const given = String(query.token || headers['x-stats-token'] || String(headers.authorization || '').replace(/^Bearer\s+/i, '') || '');
     // The digest run also takes Vercel's cron secret, which is what its scheduler sends.
@@ -364,6 +373,7 @@ export async function handleEvents({ method, query = {}, headers = {}, body, kv,
     if (run) return { status: 200, json: await runDigest(kv, { ...opts, webhook, fetchImpl, force: query.force === '1' && validToken(given, statsToken) }) };
     if (query.digest) return { status: 200, json: await latestDigest(kv) };
     if (query.improve) return { status: 200, json: await improveReport(kv, opts) };
+    if (query.taste === '1') return { status: 200, json: await readTaste(kv, opts) };
     if (query.signals) return { status: 200, json: await listSignals(kv, { limit: query.limit, fp: String(query.fp || '') }) };
     return { status: 200, json: await summarize(kv, { days: +query.days || 30, now }) };
   }
