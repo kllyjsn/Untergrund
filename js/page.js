@@ -9,7 +9,7 @@ import { follow, getAccount, fetchPublicTrack } from './account.js';
 import { createListens, songFingerprint, generationSettings } from './listen.js';
 import { analytics, signal, flushEvents } from './analytics.js';
 import { SHARE_REF, newShareRef } from './share-code.js';
-import { songShape } from './song-shape.js';
+import { publicSongShape } from './song-shape.js';
 import { isFeel } from './feel.js';
 
 const data = JSON.parse(document.getElementById('page-data').textContent);
@@ -56,7 +56,7 @@ addEventListener('pagehide', () => { if (listens.end(heardPos, { force: true }))
 function listenContext(track, song) {
   const seed = +track.state?.artist?.seed;
   return { fp: songFingerprint(track.state), tid: track.id, seed: Number.isFinite(seed) ? seed : -1, style: track.style || '', gen: generationSettings(song),
-    src: arrivedVia ? 'shared' : 'release', surf: 'release', arr: songShape(song), feel: isFeel(track.state.feel) ? track.state.feel : '',
+    src: arrivedVia ? 'shared' : 'release', surf: 'release', arr: publicSongShape(song, songBars(song)), feel: isFeel(track.state.feel) ? track.state.feel : '',
     ...(arrivedVia ? { via: arrivedVia } : {}) };
 }
 

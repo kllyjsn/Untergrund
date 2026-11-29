@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createListens, songFingerprint, promptHash, promptText, SKIP_MS, LISTEN_KINDS, DOWN_REASONS } from '../js/listen.js';
-import { songShape } from '../js/song-shape.js';
+import { publicSongShape, songShape } from '../js/song-shape.js';
+import { songBars } from '../js/player.js';
 
 const storage = () => { const m = new Map(); return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), m }; };
 const song = (bpm = 124) => ({ patterns: [{ steps: [1, 0, 1] }], chain: 'AABB', chainOn: true, bpm, key: 'A', scale: 'minor', params: { cutoff: 0.4 }, master: { vol: 0.8 }, artist: { title: 'x' } });
@@ -11,6 +12,12 @@ assert.equal(songShape({ ...song(), chain: 'AA BB!' }), 'aabb');
 assert.equal(songShape({ ...song(), chainOn: false, current: 2 }), 'c');
 assert.equal(songShape({ ...song(), chainOn: false }), '');
 assert.match(songShape({ current: 0, patterns: [{ score: { form: 'nocturne', seed: 42 } }] }), /^(?:[a-z0-9_]+-\d+)(?:\.[a-z0-9_]+-\d+)*$/);
+const publicLoop = { ...song(), current: 0, chainOn: false };
+assert.equal(publicSongShape(publicLoop, songBars(publicLoop)), 'aaaaaaaa', 'public playback loops the current pattern for eight bars');
+const publicChain = { ...publicLoop, chainOn: true, chain: 'AA IBB' };
+assert.equal(publicSongShape(publicChain, songBars(publicChain)), 'aabb', 'public shape uses the same valid patterns as the player');
+const publicScore = { ...publicLoop, patterns: [{ score: { form: 'nocturne', seed: 42 } }] };
+assert.equal(publicSongShape(publicScore, songBars(publicScore)), '', 'public playback does not promise the full composed score');
 assert.match(songFingerprint(song()), /^[a-z0-9]{14}$/);
 assert.equal(songFingerprint(song()), songFingerprint({ ...song(), artist: { title: 'renamed' } }));
 assert.notEqual(songFingerprint(song()), songFingerprint(song(125)));
