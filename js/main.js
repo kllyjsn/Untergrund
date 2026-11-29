@@ -64,6 +64,7 @@ addEventListener('pointerup', (e) => { if (e.pointerType !== 'mouse' || !e.butto
 addEventListener('blur', () => { for (const k of [...heldPads.keys()]) ui.perf?.[k]?.up(); });
 let playing = false, abs = 0, nextTime = 0, lastPlayedPat = null;
 let lastPlayedPos = null;
+let selectedGridSection = null;
 let transportOrigin = 0, roomJoinTimer = 0, clockOffset = null;
 let roomAudioClock = null;
 let roomLifecycleAt = -Infinity;
@@ -1451,13 +1452,17 @@ function artistTick(step) {
   engine.setMaster('dj', filter);
 }
 
-function selectPattern(i) {
+function selectPattern(i, pos = null) {
+  const pattern = state.patterns[i];
+  const scoped = pattern.at?.some((t) => t.grid);
+  selectedGridSection = pos != null && scoped ? { pattern, chain: state.chain, entries: state.chainEntries, pos } : null;
   if (playing && !state.chainOn) {
     seq.queued = i === seq.cur ? null : i;
     if (seq.queued === null) { state.current = i; build(); }
     renderPatterns();
     return;
   }
+  if (pos != null && !scoped && state.current === i) return;
   state.current = i;
   build(); persist();
 }
@@ -1733,15 +1738,34 @@ function setSong(on) {
   document.querySelector('.chain-toggle')?.classList.toggle('on', on);
   if (seq) seq.chainPos = Math.ceil(abs / 16);
   timeline.refresh();
+  if (pat().at?.some((t) => t.grid)) renderAllRows();
   persist();
 }
+
+function beforeTimelineEdit() {
+  const scoped = !playing && selectedGridPosition() != null;
+  pushUndo('SONG edit');
+  return scoped;
+}
+
+function afterTimelineEdit(i, pos) {
+  if (pos != null) {
+    const pattern = pat();
+    selectedGridSection = i === state.current ? { pattern, chain: state.chain, entries: state.chainEntries, pos } : null;
+  }
+  renderAllRows();
+  persist();
+  const inp = document.querySelector('input.chain');
+  if (inp) inp.value = state.chain;
+}
+
 const timeline = songTimeline({
   state: () => state,
   kind: () => (GROOVE_STYLES.has(style) ? 'groove' : 'club'),
   playing: () => playing,
   current: () => state.current,
-  before: () => pushUndo('SONG edit'),
-  after: () => { persist(); const inp = document.querySelector('input.chain'); if (inp) inp.value = state.chain; },
+  before: beforeTimelineEdit,
+  after: afterTimelineEdit,
   select: selectPattern,
   jump: (bar) => play({ step: bar * 16 }),
   setSong,
@@ -2445,6 +2469,7 @@ function buildHeader() {
       const chain = e.target.value.toUpperCase().replace(/[^A-H]/g, '');
       const caret = e.target.value.slice(0, e.target.selectionStart).toUpperCase().replace(/[^A-H]/g, '').length;
       setChain(state, chain, undefined, caret - Math.max(0, chain.length - state.chain.length));
+      renderAllRows();
       touched(); persist(); timeline.refresh();
     } });
   const chainBtn = h('button', { class: 'btn toggle chain-toggle' + (state.chainOn ? ' on' : ''), title: 'Play the arrangement chain',
@@ -2621,7 +2646,16 @@ function stepKeys(e) {
   setStepFocus(ids[r], c);
 }
 
-const gridPosition = () => playing && state.chainOn && lastPlayedPat === state.current ? lastPlayedPos : null;
+function selectedGridPosition() {
+  const section = selectedGridSection;
+  return section?.pattern === pat() && section.chain === state.chain && section.entries === state.chainEntries ? section.pos : null;
+}
+
+function gridPosition() {
+  if (!state.chainOn) return null;
+  if (playing) return lastPlayedPat === state.current ? lastPlayedPos : null;
+  return selectedGridPosition();
+}
 
 function stepTarget(id, i, e) {
   const cur = gridSteps(pat(), id, state.chainOn, gridPosition())[i];
@@ -2649,13 +2683,16 @@ function toggleTrackFlag(key, id) {
 }
 
 function applyStep(id, i, target) {
-  editGridStep(pat(), id, i, target, gridPosition());
+  editGridStep(pat(), id, i, target, state.chainOn ? gridPosition() : -1);
   if (id === 'acid') renderRoll();
   reviseRoomHits(id, state.current);
   renderRow(id); renderPatterns(); persist();
 }
 
-function renderAllRows() { for (const id of TRACK_IDS) renderRow(id); }
+function renderAllRows() {
+  for (const id of TRACK_IDS) renderRow(id);
+  renderRoll();
+}
 
 function renderRow(id) {
   const r = ui.rows[id]; if (!r) return;
@@ -2825,12 +2862,17 @@ function buildRoll() {
       col.append(h('div', { class: 'rc' + (n % 12 === 0 ? ' root' : ''), onpointerdown: (e) => {
         e.preventDefault();
         pushUndo(`ACID note, step ${i + 1}`);
-        const st = pat().steps.acid[i];
-        if (st.on && st.n === n) st.on = false; else { st.on = true; st.n = n; auditionNote(n); }
-        renderRoll(); renderRow('acid'); renderPatterns(); persist();
+        const st = gridSteps(pat(), 'acid', state.chainOn, gridPosition())[i];
+        if (st.on && st.n === n) applyStep('acid', i, { mode: 'on', val: false });
+        else { applyStep('acid', i, { mode: 'n', val: n }); auditionNote(n); }
       } }));
     }
-    const toggleFlag = (f) => (e) => { e.preventDefault(); pushUndo(`ACID ${f === 'a' ? 'accent' : 'slide'}, step ${i + 1}`); const st = pat().steps.acid[i]; st[f] = !st[f]; if (st[f]) st.on = true; renderRoll(); renderRow('acid'); persist(); };
+    const toggleFlag = (f) => (e) => {
+      e.preventDefault();
+      pushUndo(`ACID ${f === 'a' ? 'accent' : 'slide'}, step ${i + 1}`);
+      const st = gridSteps(pat(), 'acid', state.chainOn, gridPosition())[i];
+      applyStep('acid', i, { mode: f, val: !st[f] });
+    };
     col.append(h('div', { class: 'rc ctl acc', onpointerdown: toggleFlag('a') }), h('div', { class: 'rc ctl sl', onpointerdown: toggleFlag('s') }));
     cols.push(col);
     grid.append(col);
@@ -2844,7 +2886,7 @@ function buildRoll() {
 function renderRoll() {
   if (!ui.roll || !ui.rollCols) return;
   const { labels, notes } = ui.roll;
-  const steps = pat().steps.acid;
+  const steps = gridSteps(pat(), 'acid', state.chainOn, gridPosition());
   const len = pat().len.acid;
   notes.forEach((n, r) => {
     const name = noteName(n);

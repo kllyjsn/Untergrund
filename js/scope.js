@@ -65,7 +65,7 @@ export function editGridStep(pat, id, i, target, pos) {
     if (id !== 'acid') row[i] = target;
     else {
       row[i][target.mode] = target.val;
-      if (target.val) row[i].on = true;
+      if (target.mode === 'n' || target.val) row[i].on = true;
     }
   }
 }

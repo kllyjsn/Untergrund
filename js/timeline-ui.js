@@ -41,11 +41,11 @@ export function songTimeline(o) {
     const chain = toChain(next);
     const entries = st.chainEntries ? toChainEntries(next) : undefined;
     if (chain === st.chain && JSON.stringify(entries) === JSON.stringify(st.chainEntries)) { cache = { chain, entries: st.chainEntries, sections: next }; render(); return; }
-    o.before();
+    const selected = o.before();
     // Per-bar edits ("bass up an octave in the second drop") move with their section.
     setChain(st, chain, entries);
     cache = { chain, entries: st.chainEntries, sections: next };
-    o.after();
+    o.after(selected ? next[sel]?.p : undefined, selected ? starts(next)[sel] : undefined);
     render();
     o.track(kind);
   }
@@ -80,7 +80,7 @@ export function songTimeline(o) {
       if (loopAt != null) loopAt = i;
       if (!o.state().chainOn) o.setSong(true);
       o.jump(starts(s)[i]);
-    } else if (o.current() !== s[i].p) o.select(s[i].p);
+    } else o.select(s[i].p, starts(s)[i]);
     render();
   }
 

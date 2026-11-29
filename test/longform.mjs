@@ -2,6 +2,8 @@
 // half), keeps its genre's section roles, repeats with development, and never pads time with copied loops.
 // Principles and research basis: docs/long-form.md.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
 import './festival-build.mjs';
 import { STYLES, SONG_STYLES, songPlan, sanitize, freshSong, refreshSong } from '../js/state.js';
 import { Recorder } from '../js/midi.js';
@@ -28,10 +30,37 @@ const spans = (S) => { let at = 0; return S.map(([k, n]) => { const x = { k, at,
 const hitsPerBar = (log, from, bars) => log.filter((L) => L.k === 'trigger' && L.step >= from * 16 && L.step < (from + bars) * 16).length / bars;
 
 {
+  const state = freshSong('neosoul', 960733779), pattern = state.patterns[0], ui = {};
+  const h = (tag, props, ...children) => ({ props, children, append(...items) { this.children.push(...items); } });
+  const main = readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
+  const ctx = { state, ui, h, STEPS: 16, pat: () => pattern, gridPosition: () => 0, gridSteps, editGridStep,
+    pushUndo() {}, auditionNote() {}, renderRoll() {}, renderRow() {}, renderPatterns() {}, persist() {}, reviseRoomHits() {} };
+  runInNewContext(['buildRoll', 'applyStep'].map(name => main.match(new RegExp(`function ${name}\\([\\s\\S]*?\\n}`))[0]).join('\n'), ctx);
+  ctx.buildRoll();
+  const click = (step, row) => ui.rollCols[step].children[row].props.onpointerdown({ preventDefault() {} });
+  const note = step => playSong(state).log.find(e => e.k === 'acid' && e.step === step)?.a[1];
+  assert.equal(note(2).n, 0);
+  click(2, 12 - 5);
+  assert.equal(note(2).n, 5, 'piano-roll pitch reaches the generated opening bass');
+  click(2, 25);
+  assert.equal(note(2).a, true);
+  click(2, 26);
+  assert.equal(note(2).s, true);
+  click(2, 12 - 5);
+  assert.equal(note(2), undefined);
+  click(2, 12);
+  assert.equal(note(2).n, 0, 'placing the root also activates the note');
+  state.chainOn = false;
+  click(2, 12 - 7);
+  assert.equal(pattern.steps.acid[2].n, 7);
+  assert.equal(patternAt(pattern, 0).steps.acid[2].n, 0, 'editing in pattern mode leaves the song take alone');
+}
+
+{
   const style = 'neosoul';
   for (const [seed, introBars] of [[199562495, 4], [960733779, 8]]) {
-    const state = (soulOpening) => sanitize({
-      ...freshSong(style, seed, { soulOpening }), artist: { style, seed }, fresh: 1,
+    const state = (soulOpening, soulBassFill = true) => sanitize({
+      ...freshSong(style, seed, { soulOpening, soulBassFill }), artist: { style, seed }, fresh: 1,
     });
     const song = state(true), legacy = state(false);
     assert.equal(song.chain.indexOf('D'), introBars - 1);
@@ -39,6 +68,7 @@ const hitsPerBar = (log, from, bars) => log.filter((L) => L.k === 'trigger' && L
     assert.deepEqual(song.params, legacy.params);
     const { log } = playSong(song);
     const opening = log.filter(({ step }) => step < introBars * 16);
+    assert.deepEqual(opening.filter(({ k, step }) => k === 'acid' && step < 16).map(({ step }) => step), [2, 8]);
     for (let bar = 0; bar < introBars; bar++) {
       const events = opening.filter(({ step, k }) => k === 'trigger' && step >> 4 === bar);
       assert(events.some(({ a }) => a[0] === 'stab'), 'comping starts in bar one and carries through the pickup');
@@ -46,13 +76,17 @@ const hitsPerBar = (log, from, bars) => log.filter((L) => L.k === 'trigger' && L
     }
     assert(!opening.some(({ k }) => k === 'hook'), 'the lead waits for the first section');
     const pickup = patternAt(song.patterns[3], introBars - 1);
-    assert.deepEqual(pickup.steps.snare.flatMap((v, i) => v ? [i] : []), [4, 12, 15]);
+    assert.deepEqual(pickup.steps.snare.flatMap((v, i) => v ? [i] : []), [4, 12, 13, 15]);
+    assert.equal(pickup.steps.snare[15], 2);
+    assert.equal(pickup.steps.ch[15], 0);
     for (let bar = introBars; bar < song.chain.length; bar++) {
       const i = LETTERS.indexOf(song.chain[bar]);
       const effective = ({ patterns }) => { const { at, ...p } = patternAt(patterns[i], bar); return p; };
       assert.deepEqual(effective(song), effective(legacy), 'later sections and outro keep their written material');
     }
     assert.deepEqual(refreshSong(legacy).patterns, legacy.patterns, 'an existing untouched replay keeps its original opening');
+    const originalPickup = state(true, false);
+    assert.deepEqual(refreshSong(originalPickup).patterns, originalPickup.patterns, 'comp-and-backbeat saves keep their original pickup and bass entrance');
     assert.deepEqual(refreshSong(song).patterns, song.patterns, 'the new opening survives save and replay');
     const edited = { ...song, fresh: 0 };
     assert.equal(refreshSong(edited), edited);
@@ -73,13 +107,13 @@ const hitsPerBar = (log, from, bars) => log.filter((L) => L.k === 'trigger' && L
   const song = sanitize(freshSong('neosoul', 960733779));
   const [intro, , , fill] = song.patterns, pickup = song.chain.indexOf('D');
   const later = song.chain.indexOf('D', pickup + 1);
-  const step = 13;
+  const step = 14;
   assert.equal(gridSteps(fill, 'snare', true, pickup)[step], 0);
-  assert.equal(gridSteps(fill, 'snare', true, later)[step], 1, 'the grid shows the sounding later fill');
-  editGridStep(fill, 'snare', step, 2, pickup);
+  assert.equal(gridSteps(fill, 'snare', true, later)[step], 2, 'the grid shows the sounding later fill');
+  editGridStep(fill, 'snare', step, 1, pickup);
   editGridStep(fill, 'snare', step, 0, later);
   assert.equal(patternAt(fill, later).steps.snare[step], 0, 'later fill edits reach playback');
-  assert.equal(patternAt(fill, pickup).steps.snare[step], 2, 'the later edit leaves the opening pickup alone');
+  assert.equal(patternAt(fill, pickup).steps.snare[step], 1, 'the later edit leaves the opening pickup alone');
   assert.equal(gridSteps(intro, 'snare', true)[4], 1);
   assert.equal(gridSteps(intro, 'snare', false)[4], 0);
   const scoped = patternAt(intro, 1);
