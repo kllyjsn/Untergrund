@@ -38,6 +38,7 @@ export async function renderBars(state, bars, { sampleRate = 48000, tail, startB
   const flushSums = snap.artist?.style === 'hardtechno' ? () => {} : deterministicAudioSums(ctx);
   onContext?.(ctx);
   const engine = new Engine(ctx, snap, { realtime: false, vocal: vocalStem });
+  await engine.outputReady;
   onEngine?.(engine);
   const cursor = (e) => {
     const seq = new Sequencer(e, snap);

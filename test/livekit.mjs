@@ -12,7 +12,14 @@ const license = readFileSync(new URL('LICENSE.md', dir), 'utf8');
 const ALL = [...LIVE_FILES, ...BAND_FILES, ...KIT_EXTRA, ...HAND_FILES];
 for (const f of ALL) assert.ok(existsSync(new URL(`${f}.flac`, dir)), `missing ${f}.flac`);
 const files = readdirSync(dir).filter((f) => f !== 'LICENSE.md');
-assert.deepEqual(files.sort(), ALL.map((f) => `${f}.flac`).sort(), 'every bundled sample is a used, listed .flac');
+const staged909 = JSON.parse(readFileSync(new URL('../scripts/drum-machine-samples.json', import.meta.url), 'utf8'));
+assert.deepEqual(staged909.map((r) => r.file).sort(), ['bd', 'sd', 'cp', 'ch', 'oh', 'ride', 'rs', 'lt', 'mt', 'ht'].map((v) => `tr909_${v}.flac`).sort());
+for (const row of staged909) {
+  assert.ok(!ALL.includes(row.file.replace(/\.flac$/, '')), 'S10 assets are not wired into playback');
+  assert.ok(license.includes(`\`${row.file}\``), `${row.file} has a license entry`);
+  assert.equal(createHash('sha256').update(readFileSync(new URL(row.file, dir))).digest('hex'), row.sha256, `${row.file} matches provenance`);
+}
+assert.deepEqual(files.sort(), [...ALL.map((f) => `${f}.flac`), ...staged909.map((r) => r.file)].sort(), 'every bundled sample is listed for playback or staged in S10 provenance');
 const prefixes = new Set(files.map((f) => f.split('_')[0]));
 for (const p of prefixes) assert.ok(license.includes(`\`${p}_`), `${p}_* files have a license entry`);
 assert.ok(license.includes('CC0 1.0 Universal'));
@@ -163,19 +170,23 @@ for (const style of ['gfunk', 'ukg', 'rock', undefined]) {
   assert.deepEqual(Engine.prototype.organ.call(engine), ['gfunk', 'ukg'].includes(style) ? ['org', 'synthOrgan'] : 'synth');
 }
 for (const style of ['gfunk', 'ukg', 'rock', undefined]) {
-  for (const kind of ['org', 'str']) {
+  for (const kind of ['org', 'str']) for (const hm of [undefined, 0, 1, 2]) for (const hook of [undefined, { v: 'vocal', s: [] }, { v: 'reed', s: [1] }, { v: 'vocal', s: [1] }, { v: 'chop', s: [1] }, { v: 'vocal', m: { n: [[0, 1, 0]] } }, { v: 'vocal', h: 1, s: [1] }]) {
     let fx;
     const engine = {
-      playbackStyle: style, state: {}, ch: { stab: { input: {}, band: {} } },
+      playbackStyle: style, state: {}, playingPattern: { hook, hm }, ch: { stab: { input: {}, band: {} } },
       rec: () => null,
       playBuf: (...args) => { fx = args.at(-1); },
     };
     Engine.prototype.recordedNote.call(engine, [[60, {}]], 0, 1, 60, 0.5, {}, 0, kind);
     assert.equal(fx.hp, kind === 'org' && style === 'gfunk' ? 110 : 0, 'only G-Funk recorded organ loses its kick-band lows');
     assert.equal(fx.hpQ, -3.01, 'organ low-cut is non-resonant');
+    const cut = style === 'ukg' && kind === 'org' && hm && ['vocal', 'chop'].includes(hook?.v) && (hook.s?.length || hook.m?.n?.length);
+    assert.deepEqual(fx.shelves, [[3000, 0], ...(cut ? Array.from({ length: 4 }, () => [1600, -6]) : [])],
+      'presence cut is isolated to UKG recorded organ under an enabled written vocal hook');
   }
 }
 console.log('Recorded organ low-cut: 110 Hz non-resonant HPF isolated to G-Funk organ');
+console.log('UKG recorded organ presence: vocal/chop hook regions only; empty hooks, other voices and genres unchanged');
 assert.ok(!liveSets({ ...ukg, params: { ...ukg.params, acid: { ...ukg.params.acid, voice: 1 } } }).includes('abass'), 'UK Garage keeps its synth BASS voice');
 const other = { ...ukg, artist: { style: 'reggaeton' } };
 assert.ok(!liveSets(other).includes('org') && !liveSets(other).includes('abass'), 'other styles keep the synth organ and Reese');

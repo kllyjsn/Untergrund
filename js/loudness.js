@@ -50,8 +50,9 @@ export const integratedLoudness = (channels, fs) => loudness(channels, fs).integ
 
 // 4x polyphase interpolator: Kaiser-windowed sinc cut at the original Nyquist. Phase 0 is the identity
 // (sinc zeros fall on every 4th tap), so the true peak is never below the sample peak.
-const TAPS = 16, UP = 4;
-const PHASES = (() => {
+export const TRUE_PEAK_TAPS = 16;
+const TAPS = TRUE_PEAK_TAPS, UP = 4;
+export const TRUE_PEAK_PHASES = (() => {
   const N = TAPS * UP, mid = N / 2, beta = 7;
   const i0 = (x) => { let s = 1, t = 1; for (let k = 1; k < 30; k++) { t *= (x / 2 / k) ** 2; s += t; } return s; };
   const out = [];
@@ -77,7 +78,7 @@ export function truePeak(channels) {
     for (let i = 0; i + 1 < n; i++) {
       // Between x[i] and x[i+1]; skip quiet stretches that cannot beat the running peak.
       if (Math.abs(x[i]) < peak * 0.3 && Math.abs(x[i + 1]) < peak * 0.3) continue;
-      for (const h of PHASES) {
+      for (const h of TRUE_PEAK_PHASES) {
         let s = 0;
         for (let k = 0; k < TAPS; k++) { const j = i + half - k; if (j >= 0 && j < n) s += h[k] * x[j]; }
         const a = Math.abs(s); if (a > peak) peak = a;
