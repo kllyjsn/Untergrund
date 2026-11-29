@@ -412,6 +412,7 @@ const REGGAETON_GUITAR_HOOK_EQ = [
   [2958.34, 18.65, -18.9], [3085.16, 75.05, -20.79],
 ];
 const DEEP_KEYS_GAIN = 4.2, DEEP_KEYS_STAB_UNDER = 0.35, DEEP_KEYS_CLAP_CARVE = -16, DEEP_KEYS_CLAP_AIR = 1.4, DEEP_KEYS_FELT = 1.41, DEEP_KEYS_FELT_SOFT = 0.59;
+const LOFI_TAPEKEYS_ONSET = 0.18, LOFI_TAPEKEYS_CLAP_CARVE = -12;
 // Deep House's clap, hats and shaker carry the groove's snap and the top of the mix, so they ride above their faders.
 // The Studio's selected genre, for untagged patterns in projects with no song style; js/main.js sets it, so exports get it too.
 let studioStyle = () => undefined;
@@ -1017,6 +1018,11 @@ export class Engine {
       const ch = { input, level, pan, rev, dly, sc, strip, post, carve };
       if (t.id === 'stab') {
         ch.band = this.gain(1);
+        const layers = BAND_LAYER[this.state.artist?.style];
+        // A section-only stereo guitar must not change the mono players' pan law when it goes silent.
+        if (!this.realtime && layers && Object.values(layers).some(({ parts }) => parts.includes('egtr'))) {
+          ch.band.channelCountMode = 'explicit';
+        }
         ch.band.connect(input);
         ch.band.connect(this.bandIn);
         this.wireOrganFill(ch);
@@ -2138,7 +2144,9 @@ export class Engine {
     g.gain.exponentialRampToValueAtTime(EPS * k, t + last + p.decay);
     // Under a piano riff note the clap clears the 2–5 kHz band where the note's hammer speaks.
     let pre = hp;
-    if (underHook) {
+    if (underHook && this.playbackStyle === 'lofihiphop') {
+      const carve = this.filter('peaking', 3000, 1.4); carve.gain.value = LOFI_TAPEKEYS_CLAP_CARVE; pre = hp.connect(carve);
+    } else if (underHook) {
       // A shelf gives back the air the carve's skirt takes above 5 kHz, so the carved backbeat matches the other one.
       const carve = this.filter('peaking', 3200, 1.8), air = this.filter('highshelf', 5000);
       carve.gain.value = DEEP_KEYS_CLAP_CARVE; air.gain.value = DEEP_KEYS_CLAP_AIR;
@@ -2529,7 +2537,8 @@ export class Engine {
     const funk = jazzStyle(this.state, this.playingPattern) === 'jazzfunk';
     const level = this.minimal ? Math.round(p.voice) === 7 ? 2.52 : 1.18 : 1;
     const damped = this.state.artist?.style === 'breaks' && Math.round(p.voice) === 1;
-    const lp = this.filter('lowpass', funk ? Math.min(2600, p.cutoff * 1.3) : Math.min(9000, p.cutoff * (this.minimal ? 1.8 : 2.5)), this.minimal ? -3.0103 + Math.max(0, Math.min(20, p.reso)) : 0.5);
+    const lofi = this.playbackStyle === 'lofihiphop' && !p.rhodesLine;
+    const lp = this.filter('lowpass', lofi ? Math.min(1200, p.cutoff * 1.3) : funk ? Math.min(2600, p.cutoff * 1.3) : Math.min(9000, p.cutoff * (this.minimal ? 1.8 : 2.5)), this.minimal ? -3.0103 + Math.max(0, Math.min(20, p.reso)) : 0.5);
     if (felt) lp.frequency.value *= 0.75 + 0.5 * Math.max(0, Math.min(1, v));
     const trem = c.createStereoPanner();
     const lfo = c.createOscillator(); lfo.frequency.value = 4.8;
@@ -2538,9 +2547,9 @@ export class Engine {
     // Soft ARTICULATION is a mellow, felt-damped Rhodes; hard playing brings out the bark and the tine.
     const bite = 0.4 + 1.2 * Math.max(0, Math.min(1, p.env ?? 0.5));
     iv.forEach((n, k) => {
-      const f = midiHz(root + n), vel = v * (0.85 + hash(t * 97, k) * 0.3);
+      const f = midiHz(root + n), vel = v * (0.85 + hash(t * 97, k) * 0.3) * (lofi ? Math.min(1, 880 / f) ** 3 : 1);
       // A smooth style's upper tines bark less, as a real Rhodes does, so high chords stay round instead of ringing.
-      const reg = damped ? Math.min(1, 200 / f) ** 4 : funk ? Math.min(1, 330 / f) ** 1.5 : this.minimal ? Math.min(1, 523 / f) : 1;
+      const reg = damped || lofi ? Math.min(1, 200 / f) ** 4 : funk ? Math.min(1, 330 / f) ** 1.5 : this.minimal ? Math.min(1, 523 / f) : 1;
       const car = c.createOscillator(); car.frequency.value = f; car.detune.value = (k % 2 ? 1 : -1) * p.detune * 0.15;
       if (felt) car.detune.value += (hash(root + n, k + 91) - 0.5) * 1.6;
       const mod = c.createOscillator(); mod.frequency.value = f * (this.minimal ? 0.5 : 1);
@@ -2550,7 +2559,7 @@ export class Engine {
       modAmt.gain.setTargetAtTime(f * 0.15 * reg, t + 0.005, 0.12 + p.env * 0.3);
       const tine = c.createOscillator(); tine.frequency.value = f * 14;
       const tineAmt = this.gain(0); tine.connect(tineAmt).connect(car.frequency);
-      tineAmt.gain.setValueAtTime(damped || funk ? 0 : f * 2.5 * vel * bite * (p.tine ?? 1) * (felt ? 0.65 : 1), t);
+      tineAmt.gain.setValueAtTime(damped || funk || lofi ? 0 : f * 2.5 * vel * bite * (p.tine ?? 1) * (felt ? 0.65 : 1), t);
       tineAmt.gain.setTargetAtTime(0, t + 0.002, 0.018);
       const amp = this.gain(0);
       amp.gain.setValueAtTime(EPS, t);
@@ -4341,6 +4350,19 @@ export class Engine {
     }
     if (voice === 'tapekeys') {
       const out = this.hookBus || this.ch.stab.input;
+      const lofiOnset = () => {
+        if (this.playbackStyle !== 'lofihiphop' || typeof this.noiseSrc !== 'function' || !Number.isFinite(v) || v <= 0) return;
+        const onset = this.noiseSrc(t, 0.035);
+        const hp = this.filter('highpass', 2000, -3.0103);
+        const lp = this.filter('lowpass', 4500, -3.0103);
+        const amp = this.gain(0);
+        const peak = Math.min(1.3, v) * LOFI_TAPEKEYS_ONSET;
+        amp.gain.setValueAtTime(0, t);
+        amp.gain.linearRampToValueAtTime(peak, t + 0.004);
+        amp.gain.setTargetAtTime(0, t + 0.008, 0.009);
+        onset.connect(hp).connect(lp).connect(amp).connect(out);
+        this.retire(onset, hp, lp, amp);
+      };
       if (RHODES_STYLES.has(jazzStyle(this.state, this.playingPattern) ?? this.playbackStyle)) {
         const raw = 60 + k + oct * 12 + n;
         const phrase = this.playbackStyle === 'lofihiphop' ? rhodesLoFiPhrase([raw]) : null;
@@ -4348,11 +4370,18 @@ export class Engine {
           : this.playbackStyle === 'lofihiphop' ? phrase?.shift ?? null : rhodesLineOctave(this.state);
         if (shift === null) return;
         const fm = Object.hasOwn(expression, 'rhodesFM') ? expression.rhodesFM : phrase?.fm;
-        if (fm) return this.keys(t, v * 0.53, [n], 60 + k + oct * 12 + shift,
-          { ...p, cutoff: 680, env: 0.08, tine: 0.08, decay: dur * 0.52, rhodesFM: true, rhodesLine: true }, out);
+        if (fm) {
+          lofiOnset();
+          return this.keys(t, v * 0.53, [n], 60 + k + oct * 12 + shift,
+            { ...p, cutoff: 680, env: 0.08, tine: 0.08, decay: dur * 0.52, rhodesFM: true, rhodesLine: true }, out);
+        }
         const pitch = raw + shift;
-        if (this.rhodesKeys(t, v * 0.53, [0], pitch, { ...p, cutoff: 680, rhodesLine: true, rhodesHold: dur }, out)) return;
+        if (this.rhodesKeys(t, v * 0.53, [0], pitch, { ...p, cutoff: 680, rhodesLine: true, rhodesHold: dur }, out)) {
+          lofiOnset();
+          return;
+        }
       }
+      lofiOnset();
       return this.keys(t, v * 0.53, [n], 60 + k + oct * 12, { ...p, cutoff: 680, env: 0.08, tine: 0.08, decay: dur * 0.52 }, out);
     }
     if (voice === 'phonkbell') return this.phonkBell(t, v, midiHz(60 + k + oct * 12 + n), dur, strong);
@@ -6178,7 +6207,7 @@ export class Sequencer {
     const hk = sung ? null : pat.hook && !pat.hook.h && this.songBars ? (pat.sec === 'pre' ? this.climb(pat.hook, bar % 4, scale) : this.motif(pat.hook, motifPlan(bar, this.songBars, this.cur, pat.hook.s.filter(Boolean).length), scale)) : pat.hook;
     const leadOn = !s.mutes.stab && (!anySolo || s.solos.stab), busy = sung ? this.songBars && leadOn && sung.busy[i16] : this.songBars && hk && hm && leadOn && hookBusy(hk, abs % 32, hm);
     // A clap under a piano riff note the lead actually plays clears the band where the note's hammer speaks.
-    const underRiff = pat.hook?.v === 'deepkeys' && !!hm && leadOn && !!hk && leadSounds(hk, hm, abs, bar, i16, this.dropNext, this.smooth);
+    const underRiff = (pat.hook?.v === 'deepkeys' || (e.playbackStyle === 'lofihiphop' && pat.hook?.v === 'tapekeys')) && !!hm && leadOn && !!hk && leadSounds(hk, hm, abs, bar, i16, this.dropNext, this.smooth);
     let kickAt;
     for (const id of TRACK_IDS) {
       const on = !held && (!alone || (alone === 'stab' && id === 'stab')) && !s.mutes[id] && (!anySolo || s.solos[id]);
