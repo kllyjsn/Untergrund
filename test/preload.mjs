@@ -1,9 +1,10 @@
 // Live-kit preloading: which recordings a song needs, and the per-song lock that keeps a part on one sound.
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { runInNewContext } from 'node:vm';
 import { liveSet, liveSets, setsReady, loadSets, loadBand, BAND, STAB_BAND, LIVE_FILES, LIVE_KIT } from '../js/livekit.js';
 import { Engine, Sequencer, stabPitches } from '../js/engine.js';
-import { rhodesVoicing, rhodesLineOctave, rhodesPhraseOctave, rhodesLoFiVoicing, rhodesLoFiPhrase, rhodesRnBVoicing, RHODES_STYLES } from '../js/rhodes.js';
+import { rhodesVoicing, rhodesFunkVoicing, rhodesLineOctave, rhodesPhraseOctave, rhodesLoFiVoicing, rhodesLoFiPhrase, rhodesRnBVoicing, RHODES_STYLES } from '../js/rhodes.js';
 import { Recorder, capture } from '../js/midi.js';
 import { KIT_BACKBEAT, HAND_KIT, MARIMBA_STAB, CHORDS } from '../js/params.js';
 import { defaultState, generate, STYLES, arrangement, applyOverrides, applySongPlan, freshSong } from '../js/state.js';
@@ -16,6 +17,42 @@ import { setFromArrayBuffer, useSynthVox } from '../js/sampler.js';
 import { setVoice, clearVoice } from '../js/voice.js';
 
 const st = (kit, voice) => ({ master: { kit }, params: { stab: { voice } } });
+for (const hook of ['fiddle', 'twang']) {
+  const song = { ...freshSong('country', 42), artist: { style: 'country' } };
+  for (const p of song.patterns) { p.hook.v = 'harmon'; p.roots.hook = hook; }
+  const sets = liveSets(song);
+  assert(sets.includes(hook === 'fiddle' ? 'fiddle' : 'gtr'), 'the overriding lead remains preloaded');
+  assert(!sets.some((n) => n.startsWith('jhm') || n === 'tpt'), 'ignored Harmon and its legacy fallback do not preload');
+  song.artist.style = 'pop';
+  assert(!liveSets(song).some((n) => n.startsWith('jhm')), 'saved roots also override a different project style');
+  song.patterns.forEach((p) => { p.roots = null; });
+  assert(liveSets(song).includes('jhm1'), 'without forced roots the saved Harmon still loads');
+}
+for (const style of ['boombap', 'lofihiphop']) {
+  const song = { ...freshSong(style, 42), artist: { style } };
+  for (const p of song.patterns) { p.hook.v = 'harmon'; p.roots = { style, chord: 'upright' }; }
+  assert(liveSets(song).includes('jhm1'), 'an upright chord does not override the Harmon hook');
+}
+{
+  const bossa = freshSong('bossa', 11);
+  bossa.params.stab.voice = 18;
+  for (const p of bossa.patterns) if (p.hook) p.hook.v = 'airflute';
+  const banks = liveSets(bossa);
+  assert(!banks.some((n) => n.startsWith('jep')), 'nylon Bossa must not wait on an unused electric piano');
+  assert(banks.includes('jfl') && !banks.includes('jflb'), 'Bossa flute preloads its sustain performance, not unused expressive takes');
+  assert(!banks.includes('fl') && !banks.includes('flb'), 'a fully loaded recorded Bossa flute does not require legacy fallback banks');
+}
+const main = await readFile(new URL('../js/main.js', import.meta.url), 'utf8');
+const playSource = main.slice(main.indexOf('function play(opts = {})'), main.indexOf('\nfunction endTuning'));
+for (const opts of [{ startsAt: 12345 }, { stepWall: 12345 }, { delay: .1 }]) {
+  const calls = [];
+  const play = runInNewContext(`${playSource}\nplay`, {
+    playing: false, needsTuning: () => ({ load() { calls.push('load'); return new Promise(() => {}); } }),
+    start: (got) => { assert.equal(got, opts); calls.push('start'); },
+  });
+  play(opts);
+  assert.deepEqual(calls, ['load', 'start'], 'clock-synced playback loads in the background without waiting or changing the origin');
+}
 assert.deepEqual(liveSets(st(0, 1)), []);
 assert.deepEqual(liveSets(st(1, 1)), ['kit']);
 assert.deepEqual(liveSets(st(2, 8)), ['kit', 'gtr', 'gtrsoft']);
@@ -81,6 +118,13 @@ assert.deepEqual(liveSets({ artist: { style: 'boombap' }, pattern: { hook: { v: 
 assert.deepEqual(liveSets({ artist: { style: 'country' }, pattern: { hook: { v: 'reed' } } }), [], 'other reed styles stay synthesized');
 
 assert.deepEqual(rhodesVoicing([]), []);
+assert.deepEqual(rhodesFunkVoicing([]), []);
+assert.deepEqual(rhodesFunkVoicing([NaN]), []);
+assert.deepEqual(rhodesFunkVoicing([Infinity]), []);
+assert.deepEqual(rhodesFunkVoicing([57, 63, 74]), [57, 62, 63], 'fold only the high funk voice, not the written bass');
+assert.deepEqual(rhodesFunkVoicing([51, 58, 65]), [51, 58, 65], 'retain an already-fitting funk chord');
+assert.deepEqual(rhodesFunkVoicing([48, 60, 72, 84]), [48, 60], 'remove octave-folded duplicates');
+assert.deepEqual(rhodesFunkVoicing([28, 35, 39]), [], 'omit a funk chord below the playable range');
 assert.deepEqual(rhodesRnBVoicing([]), []);
 assert.equal(rhodesRnBVoicing([NaN]), null);
 assert.deepEqual(rhodesRnBVoicing([40, 44, 47]), [52, 56, 59], 'restore three low chord tones by octave');
@@ -114,7 +158,7 @@ const rhodesTune = JSON.parse(await readFile(new URL('../samples/rhodes-analysis
   let row, linePitch, linePart, phraseShifts, fmNotes, lineEvents, rnbRecorded, rnbFM;
   Recorder.prototype.rhodesKeys = function (_t, _v, iv, root, p) {
     const requested = iv.map((n) => root + n);
-    const played = p.rhodesLine || p.rhodesFM ? requested : this.playbackStyle === 'lofihiphop' ? rhodesLoFiVoicing(requested) : this.playbackStyle === 'rnb' ? rhodesRnBVoicing(requested) : rhodesVoicing(requested);
+    const played = p.rhodesLine || p.rhodesFM ? requested : this.playbackStyle === 'jazzfunk' ? rhodesFunkVoicing(requested) : this.playbackStyle === 'lofihiphop' ? rhodesLoFiVoicing(requested) : this.playbackStyle === 'rnb' ? rhodesRnBVoicing(requested) : rhodesVoicing(requested);
     const part = p.rhodesLine ? row.lines : row.chords;
     if (p.rhodesLine && this.playbackStyle === 'lofihiphop') {
       lineEvents++;
@@ -138,6 +182,9 @@ const rhodesTune = JSON.parse(await readFile(new URL('../samples/rhodes-analysis
         assert(played.length >= 3 && played.every((n) => n >= 52));
         assert(played.every((n) => requested.some((m) => (m - n) % 12 === 0)), 'R&B repair retains chord tones');
         assert(requested.map((n) => n - shift).filter((n) => n >= 52).every((n) => played.includes(n)), 'retain upper voices after whole-chord transposition');
+      } else if (this.playbackStyle === 'jazzfunk') {
+        assert(played.every((n) => requested.some((m) => m >= n && (m - n) % 12 === 0)), 'funk folds high voices by octave only');
+        assert(requested.filter((n) => n >= 48 && n <= 68).every((n) => played.includes(n)), 'funk keeps its written low and inner voices');
       } else assert(played.every((n) => requested.includes(n + shift)), 'one octave shift shared by every chord voice');
     }
     return true;
@@ -240,11 +287,12 @@ for (const id of Object.keys(STYLES)) {
     assert.equal(sets.includes('snare'), ['drill', 'dnb'].includes(id), `${id}/${seed} snare-only sample set`);
     assert.equal(sets.includes('harp'), g.pattern.hook?.v === 'harpplk', `${id}/${seed} recorded harp hook`);
     assert.equal(sets.includes('ob'), g.pattern.hook?.v === 'oboe', `${id}/${seed} recorded oboe hook`);
-    assert.equal(sets.includes('fl'), g.pattern.hook?.v === 'airflute', `${id}/${seed} recorded flute hook`);
+    assert.equal(sets.includes('fl'), g.pattern.hook?.v === 'airflute' && !g.pattern.jazz, `${id}/${seed} legacy flute hook`);
     assert.equal(sets.includes(band), !!band, `${id}/${seed} stab band`);
     assert.equal(sets.includes('pianosoft'), band === 'piano', `${id}/${seed} soft piano layer`);
-    // Country's Telecaster lead loads the guitar whatever plays the chords.
-    assert.equal(sets.includes('gtrsoft'), band === 'gtr' || id === 'country', `${id}/${seed} soft guitar layer`);
+    assert.equal(sets.includes('gtrsoft'), band === 'gtr' || id === 'country', `${id}/${seed} soft guitar layer and Country fallback`);
+    // Country's Telecaster lead and harmonica load whatever plays the chords.
+    assert.equal(sets.includes('tele') && sets.includes('hca'), id === 'country', `${id}/${seed} country lead`);
   }
 }
 
@@ -263,55 +311,51 @@ globalThis.fetch = async (url) => {
 globalThis.OfflineAudioContext = class { decodeAudioData(b) { return Promise.resolve({ length: b.byteLength }); } };
 
 const rec = (lock, name) => Engine.prototype.rec.call({ recLock: lock }, name);
+{
+  const local = { recLock: new Map() };
+  for (const name of ['jhm1', 'jhm3']) assert.equal(Engine.prototype.rec.call(local, name), null);
+  await loadSets(['jhm1', 'jhm3']);
+  for (const name of ['jhm1', 'jhm3']) assert.ok(Engine.prototype.rec.call(local, name), 'a selected Harmon bank retries its cold miss after decoding during local playback');
+}
+{
+  const local = { recLock: new Map() }, room = { recLock: new Map(), roomRecordings: true };
+  assert.equal(Engine.prototype.rec.call(local, 'timproll'), null);
+  assert.equal(Engine.prototype.rec.call(room, 'timproll'), null);
+  await loadBand('timproll');
+  assert.equal(Engine.prototype.rec.call(local, 'timproll'), null, 'ordinary playback retains its initial fallback');
+  assert.ok(Engine.prototype.rec.call(room, 'timproll'), 'a live listener adopts the decoded bank without restarting the clock');
+}
 const feeds = (source, dest) => source === dest || dest.inputs.some((input) => feeds(source, input));
 {
-  const s = generate('lofihiphop', 1), state = { ...defaultState(), ...s, patterns: [s.pattern], artist: { style: 'lofihiphop' } };
-  const ctx = new FakeContext(2, 48000, 48000), hits = [];
-  const e = { state, ctx, step: 0, playbackStyle: 'lofihiphop', rec: () => null, gain: Engine.prototype.gain,
-    startSource: Engine.prototype.startSource, filter: Engine.prototype.filter, playBuf: (...a) => hits.push(a) };
-  assert.equal(Engine.prototype.rhodesKeys.call(e, 1, .5, [0], 60, state.params.stab, ctx.destination), false, 'cold set falls through, never recurses');
-  const audioBuffer = globalThis.AudioBuffer;
-  globalThis.AudioBuffer = AudioBuffer;
-  const funkState = freshSong('jazzfunk', 42), funk = new Engine(new FakeContext(2, 48000, 48000), funkState, { realtime: false });
-  const fmOutput = funk.out.gain.value;
-  funk.recLock = new Map();
-  funk.applyOutputTrim(true);
-  assert.equal(funk.out.gain.value, fmOutput, 'unloaded Jazz-Funk keeps the FM master level');
-  assert.equal(funk.recLock.has('rhodes'), false, 'reading output trim does not lock a not-yet-played part');
-  await loadBand('rhodes');
-  const recordedOutput = fmOutput * 10 ** (0.5 / 20);
-  funk.playBuf = () => {};
-  assert.equal(funk.rhodesKeys(2, .5, [0, 4, 7], 60, funkState.params.stab, funk.ctx.destination), true);
-  assert(Math.abs(funk.out.gain.at(2) - recordedOutput) < 1e-12, 'a recording ready at its first note gets the scheduled master makeup');
-  assert.equal(funk.recLock.get('rhodes'), true);
-  funk.recLock = new Map([['rhodes', false]]);
-  funk.applyOutputTrim(true);
-  assert.equal(funk.out.gain.value, fmOutput, 'a locked FM song stays at main level after recordings load');
-  assert.equal(funk.rhodesKeys(3, .5, [0, 4, 7], 60, funkState.params.stab, funk.ctx.destination), false);
-  funk.recLock = new Map();
-  funkState.params.stab.rhodesFM = true;
-  funk.applyOutputTrim(true);
-  assert.equal(funk.out.gain.value, fmOutput, 'explicit FM playback does not get recorded makeup');
-  delete funkState.params.stab.rhodesFM;
-  funk.applyOutputTrim(true);
-  assert(Math.abs(funk.out.gain.value - recordedOutput) < 1e-12);
-  funk.playingPattern = {};
-  funk.applyOutputTrim(true);
-  assert.equal(funk.out.gain.value, .78, 'leaving the Jazz-Funk pattern removes its recorded makeup');
-  for (const style of ['neosoul', 'rnb', 'lofihiphop', 'trap']) {
-    const other = new Engine(new FakeContext(2, 48000, 48000), freshSong(style, 42), { realtime: false });
-    const output = other.out.gain.value;
-    other.recLock = new Map([['rhodes', false]]); other.applyOutputTrim(true);
-    assert.equal(other.out.gain.value, output, `${style} master level is independent of Rhodes availability`);
+  const state = { ...defaultState(), ...generate('jazzfunk', 1) }, ctx = new FakeContext(2, 48000, 48000);
+  const e = { state, ctx, playbackStyle: 'jazzfunk', playingPattern: state.pattern,
+    outputGain: ctx.createGain(), peakDry: ctx.createGain(), peakWet: ctx.createGain(), limTrim: ctx.createGain(), rec: () => { throw new Error('master gain must not inspect recordings'); },
+    setTo: (param, value) => { param.value = value; } };
+  const expected = .78 * 10 ** (-.15 / 20);
+  for (const ready of [undefined, false, true]) for (const fm of [false, true]) {
+    e.recLock = ready == null ? new Map() : new Map([['rhodes', ready]]);
+    state.params.stab.rhodesFM = fm;
+    Engine.prototype.applyOutputTrim.call(e, true);
+    assert(Math.abs(e.outputGain.gain.value - expected) < 1e-12, 'Jazz-Funk makeup is identical for recorded, FM and unloaded routes');
+    Engine.prototype.applyOutputTrim.call(e, false, 2);
+    assert.deepEqual(e.outputGain.gain.events.at(-1), { k: 's', t: 2, v: expected }, 'scheduled trims retain the route-independent gain');
   }
-  globalThis.AudioBuffer = audioBuffer;
+}
+{
+  const s = generate('lofihiphop', 1), state = { ...defaultState(), ...s, patterns: [s.pattern], artist: { style: 'lofihiphop' } };
+  const ctx = new FakeContext(2, 48000, 48000), hits = [], envelopes = [];
+  const e = { state, ctx, step: 0, playbackStyle: 'lofihiphop', rec: () => null, gain: Engine.prototype.gain,
+    startSource: Engine.prototype.startSource, filter: Engine.prototype.filter,
+    playBuf: (...a) => { const g = ctx.createGain(); hits.push(a); envelopes.push(g.gain); return { g, stop: a[1] + Math.min(a[5] + .4, a[0].duration / a[4] + .01) }; } };
+  assert.equal(Engine.prototype.rhodesKeys.call(e, 1, .5, [0], 60, state.params.stab, ctx.destination), false, 'cold set falls through, never recurses');
+  await loadBand('rhodes');
   for (const [i, [center]] of liveSet('rhodes').entries()) {
     const midi = BAND.rhodes[i];
     assert.equal(center, midi + rhodesTune[midi] / 100, 'every shipped sample loads with its measured tuning');
   }
   e.rec = () => BAND.rhodes.map((n) => [n, { duration: 9 }]);
   const chord = (v, style = 'lofihiphop') => {
-    e.playbackStyle = style; hits.length = 0;
+    e.playbackStyle = style; hits.length = 0; envelopes.length = 0;
     Engine.prototype.rhodesKeys.call(e, 1, v, [0, 4, 7], 60, state.params.stab, ctx.destination);
     return [...hits];
   };
@@ -322,13 +366,63 @@ const feeds = (source, dest) => source === dest || dest.inputs.some((input) => f
   assert.equal(hard[0][6].release, .03, 'damper decays 40 dB in 138 ms');
   assert(hard.every((a) => a[5] > 1), 'natural held sustain, not a guitar chop');
   assert.notEqual(hard[0][3], ctx.destination, 'suitcase stereo motion');
-  const funkOut = chord(.8, 'jazzfunk')[0][3];
+  const funkHits = chord(.8, 'jazzfunk'), funkOut = funkHits[0][3];
   assert.equal(funkOut.type, 'lowshelf');
-  assert.equal(funkOut.frequency.value, 300); assert.equal(funkOut.gain.value, -19);
+  assert.equal(funkOut.frequency.value, 300); assert.equal(funkOut.gain.value, -15);
+  const lowBody = ctx.destination.inputs.at(-1), bark = lowBody.inputs[0], mid = bark.inputs[0], funkBody = mid.inputs[0];
+  assert.equal(funkBody.type, 'peaking'); assert.equal(funkBody.frequency.value, 250);
+  assert.equal(funkBody.Q.value, 1.5); assert.equal(funkBody.gain.value, -8);
+  for (const [filter, hz, q, db] of [[mid, 400, 2.2, -16], [bark, 800, .8, -8], [lowBody, 250, 5, 6]]) {
+    assert.equal(filter.type, 'peaking'); assert.equal(filter.frequency.value, hz);
+    assert.equal(filter.Q.value, q); assert.equal(filter.gain.value, db);
+  }
+  assert(funkHits.every((a) => a[6].release === .012 && a[5] === Math.max(.08, state.params.stab.decay * .5) * 2 ** ((state.params.stab.env - .12) * 3)), 'funk comp halves its hold and uses a 12 ms damper');
+  assert(Math.abs(funkHits[0][2] - .8 * 1.2 * 10 ** (15 / 20) / Math.sqrt(3)) < 1e-12, 'funk source compensation remains on the comp voice');
+  for (const [i, hit] of funkHits.entries()) {
+    const [, at, level, , , hold, fx] = hit;
+    assert.equal(fx.fade, .01); assert.equal(fx.attackGain, .6);
+    assert.deepEqual(envelopes[i].events, [
+      { k: 'l', t: at + .01, v: level * .6 },
+      { k: 'l', t: at + Math.max(.01, hold * .25), v: level * .6 },
+      { k: 'l', t: at + hold * .5, v: level },
+      { k: 'l', t: at + hold, v: level * .8 },
+      { k: 'g', t: at + hold, v: 0, tc: .012 },
+    ], 'comp body taper leaves its hold and damper unchanged');
+  }
   assert(feeds(funkOut, ctx.destination), 'Jazz-Funk comp has a dry low shelf, not a bus effect');
+  e.playbackStyle = 'jazzfunk'; hits.length = 0;
+  assert.equal(Engine.prototype.rhodesKeys.call(e, 1, .8, [], 60, state.params.stab, ctx.destination), true);
+  assert.equal(Engine.prototype.rhodesKeys.call(e, 1, .8, [NaN], 60, state.params.stab, ctx.destination), true);
+  assert.equal(hits.length, 0, 'empty and invalid funk chords schedule no fragments');
+  Engine.prototype.rhodesKeys.call(e, 1, .8, [0], 60, { ...state.params.stab, rhodesLine: true }, ctx.destination);
+  assert.equal(hits[0][6].release, .03, 'funk single lines retain their damper');
+  assert.equal(hits[0][6].fade, .001); assert.equal(hits[0][6].attackGain, undefined);
+  assert.equal(hits[0][3], ctx.destination, 'funk single lines bypass comp EQ');
   e.playbackStyle = 'rnb'; hits.length = 0;
   assert.equal(Engine.prototype.rhodesKeys.call(e, 1, .8, [0, 4], 60, state.params.stab, ctx.destination), false, 'fall through only when octave repair cannot make three voices');
   assert.equal(hits.length, 0, 'FM fallback schedules no recorded fragments');
+  e.playbackStyle = 'jazzfunk';
+  const longHits = [], playBuf = e.playBuf;
+  e.playBuf = (...args) => { const hit = Engine.prototype.playBuf.apply(e, args); longHits.push({ ...hit, at: args[1], level: args[2] }); return hit; };
+  Engine.prototype.rhodesKeys.call(e, 1, .8, [0], 60, { ...state.params.stab, rhodesHold: .4, env: .12 }, ctx.destination);
+  const { g, at, level } = longHits[0];
+  assert.deepEqual(g.gain.events.map(event => event.k), ['s', 'l', 'l', 'l', 'l', 'g'], 'long comp has no gain step after the attack');
+  for (const offset of [.01, .06, .1]) assert(Math.abs(g.gain.at(at + offset) / level - .6) < 1e-12, 'comp stays at its attack level through the first quarter');
+  assert(Math.abs(g.gain.at(at + .2) / level - 1) < 1e-12, 'comp swells continuously to full level');
+  assert(Math.abs(g.gain.at(at + .4) / level - .8) < 1e-12, 'comp tapers before its damper');
+  for (const duration of [.24, .08, .05]) {
+    longHits.length = 0;
+    e.rec = () => [[60, { duration }]];
+    Engine.prototype.rhodesKeys.call(e, 1, .8, [0], 64, { ...state.params.stab, rhodesHold: .4, env: .12 }, ctx.destination);
+    const hit = longHits[0], naturalEnd = hit.at + duration / hit.s.playbackRate.value;
+    assert(hit.s.playbackRate.value > 1, 'short recording is pitched up');
+    assert(hit.g.gain.at(naturalEnd) / hit.level <= .01 + 1e-12, 'comp is at least 40 dB down before the recording runs out');
+    assert(hit.g.gain.at(hit.stop) / hit.level <= .01 + 1e-12, 'comp is damped before its scheduled source stop');
+    assert(hit.g.gain.events.every(event => event.t < hit.stop), 'no envelope event extends past source stop');
+    assert(hit.g.gain.events.filter(event => event.k === 's').every(event => event.t === hit.at), 'short comp has no post-attack gain steps');
+  }
+  e.rec = () => BAND.rhodes.map((n) => [n, { duration: 9 }]);
+  e.playBuf = playBuf;
   assert.equal(chord(.8, 'rnb').length, 3, 'a fitting R&B chord retains three recorded voices');
   const rnbShelf = ctx.destination.inputs.at(-1);
   for (const shelf of [rnbShelf, rnbShelf.inputs[0]]) {
@@ -423,7 +517,7 @@ const feeds = (source, dest) => source === dest || dest.inputs.some((input) => f
     const audio = Object.assign(Object.create(Engine.prototype), {
       state: saved, ctx, playingPattern: pattern, harm: null,
       ch: { stab: { input: hookOut } }, hookBus: hookOut,
-      rec: () => [[60, {}]], bodyFor: (out) => out, slapFor: (out) => out,
+      rec: () => [[60, {}]], bodyFor: (out) => out, slapFor: (out) => out, teleFor: (out) => out,
       recordedNote: (_set, t, _v, m, dur, _out, _tone, kind) => actual.push({ t, m, dur, kind }),
     });
     for (const role of ['fiddle', 'twang']) for (const voice of ['vocal', 'chop']) {
@@ -436,12 +530,23 @@ const feeds = (source, dest) => source === dest || dest.inputs.some((input) => f
       midi.hook(3, 0.6, 0, 0.5, voice, 1);
       const track = role === 'fiddle' ? 'fiddle' : 'hook';
       assert.equal(actual.length, 1);
-      assert.equal(actual[0].kind, role);
-      assert.equal(actual[0].m, 72, 'saved Country keeps its recorded register, not the UKG vowel octave');
-      assert.deepEqual(midi.notes[track].map(({ t, m, dur }) => ({ t, m, dur })), actual.map(({ t, m, dur }) => ({ t, m, dur })), `UKG replay of Country ${role}/${voice} exports the audio notes`);
+      // The twang lead plays on the Telecaster, an octave under the written line, a hair behind the beat.
+      assert.equal(actual[0].kind, role === 'twang' ? 'tele' : role);
+      assert.equal(actual[0].m, role === 'twang' ? 60 : 72, 'saved Country keeps its recorded register, not the UKG vowel octave');
+      const notes = (list) => list.map(({ t, m, dur }) => ({ t: Math.round(t * 20) / 20, m, dur }));
+      assert.deepEqual(notes(midi.notes[track]), notes(actual), `UKG replay of Country ${role}/${voice} exports the audio notes`);
       if (role === 'fiddle') assert.equal(midi.notes.hook, undefined);
       else assert.equal(midi.hookVoice, 'twang');
     }
+    // The harmonica answer folds up above the harp's low C, with no Telecaster double-stop.
+    pattern.roots = { style: 'country', hook: 'twang' };
+    actual.length = 0;
+    const harpMidi = new Recorder(saved); harpMidi.playingPattern = pattern;
+    audio.hook(3, 0.6, 0, 0.5, 'vocal', 1, true, 1, false, { harp: 1 });
+    harpMidi.hook(3, 0.6, 0, 0.5, 'vocal', 1, true, 1, false, { harp: 1 });
+    assert.deepEqual(actual.map(({ kind, m }) => [kind, m]), [['hca', 60]], 'the harmonica sounds an octave under the line, above its low C');
+    const round = (list) => list.map(({ t, m, dur }) => ({ t: Math.round(t * 20) / 20, m, dur }));
+    assert.deepEqual(round(harpMidi.notes.hook), round(actual), 'the harmonica exports the notes it plays');
   }
   const take = new AudioBuffer(1, 24000, 48000);
   take.getChannelData(0).forEach((_, i, a) => { a[i] = Math.sin(i * 2 * Math.PI * 174.614 / 48000); });

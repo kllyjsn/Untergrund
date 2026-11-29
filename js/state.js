@@ -169,7 +169,7 @@ const HOOK_STYLE = {
 };
 // 'chop' sings the hook with the user's own recorded voice (js/voice.js); a song without one plays 'vocal'.
 const TECHNO_HOOK = { hypnotic: 'softresonator', industrial: 'metalstrike', acid: 'acidlead', peak: 'ravestack', electro: 'robotformant' };
-export const HOOK_VOICES = [...new Set(['pulse', 'analog', 'warm', 'vocal', 'reed', 'mallet', 'sq', 'saw', 'pluck', 'flute', 'bell', 'chop', 'softmallet', 'harpplk', 'oboe', 'airflute', 'tpt', 'marimba', ...Object.values(TECHNO_HOOK), ...HIPHOP_STYLES.map((id) => HIPHOP[id].hook)])];
+export const HOOK_VOICES = [...new Set(['pulse', 'analog', 'warm', 'vocal', 'reed', 'mallet', 'sq', 'saw', 'pluck', 'flute', 'bell', 'chop', 'softmallet', 'harpplk', 'oboe', 'airflute', 'tpt', ...Object.values(TECHNO_HOOK), ...HIPHOP_STYLES.map((id) => HIPHOP[id].hook), 'harmon', 'marimba'])];
 
 // Every genre has several plausible ensembles. The seed chooses a player,
 // register and articulation while the genre keeps its drum, harmony and room identity.
@@ -213,7 +213,7 @@ export const INSTRUMENTS = {
   rnb: [[7, 5, 1, 1.6, 0.2], [1, 5, 1, 1.5, 0.25], [13, 5, 1, 0.8, 0.6], [1, 1, 1, 1.4, 0.25]],
   rock: [[11, 5, 0, 0.35, 0.6], [11, 5, 1, 0.5, 0.7], [11, 1, 0, 0.6, 0.65], [11, 1, 1, 0.45, 0.75]],
   folk: [[12, 1, 0, 1.6, 0.3], [12, 5, 0, 1.4, 0.35], [7, 1, 0, 1.8, 0.2], [14, 1, 1, 1.2, 0.45]],
-  country: [[12, 5, 1, 0.8, 0.5], [15, 5, 1, 0.7, 0.7], [14, 1, 1, 0.9, 0.45], [7, 5, 1, 0.8, 0.5]],
+  country: [[12, 5, 1, 0.8, 0.5], [15, 5, 1, 0.7, 0.7], [14, 1, 1, 0.9, 0.45], [12, 5, 0, 0.85, 0.5]],
 };
 
 // A 2-bar call and answer: same rhythm both bars, the answer bends its ending (resolve or leave open).
@@ -290,7 +290,7 @@ export function generate(style, seed = Date.now(), scaleName = 'minor', { feel =
 
 function generatePattern(style, seed, scaleName, starter, feel = null, keepScale = false) {
   const r = rng(seed);
-  const F = !FORMS[style] && style !== 'repertoire' && style !== 'bossa' && isFeel(feel) ? FEELS[feel] : null;
+  const F = !FORMS[style] && style !== 'repertoire' && style !== 'bossa' && style !== 'jazzfunk' && isFeel(feel) ? FEELS[feel] : null;
   const mode = F && !keepScale && feelMode(style, feel, scaleName);
   if (mode) scaleName = mode;
   const musicalScale = SCALES[MAJOR_STYLES.has(style) && scaleName === 'minor' ? 'major' : scaleName]?.notes || SCALES.minor.notes;
@@ -1392,9 +1392,28 @@ function drillVerses(pats, { chain, sections }, keep) {
   }
 }
 
+function neoSoulOpening(patterns, chain, keep) {
+  const opening = chain.match(/^A+D/);
+  if (!opening) return;
+  const end = opening[0].length - 1;
+  const [intro, , verse, fill] = patterns;
+  const comp = verse.steps.stab;
+  const backbeat = pad16([0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1]);
+  const edit = (base, bar, steps, extra = {}) => {
+    const p = patternAt(base, bar);
+    setTake(base, bar, { ...p, ...extra, steps: { ...p.steps, ...Object.fromEntries(
+      Object.entries(steps).filter(([id]) => !keep.includes(id)).map(([id, row]) => [id, clone(row)]),
+    ) } }, { grid: true });
+  };
+  for (let bar = 0; bar < end; bar++) edit(intro, bar, { stab: comp, snare: backbeat });
+  const pickup = [...backbeat];
+  pickup[15] = 1;
+  edit(fill, end, { ...intro.steps, stab: comp, snare: pickup }, { hm: fill.hook?.h ? fill.hm : 0, prog: intro.prog });
+}
+
 // The form written into a fresh arrangement: chain plus the takes that develop each repeat.
 // `feel` is the feeling the listener asked for; without one the seed picks a feeling that fits the genre.
-export function applySongPlan(s, style, seed, length = 'song', feel = null) {
+export function applySongPlan(s, style, seed, length = 'song', feel = null, { soulOpening = true } = {}) {
   const plan = songPlan(style, seed, length, s.bpm || midBpm(style));
   s.chain = plan.chain;
   // Scores carry their own expression; every other GENERATE song gets a feeling from its seed.
@@ -1411,6 +1430,7 @@ export function applySongPlan(s, style, seed, length = 'song', feel = null) {
   }
   const keep = Object.keys(s.locks || {}).filter((t) => s.locks[t]);
   developSong(s.patterns, plan.sections, { keep, chorusBuilds: style === 'deephouse' });
+  if (style === 'neosoul' && soulOpening) neoSoulOpening(s.patterns, plan.chain, keep);
   if (style === 'hardtechno') {
     for (const i of [4, 5]) for (const id of TRACK_IDS) if (!keep.includes(id)) s.patterns[i].steps[id] = clone(s.patterns[6].steps[id]);
     for (const run of plan.chain.matchAll(/([A-H])\1*/g)) {
@@ -1436,7 +1456,7 @@ export function applySongPlan(s, style, seed, length = 'song', feel = null) {
 export const songScale = (s) => (s.feel === 'dark' && s.scale === 'phrygian' ? 'minor' : s.scale);
 // GENERATE's song for a style and seed, written on top of `base` (its mix, artist and mutes carry over).
 // `bpm`/`swing` keep a tempo the song already plays at; a score always sets its own.
-export function freshSong(style, seed, { base = defaultState(), scale = null, length = 'song', bpm = null, swing = null, feel = null } = {}) {
+export function freshSong(style, seed, { base = defaultState(), scale = null, length = 'song', bpm = null, swing = null, feel = null, soulOpening = true } = {}) {
   const s = clone(base);
   s.scale = scale || (style === 'euphoric' || MAJOR_STYLES.has(style) ? 'major' : songScale(s));
   if (isJazz(style) && !scale) s.scale = style === 'modal' || style === 'jazzfunk' ? 'dorian' : 'major';
@@ -1448,7 +1468,7 @@ export function freshSong(style, seed, { base = defaultState(), scale = null, le
   s.chainOn = true;
   s.ending = true;
   s.current = 0;
-  applySongPlan(s, style, seed, length, feel);
+  applySongPlan(s, style, seed, length, feel, { soulOpening });
   return s;
 }
 
@@ -1471,7 +1491,9 @@ export function refreshSong(s) {
   // An untouched song has no mix of its own: mutes and solos saved with it were carried over from an earlier song.
   const off = () => Object.fromEntries(TRACK_IDS.map((t) => [t, false]));
   const base = { ...s, locks: off(), mutes: off(), solos: off() };
-  const out = freshSong(style, seed, { base, scale: s.scale, length: lengthOf(s), bpm: s.bpm, swing: s.swing, feel: s.feel });
+  // Only Neo soul songs already saved with the opening take get it when replayed.
+  const soulOpening = style === 'neosoul' && s.patterns[0]?.at?.some((take) => take.b[0] === 0 && take.steps?.stab?.some(Boolean)) === true;
+  const out = freshSong(style, seed, { base, scale: s.scale, length: lengthOf(s), bpm: s.bpm, swing: s.swing, feel: s.feel, soulOpening });
   if (composer) for (const p of out.patterns) if (p.score?.form) p.score.composer = composer;
   if (out.chain !== s.chain) delete out.labels;
   out.fresh = 1;
@@ -1519,11 +1541,13 @@ const KEY = 'untergrund.v1';
 export function save(state) {
   try { localStorage.setItem(KEY, JSON.stringify(state)); } catch {}
 }
-export function load() {
+export function load(withLibrary = false) {
   try {
     const raw = localStorage.getItem(KEY);
     if (!raw) return null;
-    return sanitize(JSON.parse(raw));
+    const saved = JSON.parse(raw);
+    const state = sanitize(saved);
+    return withLibrary ? { state, libraryRef: saved.libraryRef } : state;
   } catch { return null; }
 }
 

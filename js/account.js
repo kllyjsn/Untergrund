@@ -3,13 +3,28 @@
 import { h } from './ui.js';
 import * as sc from './soundcloud.js';
 import { fetchTrack } from './crate.js';
+import { STYLES } from './state.js';
 
 const API = '/api/account';
-const OFF = { enabled: false, account: null, following: [] };
+const SIGN_OUT_KEY = 'untergrund.account.signed-out';
+const OFF = { enabled: false, account: null, following: [], unavailable: false };
+const UNAVAILABLE = { ...OFF, unavailable: true };
 let cache = null, pending = null;
 const listeners = new Set();
 export const onAccount = (fn) => { listeners.add(fn); return () => listeners.delete(fn); };
 const set = (patch) => { cache = { ...(cache || OFF), ...patch }; listeners.forEach((fn) => fn(cache)); return cache; };
+const clearAccount = () => {
+  pending = null;
+  set({ account: null, following: [], unavailable: false });
+};
+const finishSignOut = () => {
+  sc.disconnect();
+  clearAccount();
+  try { localStorage.setItem(SIGN_OUT_KEY, `${Date.now()}-${Math.random()}`); } catch {}
+};
+globalThis.addEventListener?.('storage', (event) => {
+  if (event.key === SIGN_OUT_KEY && event.newValue) clearAccount();
+});
 
 async function call(method, body, query = '') {
   const res = await fetch(API + query, { method, credentials: 'same-origin', ...(body && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }) });
@@ -17,8 +32,14 @@ async function call(method, body, query = '') {
 }
 
 export async function getAccount(force = false) {
-  if (cache && !force) return cache;
-  pending ||= call('GET').then((r) => set(r.ok ? r.json : OFF), () => set(OFF)).finally(() => { pending = null; });
+  if (cache && !force && !cache.unavailable) return cache;
+  if (!pending) {
+    const read = call('GET').then((r) => r.ok ? { ...r.json, unavailable: false } :
+      r.status === 503 && r.json.enabled === false ? OFF : UNAVAILABLE, () => UNAVAILABLE)
+      .then((result) => pending === read ? set(result) : cache || OFF)
+      .finally(() => { if (pending === read) pending = null; });
+    pending = read;
+  }
   return pending;
 }
 
@@ -26,8 +47,7 @@ export async function accountAction(action, fields = {}) {
   const r = await call('POST', { action, ...fields });
   if (!r.ok) throw new Error(r.json.error || 'unavailable');
   if (action === 'signout') {
-    sc.disconnect();
-    set({ account: null, following: [] });
+    finishSignOut();
   } else if (r.json.account) {
     set({ account: r.json.account, ...(action === 'preferences' ? {} : { following: [] }) });
     if (action !== 'preferences') getAccount(true);
@@ -87,8 +107,7 @@ export async function signInWithSoundCloud() {
 
 export async function signOut() {
   await call('POST', { action: 'signout' }).catch(() => {});
-  sc.disconnect();
-  set({ account: null, following: [] });
+  finishSignOut();
 }
 
 // The signed-in artist's published tracks (from their public page), or [] without a claimed link.
@@ -160,6 +179,10 @@ export function accountPanel({ getProfile, toast }) {
     el.replaceChildren(h('div', { class: 'acct-label acct-heading' }, 'YOUR LINK', h('a', { href: '/pricing' }, 'PLANS')));
     if (!a.enabled) return el.append(h('p', { class: 'acct-dim' }, 'Artist pages go live once public storage is connected. Your music stays saved in this browser.'));
     const acct = a.account;
+    const signedIn = acct && !acct.anon;
+    const signedInFooter = () => h('div', { class: 'acct-foot' },
+      h('span', { class: 'acct-dim' }, acct.providers.includes('soundcloud') ? 'Signed in with SoundCloud.' : 'Signed in.'),
+      h('button', { class: 'btn ghost acct-out', onclick: async () => { await signOut(); toast('Signed out'); render(); } }, 'SIGN OUT'));
     const scBtn = (label) => cfg.enabled ? h('button', { class: 'btn sc acct-sc', onclick: async (e) => {
       const b = e.currentTarget; b.disabled = true; b.textContent = 'CONNECTING…';
       try { const who = await signInWithSoundCloud(); toast(who.handle ? `Signed in as @${who.handle}` : 'Signed in with SoundCloud'); render(); }
@@ -173,11 +196,21 @@ export function accountPanel({ getProfile, toast }) {
           h('div', { class: 'acct-btns' },
             h('a', { class: 'btn', href: `/a/${acct.handle}`, target: '_blank', rel: 'noopener' }, 'VIEW PAGE'),
             h('button', { class: 'btn ghost', onclick: () => copy(pageUrl(acct.handle)) }, 'COPY LINK'))),
-        acct.anon
-          ? h('div', { class: 'acct-foot' }, h('span', { class: 'acct-dim' }, 'Saved to this browser. Sign in to keep it on every device.'), scBtn('SIGN IN WITH SOUNDCLOUD'))
-          : h('div', { class: 'acct-foot' }, h('span', { class: 'acct-dim' }, `Signed in with ${acct.providers.includes('soundcloud') ? 'SoundCloud' : 'your account'}.`),
-            h('button', { class: 'btn ghost acct-out', onclick: async () => { await signOut(); toast('Signed out'); render(); } }, 'SIGN OUT')));
+        signedIn ? signedInFooter()
+          : h('div', { class: 'acct-foot' }, h('span', { class: 'acct-dim' }, 'Saved to this browser. Sign in to keep it on every device.'), scBtn('SIGN IN WITH SOUNDCLOUD')));
       return;
+    }
+    if (signedIn) {
+      const { displayName, defaultGenre, favoriteGenres = [] } = acct.listener || {};
+      const favorites = favoriteGenres.map((id) => STYLES[id]?.name).filter(Boolean);
+      el.replaceChildren(h('div', { class: 'acct-label acct-heading' }, 'YOUR ACCOUNT', h('a', { href: '/pricing' }, 'PLANS')));
+      el.append(h('dl', { class: 'acct-details' },
+        h('dt', {}, 'Profile'), h('dd', {}, displayName || acct.name || 'No display name'),
+        h('dt', {}, 'Email'), h('dd', {}, acct.email || 'No email on this account'),
+        h('dt', {}, 'Preferences'), h('dd', {}, [
+          STYLES[defaultGenre]?.name && `Default genre: ${STYLES[defaultGenre].name}`,
+          favorites.length && `Favorites: ${favorites.join(', ')}`,
+        ].filter(Boolean).join(' · ') || 'No listening preferences set')), signedInFooter());
     }
     const prof = getProfile();
     const input = h('input', { class: 'inp acct-input', maxlength: 24, placeholder: 'yourname', autocapitalize: 'off', autocomplete: 'off', spellcheck: 'false',
@@ -206,8 +239,10 @@ export function accountPanel({ getProfile, toast }) {
     el.append(
       h('p', { class: 'acct-copy' }, 'Claim a free link. Every song you publish gets its own page that plays instantly.'),
       h('div', { class: 'acct-claim' }, h('span', { class: 'acct-prefix' }, `${location.host.replace(/^www\./, '')}/a/`), input, go),
-      hint,
-      cfg.enabled ? h('div', { class: 'acct-foot' }, h('span', { class: 'acct-dim' }, 'Have SoundCloud? Use it to sign in on any device.'), scBtn('SIGN IN WITH SOUNDCLOUD')) : null);
+      hint);
+    if (!signedIn && cfg.enabled) {
+      el.append(h('div', { class: 'acct-foot' }, h('span', { class: 'acct-dim' }, 'Have SoundCloud? Use it to sign in on any device.'), scBtn('SIGN IN WITH SOUNDCLOUD')));
+    }
     if (input.value) check();
   }
   render();

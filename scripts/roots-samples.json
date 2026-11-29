@@ -202,12 +202,12 @@
     "source": "https://raw.githubusercontent.com/sgossner/VSCO-2-CE/440300901dfe9275fd84e0b7763af1f8443ae62e/Strings/Solo%20Violin/Arco%20Vib/LLVln_ArcoVib_E5_f.wav",
     "source_sha256": "5c278e263fd59650190fc58294945cd291906eb1abd8293f728a96a878d1d478",
     "cents_before": 4.2269130319871335,
-    "cents_after": 0.030105581494024154,
+    "cents_after": 0.030158106521270007,
     "leading_trim_seconds": 0,
     "gain_db": 7.750939523035759,
     "seconds": 3.0,
-    "bytes": 190962,
-    "sha256": "20ffc55c0655112ccf3b5f8699bf3c8323a5f974a06edae881df2be66cc6d5cc"
+    "bytes": 190245,
+    "sha256": "191bb12080db7be2ab2b8247b15da95d0ed3d1829d42b9b64c2e4f27338af1fd"
   },
   {
     "file": "fiddle_55.flac",

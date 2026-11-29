@@ -125,6 +125,10 @@ for (const opts of [{ dnt: '1' }, { webdriver: true }]) {
   const seen = [];
   const off = onTrack((n, p) => seen.push([n, p.kind]));
   assert.ok(a.signal('start', { v: 1, lis: 'abcdef1234', fp: 'abcdefg1234567', style: 'acid', seed: 7, pt: 'p'.repeat(200), sec: 's'.repeat(60), obj: { x: 1 } }));
+  const gen = { bpm: 130, key: 0, scale: 'minor', swing: 0.06 };
+  a.signal('start', { gen: { ...gen, extra: 'free text' } });
+  a.signal('start', { gen: 'free text' });
+  a.signal('skip', { gen });
   a.flush(false); await tick();
   const e = sent[0].body.events[0];
   assert.equal(e.n, 'listen');
@@ -134,6 +138,8 @@ for (const opts of [{ dnt: '1' }, { webdriver: true }]) {
   assert.equal(e.l.pt.length, 120);
   assert.equal(e.l.sec.length, 40);
   assert.equal(e.l.obj, undefined);
+  assert.equal(e.l.gen, undefined);
+  assert.deepEqual(sent[0].body.events.slice(1).map(({ l }) => l.gen), [gen, undefined, undefined], 'only allowlisted generation settings go on starts');
   assert.equal(e.l.co, 'd0', 'cohort: how long this device has listened');
   assert.equal(e.l.dev, 'desktop', 'device class, coarse');
   assert.equal(typeof e.t, 'number');
