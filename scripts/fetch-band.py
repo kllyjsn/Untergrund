@@ -96,9 +96,9 @@ KIT = {
     'hh_open_2': (['oh/hh/oh_hh_open_vl3_rr2.flac'], 1.2),
 }
 
-# A3's 13th (2.86 kHz) and 11th (2.42 kHz) harmonics sit on the guitar's body ring and stand 9-19 dB over their
-# neighbours in every take; a narrow notch per partial and take brings them back to the level of the other partials.
-A3_NOTCH = {'agtr': ((13 * 220.0, -24.0), (2424.0, -13.0)), 'agtrb': ((13 * 220.0, -16.0), (2424.0, -8.0))}
+# A3's 13th (2.86 kHz), 11th (2.42 kHz) and 15th (3.32 kHz) harmonics sit on the guitar's body ring and stand 6-19 dB
+# over their neighbours; a narrow notch per partial and take brings them back to the other partials.
+A3_NOTCH = {'agtr': ((13 * 220.0, -24.0), (2424.0, -13.0), (3316.0, -10.0)), 'agtrb': ((13 * 220.0, -21.0), (2424.0, -8.0), (3316.0, -18.0))}
 
 def notch(x, bands, width=20.0):
     # Zero-padded so the filter's ring can't wrap the attack onto the file's end, then faded out again like process().

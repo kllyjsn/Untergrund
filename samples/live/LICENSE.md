@@ -206,10 +206,10 @@ Extra kit takes (round robins and in-between velocity layers, CC0 1.0 from the s
 - Source: https://github.com/sfzinstruments/karoryfer.shinyguitar @ `57243cca85277dbcc120ce17c6178032f93c80f3`
 - License: CC0 1.0 Universal (`LICENSE` in that repo)
 - Fetched and processed by `scripts/fetch-band.py`. A3 (`agtr_57`, `agtrb_57`) also gets narrow notches (20 Hz wide)
-  on its 13th harmonic at 2.86 kHz (-24 dB on `agtr_57`, -16 dB on `agtrb_57`) and its 11th at 2.42 kHz (-13 dB and
-  -8 dB), which ring on the guitar's body resonance. The notches are zero-padded so nothing wraps onto the file's
-  end, then refaded over 80 ms; the rendered country guitar stem then holds both lines within 10 dB of its local
-  median, and both partials sit near their neighbouring harmonics.
+  on its 13th harmonic at 2.86 kHz (-24 dB on `agtr_57`, -21 dB on `agtrb_57`) and its 11th at 2.42 kHz (-13 dB and
+  -8 dB), and its 15th at 3.32 kHz (-10 dB and -18 dB), which ring on the guitar's body resonance. The notches are
+  zero-padded so nothing wraps onto the file's end, then refaded over 80 ms, and each notched partial sits near its
+  neighbouring harmonics.
 
 | File | Source sample under `Samples/` | Key center (MIDI) |
 | --- | --- | --- |
