@@ -2,6 +2,8 @@
 // half), keeps its genre's section roles, repeats with development, and never pads time with copied loops.
 // Principles and research basis: docs/long-form.md.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
 import './festival-build.mjs';
 import { STYLES, SONG_STYLES, songPlan, sanitize, freshSong, refreshSong } from '../js/state.js';
 import { Recorder } from '../js/midi.js';
@@ -26,6 +28,33 @@ const sig = (s, pos) => {
 };
 const spans = (S) => { let at = 0; return S.map(([k, n]) => { const x = { k, at, bars: n }; at += n; return x; }); };
 const hitsPerBar = (log, from, bars) => log.filter((L) => L.k === 'trigger' && L.step >= from * 16 && L.step < (from + bars) * 16).length / bars;
+
+{
+  const state = freshSong('neosoul', 960733779), pattern = state.patterns[0], ui = {};
+  const h = (tag, props, ...children) => ({ props, children, append(...items) { this.children.push(...items); } });
+  const main = readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
+  const ctx = { state, ui, h, STEPS: 16, pat: () => pattern, gridPosition: () => 0, gridSteps, editGridStep,
+    pushUndo() {}, auditionNote() {}, renderRoll() {}, renderRow() {}, renderPatterns() {}, persist() {}, reviseRoomHits() {} };
+  runInNewContext(['buildRoll', 'applyStep'].map(name => main.match(new RegExp(`function ${name}\\([\\s\\S]*?\\n}`))[0]).join('\n'), ctx);
+  ctx.buildRoll();
+  const click = (step, row) => ui.rollCols[step].children[row].props.onpointerdown({ preventDefault() {} });
+  const note = step => playSong(state).log.find(e => e.k === 'acid' && e.step === step)?.a[1];
+  assert.equal(note(2).n, 0);
+  click(2, 12 - 5);
+  assert.equal(note(2).n, 5, 'piano-roll pitch reaches the generated opening bass');
+  click(2, 25);
+  assert.equal(note(2).a, true);
+  click(2, 26);
+  assert.equal(note(2).s, true);
+  click(2, 12 - 5);
+  assert.equal(note(2), undefined);
+  click(2, 12);
+  assert.equal(note(2).n, 0, 'placing the root also activates the note');
+  state.chainOn = false;
+  click(2, 12 - 7);
+  assert.equal(pattern.steps.acid[2].n, 7);
+  assert.equal(patternAt(pattern, 0).steps.acid[2].n, 0, 'editing in pattern mode leaves the song take alone');
+}
 
 {
   const style = 'neosoul';

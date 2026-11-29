@@ -2682,13 +2682,16 @@ function toggleTrackFlag(key, id) {
 }
 
 function applyStep(id, i, target) {
-  editGridStep(pat(), id, i, target, gridPosition());
+  editGridStep(pat(), id, i, target, state.chainOn ? gridPosition() : -1);
   if (id === 'acid') renderRoll();
   reviseRoomHits(id, state.current);
   renderRow(id); renderPatterns(); persist();
 }
 
-function renderAllRows() { for (const id of TRACK_IDS) renderRow(id); }
+function renderAllRows() {
+  for (const id of TRACK_IDS) renderRow(id);
+  if (pat().at?.some((t) => t.grid)) renderRoll();
+}
 
 function renderRow(id) {
   const r = ui.rows[id]; if (!r) return;
@@ -2858,12 +2861,17 @@ function buildRoll() {
       col.append(h('div', { class: 'rc' + (n % 12 === 0 ? ' root' : ''), onpointerdown: (e) => {
         e.preventDefault();
         pushUndo(`ACID note, step ${i + 1}`);
-        const st = pat().steps.acid[i];
-        if (st.on && st.n === n) st.on = false; else { st.on = true; st.n = n; auditionNote(n); }
-        renderRoll(); renderRow('acid'); renderPatterns(); persist();
+        const st = gridSteps(pat(), 'acid', state.chainOn, gridPosition())[i];
+        if (st.on && st.n === n) applyStep('acid', i, { mode: 'on', val: false });
+        else { applyStep('acid', i, { mode: 'n', val: n }); auditionNote(n); }
       } }));
     }
-    const toggleFlag = (f) => (e) => { e.preventDefault(); pushUndo(`ACID ${f === 'a' ? 'accent' : 'slide'}, step ${i + 1}`); const st = pat().steps.acid[i]; st[f] = !st[f]; if (st[f]) st.on = true; renderRoll(); renderRow('acid'); persist(); };
+    const toggleFlag = (f) => (e) => {
+      e.preventDefault();
+      pushUndo(`ACID ${f === 'a' ? 'accent' : 'slide'}, step ${i + 1}`);
+      const st = gridSteps(pat(), 'acid', state.chainOn, gridPosition())[i];
+      applyStep('acid', i, { mode: f, val: !st[f] });
+    };
     col.append(h('div', { class: 'rc ctl acc', onpointerdown: toggleFlag('a') }), h('div', { class: 'rc ctl sl', onpointerdown: toggleFlag('s') }));
     cols.push(col);
     grid.append(col);
@@ -2877,7 +2885,7 @@ function buildRoll() {
 function renderRoll() {
   if (!ui.roll || !ui.rollCols) return;
   const { labels, notes } = ui.roll;
-  const steps = pat().steps.acid;
+  const steps = gridSteps(pat(), 'acid', state.chainOn, gridPosition());
   const len = pat().len.acid;
   notes.forEach((n, r) => {
     const name = noteName(n);
