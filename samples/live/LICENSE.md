@@ -121,6 +121,8 @@ states: “Bearer is granted right to redistribute this sample set by Versilian 
 Sounding MIDI centers come from `SViolinVib.sfz`, `SViolinSpic.sfz` and `UprightPiano.sfz`, pinned to
 the [SFZ branch commit `6dd651d55dde97fd4028699be9d4481f26917891`](https://github.com/sgossner/VSCO-2-CE/tree/6dd651d55dde97fd4028699be9d4481f26917891).
 Spiccato filenames use an octave different from arco; piano filename numbers are sample indices, not MIDI.
+`fiddle_76` (E5) gets a narrow notch (20 Hz wide, -11 dB, zero-padded, applied before the tail fade) on its 5th
+harmonic at 3.33 kHz, which rings on the violin's body resonance 7 dB over its neighbours.
 
 | Bundled FLACs | Source directory / articulation | Dynamics and takes | Sounding MIDI centers |
 | --- | --- | --- | --- |
@@ -209,7 +211,8 @@ Extra kit takes (round robins and in-between velocity layers, CC0 1.0 from the s
   on its 13th harmonic at 2.86 kHz (-24 dB on `agtr_57`, -21 dB on `agtrb_57`) and its 11th at 2.42 kHz (-13 dB and
   -8 dB), and its 15th at 3.32 kHz (-10 dB and -18 dB), which ring on the guitar's body resonance. The notches are
   zero-padded so nothing wraps onto the file's end, then refaded over 80 ms, and each notched partial sits near its
-  neighbouring harmonics.
+  neighbouring harmonics. F#4 (`agtr_66`, `agtrb_66`) gets the same notch on its 9th harmonic at 3.34 kHz (-14 dB and
+  -10 dB).
 
 | File | Source sample under `Samples/` | Key center (MIDI) |
 | --- | --- | --- |
