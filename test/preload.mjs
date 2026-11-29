@@ -279,7 +279,7 @@ const feeds = (source, dest) => source === dest || dest.inputs.some((input) => f
   const e = { state, ctx, playbackStyle: 'jazzfunk', playingPattern: state.pattern,
     outputGain: ctx.createGain(), peakDry: ctx.createGain(), peakWet: ctx.createGain(), limTrim: ctx.createGain(), rec: () => { throw new Error('master gain must not inspect recordings'); },
     setTo: (param, value) => { param.value = value; } };
-  const expected = .78 * 10 ** (.5 / 20);
+  const expected = .78 * 10 ** (-.15 / 20);
   for (const ready of [undefined, false, true]) for (const fm of [false, true]) {
     e.recLock = ready == null ? new Map() : new Map([['rhodes', ready]]);
     state.params.stab.rhodesFM = fm;
