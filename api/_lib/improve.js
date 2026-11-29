@@ -46,12 +46,23 @@ export function parseShape(arr = '') {
 // `arr` is capped at 80 chars, so a long song's shape can end early: bars past its end belong to no known section.
 export const sectionAt = (shape, bar) => shape.findLast((s) => s.at <= bar && bar < s.at + s.bars) || null;
 
-export function listensFrom(signals = [], { returnAfterMs = DEFAULTS.returnAfterMs } = {}) {
+export function listensFrom(signals = [], { returnAfterMs = DEFAULTS.returnAfterMs, reconcileReactions = false } = {}) {
   const by = new Map();
+  const reactions = new Map();
+  const reactionKey = (l) => l.lid && `${l.lid}:${l.fp}`;
   for (const s of [...signals].filter((x) => x && x.lis && x.fp).sort((a, b) => (a.t || 0) - (b.t || 0))) {
     let l = by.get(s.lis);
     if (!l) by.set(s.lis, l = { lis: s.lis, lid: s.lid || '', sid: s.sid || '', fp: s.fp, t: s.t || 0, outcome: null, love: false, down: false, why: null,
       replay: false, rewind: false, keep: false, spread: false, rewinds: [], end: null, downAt: null, loveAt: null });
+    if (reconcileReactions && s.lid && ['love', 'unlove', 'down', 'undown', 'why'].includes(s.kind)) {
+      const key = reactionKey(s);
+      const r = reactions.get(key) || { love: false, down: false, why: null };
+      if (s.kind === 'love') { r.love = true; r.down = false; r.why = null; }
+      else if (s.kind === 'unlove') r.love = false;
+      else if (s.kind === 'undown') { r.down = false; r.why = null; }
+      else { r.down = true; r.love = false; if (s.kind === 'why') r.why = s.why; }
+      reactions.set(key, r);
+    }
     for (const k of ['tid', 'seed', 'style', 'src', 'surf', 'ph', 'co', 'dev', 'arr', 'gen', 'xp', 'arm', 'via', 'feel']) if (l[k] == null || l[k] === '' || l[k] === -1) if (s[k] != null && s[k] !== '') l[k] = s[k];
     if (s.kind === 'start' && s.pt) l.pt = s.pt;
     if (s.kind === 'complete' || s.kind === 'skip' || s.kind === 'partial') { l.outcome = s.kind; l.end = { bar: s.bar, bars: s.bars, pct: s.pct, ms: s.ms, sec: s.sec }; }
@@ -72,6 +83,8 @@ export function listensFrom(signals = [], { returnAfterMs = DEFAULTS.returnAfter
   const times = new Map();
   for (const l of rows) if (l.lid) (times.get(l.lid) || times.set(l.lid, []).get(l.lid)).push(l.t);
   for (const l of rows) {
+    const reaction = reactions.get(reactionKey(l));
+    if (reaction) Object.assign(l, reaction);
     l.complete = l.outcome === 'complete';
     l.skip = l.outcome === 'skip';
     l.return = l.lid && latest - l.t >= returnAfterMs ? (times.get(l.lid) || []).some((t) => t - l.t >= returnAfterMs) : null;

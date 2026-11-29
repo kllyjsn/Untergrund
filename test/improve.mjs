@@ -237,5 +237,32 @@ assert.equal(analyze([]).totals.listens, 0);
   console.log('taste report passed');
 }
 
+{
+  const signal = (lis, lid, fp, kind, t, extra = {}) => ({ lis, lid, fp, kind, t, style: 'acid', ...extra });
+  const a = 'reaction-a', b = 'reaction-b', otherSong = 'reaction-c', otherListener = 'reaction-d', down = 'reaction-e';
+  const signals = [
+    signal(b, 'lid1', 'fp1', 'unlove', 12),
+    signal(a, 'lid1', 'fp1', 'start', 1),
+    signal(a, 'lid1', 'fp1', 'love', 4),
+    signal(a, 'lid1', 'fp1', 'complete', 5),
+    signal(b, 'lid1', 'fp1', 'start', 10),
+    signal(b, 'lid1', 'fp1', 'partial', 11),
+    signal(otherSong, 'lid1', 'fp2', 'love', 6),
+    signal(otherListener, 'lid2', 'fp1', 'love', 7),
+    signal(down, 'lid1', 'fp1', 'down', 20),
+    signal(down, 'lid1', 'fp1', 'why', 21, { why: 'boring' }),
+  ];
+  const read = (s) => tasteReport(listensFrom(s, { reconcileReactions: true })).genres[0];
+  const undone = read(signals.slice(0, -2));
+  assert.deepEqual([undone.listens, undone.liked.count, undone.rates.love], [4, 2, 0.5], 'later unlove clears earlier love for the same listener and song only');
+  const downed = read(signals);
+  assert.equal(downed.skipped.count, 3, 'the latest down applies to all listens of that song by that listener');
+  assert.deepEqual(downed.skipped.mix.reasons, [{ value: 'boring', count: 3 }]);
+  const cleared = read([...signals, signal('reaction-f', 'lid1', 'fp1', 'undown', 22)]);
+  assert.equal(cleared.skipped.count, 0, 'an undo-only listen still clears the earlier down');
+  assert.equal(listensFrom(signals).find((l) => l.lis === a).love, true, 'the improvement engine keeps the original per-listen reaction');
+  console.log('taste reaction reconciliation passed');
+}
+
 if (process.argv.includes('--print')) console.log(toMarkdown(r));
 console.log('improvement engine passed');

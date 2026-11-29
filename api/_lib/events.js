@@ -319,7 +319,7 @@ export async function improveReport(kv, { now = Date.now(), days = HISTORY_DAYS,
 
 async function readTaste(kv, { now, days, minListens }) {
   const { signals, coverage } = await readHistory(kv, { now, days });
-  const report = { enabled: true, coverage, ...tasteReport(listensFrom(signals), { minListens }) };
+  const report = { enabled: true, coverage, ...tasteReport(listensFrom(signals, { reconcileReactions: true }), { minListens }) };
   return { ...report, markdown: tasteMarkdown(report) };
 }
 
