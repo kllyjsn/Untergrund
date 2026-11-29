@@ -6065,6 +6065,7 @@ export class Sequencer {
   jazzExpression(hook, notes, index, bar, pitchIndex = 2, actualPitch) {
     if (!Object.hasOwn(WIND_HOOK, hook.v) || !notes[index]) return hook.x;
     const s = this.s, pat = this.e.playingPattern;
+    if (pat?.jazz?.style === 'jazzfunk' && hook.v !== 'harmon') return hook.x;
     if (!pat?.jazz || !isJazz(pat.jazz.style)) return { ...hook.x, take: windTake(notes, index, pitchIndex, bar) };
     const chain = s.chainOn ? parseChain(s.chain) : [];
     const key = JSON.stringify([s.key, s.bpm, s.swing, s.master.swing8, s.feel, s.sing?.on, chain, s.chainEntries, s.ending, chain.length ? null : this.cur, s.patterns]);
