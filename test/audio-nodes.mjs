@@ -78,6 +78,76 @@ const { Engine, Sequencer, parseChain, scoreKinds, vocalReanchorStep, vocalCross
   }
   console.log('Recorded R&B guitar trim follows replay style both ways; other instruments and non-replay fallback passed');
 }
+
+// Country sparse boom-chick: the backbeat strums across a held chord are strings like any other.
+{
+  const { FILL_RING } = await import('../js/engine.js');
+  const country = () => {
+    const g = generate('country', 11, 'major'), s = defaultState();
+    s.patterns[0] = g.pattern; applyOverrides(s, g, true); s.artist = { ...s.artist, style: 'country' };
+    const e = new Engine(fakeCtx(), s, { realtime: false }), notes = [];
+    e.rec = () => [[48, {}], [60, {}], [72, {}]];
+    e.recordedNote = (set, at) => {
+      const h = { at, stop: null, s: { stop: (x) => { h.stop = x; } }, g: { gain: { cancelScheduledValues() {}, setTargetAtTime() {} } } };
+      notes.push(h); return h;
+    };
+    e.stabGap = () => 8; e.step = 0;
+    return { s, e, notes };
+  };
+  const strum = ({ e, s, notes }) => {
+    e.recorded('agtr', 'keys', 1, 0.8, [0, 4, 7], 48, s.params.stab, e.ch.stab.input);
+    const chicks = notes.filter((h) => h.at > 1 + 3 * e.stepDur);
+    assert(chicks.length >= 3, 'a sparse country strum keeps a soft chick on the backbeat');
+    return chicks;
+  };
+  {
+    const c = country(), chicks = strum(c), t = 1 + c.e.stepDur;
+    assert(chicks.every((h) => c.e.gripHeld.includes(h)), 'backbeat chicks are held strings');
+    c.e.quietGrip(t);
+    assert(chicks.every((h) => h.stop === t), 'muting the chords stops the queued backbeat chicks');
+  }
+  {
+    const c = country(), chicks = strum(c), t = 1 + 3 * c.e.stepDur;
+    const before = c.notes.length;
+    c.e.dropChicks(t);
+    assert(chicks.every((h) => h.stop === t && !c.e.gripHeld.includes(h)), 'a chord change stops the chicks queued on the old grip');
+    assert.equal(c.notes.length, before, 'no old-chord strum is played in their place');
+    assert(c.e.gripHeld.some((h) => h.at < t && !h.chick), 'the strum already sounding rings on');
+  }
+  {
+    // The turnaround's new chord reaches the sequencer before the queued chick: the sequencer stops it.
+    for (const change of [true, false]) {
+      const c = country(), { s, e } = c;
+      s.chainOn = false;
+      const pat = s.patterns[s.current];
+      for (const steps of Object.values(pat.steps)) steps.fill(0);
+      pat.prog = [{ r: 0, c: 0 }, { r: change ? 5 : 0, c: 0 }];
+      const seq = new Sequencer(e, s);
+      e.trigger = () => {};
+      seq.tick(0, 1, 1, true);
+      const chick = { at: 1 + 16 * e.stepDur + 0.01, chick: true, m: 60, stop: null, s: { stop: (x) => { chick.stop = x; } }, g: { gain: { cancelScheduledValues() {}, setTargetAtTime() {} } } };
+      e.gripHeld = [chick];
+      seq.tick(16, 1 + 16 * e.stepDur, 1 + 16 * e.stepDur, true);
+      assert.equal(chick.stop !== null, change, change ? 'a chick queued past a chord change leaves the old grip' : 'a chick on an unchanged chord plays');
+    }
+  }
+  {
+    // A phrase-end lick rings up to FILL_RING, or until the sung line comes back.
+    const sd = 60 / 105 / 4, busy = Array(16).fill(false), sung = { busy };
+    assert.equal(Sequencer.prototype.lickRoom(sung, 8, sd), FILL_RING, 'a lick rings out in an open rest');
+    const back = 8 + Math.ceil(FILL_RING / sd) - 1;
+    busy[back] = true;
+    const room = Sequencer.prototype.lickRoom(sung, 8, sd);
+    assert(Math.abs(room - (back - 8) * sd) < 1e-9 && room < FILL_RING, 'a lick before the returning melody only has until it comes back');
+    assert(!busy[8] && !busy[9], 'the lick step itself is a rest');
+    const c = country(), lens = [];
+    c.e.recordedNote = (set, at, g, m, len) => { lens.push(at + len); return null; };
+    c.e.fillEnd = 1 + room;
+    c.e.recorded('agtr', 'keys', 1, 0.8, [0], 64, c.s.params.stab, c.e.ch.stab.input);
+    assert(lens.length && lens.every((end) => end <= 1 + room + 1e-9), 'the lick stops before the melody comes back');
+  }
+  console.log('Country backbeat chicks mute and follow chord changes; licks fit their rest');
+}
 {
   const s = defaultState();
   s.artist = { style: 'boombap' };

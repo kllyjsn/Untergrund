@@ -271,6 +271,17 @@ export function guitarHand(kind, pocket, chorus) {
   return { play, double, fx };
 }
 
+// A single-note fill on the chord guitar rings this long at most (seconds).
+export const FILL_RING = 0.9;
+// The verse Fender's low-mid body (peaking EQ: Hz, Q, dB).
+export const TELE_VERSE_BODY = [420, 0.9, 5];
+// The country acoustic's EQ: narrow notches where the high samples' ringing partials pile up near 5.5 and 7.1 kHz, too
+// narrow to dull the strings, and a gentle 3 kHz dip under the singer that the breakdown, with no singer, leaves out.
+export function countryAcousticEq(brk) {
+  return [...(brk ? [] : [[3050, 0.95, -2]]), [320, 1, -1.5], [5520, 6, -8], [7110, 6, -12]];
+}
+// The breakdown harmonica: a broad cut above 2 kHz, plus a narrow notch on the reed's ringing line at 2.8 kHz.
+export const HARP_BREAK_SOFT = [2800, 0.7, -5], HARP_BREAK_LINE = [2795, 6, -6];
 // Two strings a step apart, or a minor ninth, grate against each other while both ring.
 const rubs = (a, b) => { const d = Math.abs(a - b); return d > 0 && (d <= 2 || d === 13); };
 
@@ -3279,8 +3290,7 @@ export class Engine {
     let outs = hand?.double ? [this.panFor(out, -1, true), this.panFor(out, 1, false)] : [out];
     if (R.body) outs = outs.map((o) => this.bodyFor(o, R.body));
     if (kind === 'agtr' && this.playbackStyle === 'country') {
-      // Narrow notches where the high samples' ringing partials pile up near 5.5 and 7.1 kHz, too narrow to dull the strings.
-      outs = outs.map((o) => this.bodyFor(this.bodyFor(this.bodyFor(this.bodyFor(this.bodyFor(o, [3050, 0.95, -2]), [320, 1, -1.5]), [1100, 0.8, 1.5]), [5520, 6, -8]), [7110, 6, -12]));
+      outs = outs.map((o) => countryAcousticEq(this.brk).reduce((d, eq) => this.bodyFor(d, eq), o));
       v *= dbGain(1.5);
     }
     if (hand?.fx === 'chorus') outs = outs.map((o) => this.chorusFor(o));
@@ -3341,7 +3351,7 @@ export class Engine {
         const accent = (1 + sweep * (articulation - 0.5) * 0.35) * beat;
         const lvl = ((palm ? 0.8 : 1) * lift * v * R.gain * accent * (1 - 0.15 * even + 0.3 * even * hash(t + k + d * 5, 23))) / Math.sqrt(grip.length);
         // A single-note fill rings briefly and is stopped by the next chord like any other string.
-        const len = R.grip && !chord ? Math.min(ring, 0.9) : ring;
+        const len = R.grip && !chord ? Math.min(ring, FILL_RING, this.fillEnd ? Math.max(0.05, this.fillEnd - at) : Infinity) : ring;
         const h = this.recordedNote(set, at, lvl * (boom ? 1.6 : 1), m + R.shift + cents, len, o, d ? 0 : tone, kind, v);
         if (h && hand?.play === 'boom' && !boom) damp(h, at + len);
         if (R.grip && h) { h.m = m; h.at = at; h.end = at + len; (this.gripHeld ||= []).push(h); }
@@ -3352,8 +3362,9 @@ export class Engine {
     if (live && sparse && hand?.play === 'boom' && chord) for (let k = 1; k < gap; k++) if ((this.step + k) % 8 === 4) {
       const at = t + k * this.stepDur + this.stepLate(pk, this.step + k) - this.stepLate(pk, this.step);
       grip.slice(-4).forEach((m, j) => {
-        const h = this.recordedNote(set, at + j * strum * 0.7, (0.7 * v * R.gain) / Math.sqrt(grip.length), m + R.shift, this.stepDur * 1.6, outs[0], tone, kind, v);
-        if (h) damp(h, at + this.stepDur * 1.6);
+        const on = at + j * strum * 0.7, end = at + this.stepDur * 1.6;
+        const h = this.recordedNote(set, on, (0.7 * v * R.gain) / Math.sqrt(grip.length), m + R.shift, this.stepDur * 1.6, outs[0], tone, kind, v);
+        if (h) { damp(h, end); Object.assign(h, { m, at: on, end, chick: true }); (this.gripHeld ||= []).push(h); }
       });
     }
     if (hand?.play === 'chop') this.scratch(kind, base, t, v, grip.slice(-3), gap, outs, pk);
@@ -3374,6 +3385,10 @@ export class Engine {
 
   // Muting the part stops the strings it already scheduled (picks, scratches, ringing chords).
   quietGrip(t) { for (const h of this.gripHeld || []) damp(h, t); this.gripHeld = []; }
+  // A chord change stops the backbeat strums still queued on the old grip; the next stroke states the new chord.
+  dropChicks(t) {
+    this.gripHeld = (this.gripHeld || []).filter((h) => !h.chick || h.at < t || (damp(h, t), false));
+  }
 
   // Steps from this chord hit to the next one in the part (16 if it is the only one in the bar).
   stabGap() {
@@ -3571,7 +3586,7 @@ export class Engine {
     comp.threshold.value = -22; comp.knee.value = 6; comp.ratio.value = 4; comp.attack.value = 0.004; comp.release.value = 0.14;
     let node = inp.connect(this.filter('lowpass', 2600, 0.6)).connect(this.gain(0.5)).connect(sh).connect(comp);
     for (const [type, f, q, db] of [['highpass', 150, 0.7], ['peaking', 330, 0.7, -10],
-    ['peaking', 470, 1.2, -3], ['peaking', 950, 0.8, 8], ['highshelf', 1800, 0.7, -11], ['peaking', 2000, 1, -10], ['peaking', 2900, 0.8, -10], ['peaking', 7000, 1, -6], ['lowpass', 3200, 0.54], ['lowpass', 3200, 1.31]]) {
+    ['peaking', 470, 1.2, -3], ['peaking', 750, 1.2, 3], ['peaking', 950, 0.8, 8], ['highshelf', 1800, 0.7, -11], ['peaking', 2000, 1, -10], ['peaking', 2900, 0.8, -10], ['peaking', 7000, 1, -6], ['lowpass', 3200, 0.54], ['lowpass', 3200, 1.31]]) {
       const f2 = this.filter(type, f, q);
       if (db) f2.gain.value = db;
       node = node.connect(f2);
@@ -4236,9 +4251,11 @@ export class Engine {
       if (jazzStyle(this.state, this.playingPattern)) dest = this.trimOut('jazz-recorded-lead', JAZZ_MIX[jazzStyle(this.state, this.playingPattern)].lead, dest, JAZZ_MIX[jazzStyle(this.state, this.playingPattern)].lead);
       if (R.amp) dest = this.ampFor(dest === this.ch.stab.input ? this.ch.stab.band : dest, R.lead);
       // A harmonica carrying the breakdown plays out over the thinned band, softened above 2 kHz so it does not turn shrill.
-      if (kind === 'hca' && expression.brk) dest = this.bodyFor(dest, [2800, 0.7, -8]);
+      if (kind === 'hca' && expression.brk) dest = this.bodyFor(this.bodyFor(dest === this.ch.stab.input ? this.ch.stab.band : dest, HARP_BREAK_LINE), HARP_BREAK_SOFT);
       // A harmonica carrying the melody plays out at the Telecaster's level; its answers stay underneath.
       const carry = kind === 'hca' && expression.harp && !expression.harm && !expression.counter && !expression.fill ? (expression.brk ? 5 : 1.8) : 1;
+      // Over the sparse verse the Fender keeps the body its chorus EQ thins out of the fuller band's low mids.
+      if (kind === 'tele' && !this.wide) dest = this.bodyFor(dest === this.ch.stab.input ? this.ch.stab.band : dest, TELE_VERSE_BODY);
       const m = 60 + k + (oct + (R.oct || 0)) * 12 + n, g = Math.min(1.3, v) * R.gain * carry * 0.6;
       // The Telecaster player sits a hair behind the beat, never exactly on the grid.
       if (kind === 'tele') t += (hash(t * 3, 44) - 0.3) * 0.016;
@@ -5829,10 +5846,12 @@ export class Sequencer {
     e.playingPattern = pat;
     if (firstTick || (abs % 16 === 0 && previousJazz !== jazzStyle(s, pat))) e.applyOutputTrim?.(false, t);
     const bar = Math.floor(abs / 16), vary = s.master.vary || 0;
+    const prevHarm = e.harm;
     e.harm = pat.prog?.length ? pat.prog[bar % pat.prog.length] : null;
     e.step = abs;
     e.stabPat = pat.steps.stab; e.stabLen = pat.len.stab || 16;
     e.wide = pat.sec === 'chorus';
+    e.brk = [4, 5].includes(this.cur);
     const sd = e.stepDur;
     const tt = t + swingLate(s, abs, sd);
     if (pat.jazz && isJazz(pat.jazz.style)) {
@@ -5854,6 +5873,7 @@ export class Sequencer {
     const nx = n && pos + 1 < n && this.chainArr[pos + 1] !== this.cur ? patternAt(s.patterns[this.chainArr[pos + 1]], pos + 1) : null;
     if (nx && abs % 16 >= 12 && pat.prog?.length && nx.prog?.length) e.harm = nx.prog[(bar + 1) % nx.prog.length];
     if (kl && e.harm) e.harm = { r: e.harm.r + kl, c: e.harm.c };
+    if (e.gripHeld?.length && prevHarm && e.harm && (prevHarm.r !== e.harm.r || prevHarm.c !== e.harm.c)) e.dropChicks(t - sd / 2);
     const pk = pocketOf(s.master);
     if ((s.master.dust || 0) > 0.01) e.dust(t, sd, abs, crackleUntil);
     const arr = s.master.arr || 0, i16 = abs % 16;
@@ -6013,7 +6033,8 @@ export class Sequencer {
     }
     // Licks fill the lead's rests instead of talking over it.
     const lick = this.lickCell(i16, vary);
-    if (lick && !held && leadOn && !alone && !busy && !(sung && pocketOf(s.master)?.walk && this.answered === bar) && !(this.songBars && ((hk && hm) || sung?.any) && i16 === 15) && bar % 8 === 7 && !sp[abs % (pat.len.stab || 16)]) {
+    const room = sung && pocketOf(s.master)?.walk ? this.lickRoom(sung, i16, sd) : FILL_RING;
+    if (lick && !held && leadOn && !alone && !busy && !(sung && pocketOf(s.master)?.walk && (this.answered === bar || room < 2 * sd)) && !(this.songBars && ((hk && hm) || sung?.any) && i16 === 15) && bar % 8 === 7 && !sp[abs % (pat.len.stab || 16)]) {
       const phraseMidi = e.playbackStyle === 'lofihiphop'
         ? Array.from({ length: 8 }, (_, i) => i * 2).filter((i) => !sp[(bar * 16 + i) % (pat.len.stab || 16)])
           .flatMap((i) => {
@@ -6022,7 +6043,9 @@ export class Sequencer {
             const h = this.rhodesHarmony(i).harm, p = s.params.stab, iv = chordIv(h, p), k = note.k;
             return [60 + s.key + Math.round(p.octave) * 12 + harmRoot(h) + iv[k % iv.length] + 12 * Math.floor(k / iv.length)];
           }) : undefined;
+      e.fillEnd = tt + room - 0.03;
       e.lick(tt, lick.v, lick.k, phraseMidi);
+      e.fillEnd = null;
       this.licked = bar;
     }
     if (this.songBars && hk && hm && leadOn && !held && !alone) this.interplay(pat, hk, abs, bar, tt, sd, busy, anySolo, !!hk.s[abs % 32]);
@@ -6585,6 +6608,12 @@ export class Sequencer {
       if (peak === 'entry') e.peakVoice(ht + 0.006, v * PEAK_ENTRY, semi + lift, duration, hk.o, strong);
       if (this.cur === 6 && !alone && o.q === 'n' && ph % 2 === 1 && dur >= 6 && this.songBars) e.hook(ht + 0.004, v * 0.55, stepDeg(semi, -2, scale) + lift, duration, hk.v, hk.o, strong, b, false, { ...expression, harm: 1, ...harmonyRegister });
     }
+  }
+
+  // A country phrase-end lick rings up to FILL_RING, or until the sung line comes back (seconds of rest from i16).
+  lickRoom(sung, i16, sd) {
+    const k = sung.busy.slice(i16, i16 + Math.ceil(FILL_RING / sd) + 1).findIndex(Boolean);
+    return k < 0 ? FILL_RING : Math.min(FILL_RING, k * sd);
   }
 
   // Country call and response: where the Telecaster's line breathes for a beat and a half, the harmonica answers with a

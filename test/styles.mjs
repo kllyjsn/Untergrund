@@ -326,7 +326,7 @@ console.log('arrangement dynamics passed');
       state: { key: 0, scale: 'major', params: { stab: { voice: 11 } }, artist: { style: 'country' } },
       playingPattern: { roots: { style: 'country', hook: 'twang' } },
       playbackStyle: 'country', hookBus: out, ch: { stab: { input: {} } },
-      rec: (kind) => sets[kind],
+      rec: (kind) => sets[kind], bodyFor: (d) => d,
       teleFor: (dest) => { assert.equal(dest, out); return combo; },
       slapFor: (dest) => { assert.equal(dest, sets.tele ? combo : out); return slap; },
       ampFor: (dest) => { assert.equal(dest, out); return genericAmp; },
@@ -340,6 +340,42 @@ console.log('arrangement dynamics passed');
     e.state.artist.style = e.playbackStyle = 'rock';
     e.playingPattern = {};
     assert.deepEqual(play(), ['gtr', 'lead', genericAmp]);
+  }
+  {
+    // The breakdown harmonica's EQ feeds the band room like every other recorded band part.
+    const { HARP_BREAK_SOFT, HARP_BREAK_LINE } = await import('../js/engine.js');
+    const input = {}, band = {}, sets = { tele: [{}], hca: [{}], gtr: [{}] }, chain = [];
+    const e = {
+      state: { key: 0, scale: 'major', params: { stab: { voice: 11 } }, artist: { style: 'country' } },
+      playingPattern: { roots: { style: 'country', hook: 'twang' } },
+      playbackStyle: 'country', hookBus: null, ch: { stab: { input, band } },
+      rec: (kind) => sets[kind],
+      bodyFor: (dest, eq) => { chain.push([dest, eq]); return { eq }; },
+      recordedNote: (set, t, gain, pitch, dur, dest) => dest,
+    };
+    const out = Engine.prototype.hook.call(e, 1, .6, 0, .5, 'warm', 0, false, 1, false, { harp: true, brk: true });
+    assert.equal(chain[0][0], band, 'breakdown harmonica EQ sends into the band room');
+    assert.deepEqual(out, { eq: HARP_BREAK_SOFT }, 'the harmonica plays through both cuts');
+    assert.deepEqual(chain.map(([, eq]) => eq), [HARP_BREAK_LINE, HARP_BREAK_SOFT]);
+    {
+      const { TELE_VERSE_BODY } = await import('../js/engine.js');
+      const eqs = {};
+      for (const wide of [false, true]) {
+        eqs[wide] = [];
+        const t = { ...e, wide, bodyFor: (d, eq) => { eqs[wide].push(eq); return d; }, ampFor: (d) => d, teleFor: (d) => d, slapFor: (d) => d, leadOver() {}, hookBus: null, recordedNote() {} };
+        Engine.prototype.hook.call(t, 1, .6, 0, .5, 'warm', 0, false, 1, false, {});
+      }
+      assert(eqs.false.includes(TELE_VERSE_BODY) && !eqs.true.includes(TELE_VERSE_BODY) && TELE_VERSE_BODY[0] < 500 && TELE_VERSE_BODY[2] > 0, 'the verse Fender keeps its body; the chorus Fender stays thin');
+    }
+    {
+      const { countryAcousticEq } = await import('../js/engine.js');
+      const verse = countryAcousticEq(false), brk = countryAcousticEq(true), dip = (eqs) => eqs.find(([f, , g]) => f > 2000 && f < 5000 && g < 0);
+      assert(dip(verse) && !dip(brk) && brk.every((eq) => verse.some((v) => v.join() === eq.join())), 'the breakdown acoustic keeps its presence; the notches stay');
+    }
+    // A single -8 dB cut left the reed's 2.8 kHz line 1.87 dB louder after the carry boost; the notch takes it at least 2 dB lower,
+    // while the broad cut eases so the rest of the breakdown does not go dull.
+    assert(HARP_BREAK_LINE[0] > 2700 && HARP_BREAK_LINE[0] < 2900 && HARP_BREAK_LINE[1] >= 4, 'a narrow notch sits on the reed line');
+    assert(HARP_BREAK_LINE[2] <= -6 && HARP_BREAK_LINE[2] + HARP_BREAK_SOFT[2] <= -10 && HARP_BREAK_SOFT[2] > -8, 'the line drops without darkening the whole breakdown');
   }
   {
     // Country lead bends land exactly on the note, start from a scale tone, and only on notes long enough to hear it land.
