@@ -212,6 +212,7 @@ function ensureAudio() {
     unlockMediaChannel();
   } else roomOutput.connect(ctx.destination);
   engine = new Engine(ctx, state, { vocal: vocalStem, trackQueuedNotes: true, destination:roomOutput });
+  engine.studioStyle = () => style;
   ctx.addEventListener?.('statechange', onAudioState);
   seq = new Sequencer(engine, state);
   const src = "let id=null;onmessage=e=>{if(e.data==='start'&&!id)id=setInterval(()=>postMessage(0),15);if(e.data==='stop'){clearInterval(id);id=null;}}";
@@ -1124,6 +1125,7 @@ function installRoomSong(next, at, replay808Style, replaySeed, mixSpin = false) 
   if ((mixSpin || changesLookahead) && at > ctx.currentTime) {
     engine.fadeRoomTail(at);
     engine = new Engine(ctx, state, { vocal:vocalStem, trackQueuedNotes:true, destination:roomOutput, fixedPeakLatency:true });
+    engine.studioStyle = () => style;
     seq = new Sequencer(engine, state);
   }
   engine.state = seq.s = state;

@@ -764,10 +764,11 @@ function metallicBuf(mul, sr) {
 
 export class Engine {
   get playbackStyle() { return rootsFor(this.state, this.playingPattern)?.style ?? this.replay808Style ?? this.state.artist?.style; }
-  // The style whose level trims apply: a Studio pattern carries its own genre, whatever song the project came from.
+  // The style whose level trims apply: a Studio pattern carries its own genre, whatever song the project came from;
+  // an untagged pattern with no song style takes the Studio's selected genre (studioStyle, set by js/main.js).
   get trimStyle() {
     const p = this.playingPattern ?? this.state.patterns?.[this.state.current || 0];
-    return rootsFor(this.state, p)?.style ?? p?.genre ?? this.playbackStyle;
+    return rootsFor(this.state, p)?.style ?? p?.genre ?? this.playbackStyle ?? this.studioStyle?.();
   }
   get minimal() { return (jazzStyle(this.state, this.playingPattern) ?? this.playbackStyle) === 'minimal'; }
   get playbackSeed() { return this.replaySeed ?? this.state.artist?.seed; }
