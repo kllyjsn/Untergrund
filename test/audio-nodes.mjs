@@ -1872,6 +1872,59 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     console.log('Vocal preparation PASS: first solo source has no FX/IR/stem/envelope build; identical IR and send automation; cached preparation; silent/queued stems.');
   }
 
+  {
+    const s = defaultState();
+    applyOverrides(s, generate('lofihiphop', 11));
+    s.artist = { style: 'lofihiphop' };
+    const filters = [];
+    const c = fakeCtx();
+    const origFilter = c.createBiquadFilter;
+    c.createBiquadFilter = () => { const f = origFilter(); filters.push(f); return f; };
+    const e = new Engine(c, s, { realtime: false });
+    filters.length = 0;
+    let onsetCalls = 0;
+    const origNoise = e.noiseSrc.bind(e);
+    e.noiseSrc = (...args) => { onsetCalls++; return origNoise(...args); };
+    e.hook(0.5, 0.85, 2, 0.4, 'tapekeys', 0);
+    assert.equal(onsetCalls, 1, 'lofihiphop tapekeys emits felt-noise onset');
+    assert.ok(filters.some(f => f.type === 'highpass' && f.frequency.value === 2000), 'lofihiphop tapekeys onset highpasses at 2000 Hz');
+    assert.ok(filters.some(f => f.type === 'lowpass' && f.frequency.value === 4500), 'lofihiphop tapekeys onset lowpasses at 4500 Hz');
+    assert.ok(filters.some(f => f.type === 'lowpass' && f.frequency.value <= 2000), 'lofihiphop tapekeys sustain stays dark');
+    onsetCalls = 0; filters.length = 0;
+    e.replay808Style = 'boombap';
+    e.hook(0.5, 0.85, 2, 0.4, 'tapekeys', 0);
+    assert.equal(onsetCalls, 0, 'non-lofi tapekeys does not emit lofi onset');
+    e.replay808Style = undefined;
+    const pat = s.patterns[0];
+    pat.steps.clap[4] = 0.85;
+    pat.hm = 1;
+    pat.hook = { v: 'tapekeys', o: 0, s: Array.from({ length: 16 }, (_, i) => i === 4 ? [0, 2] : null) };
+    const clapFlags = [];
+    e.clap = (_t, _v, underHook) => clapFlags.push(Boolean(underHook));
+    const seq = new Sequencer(e, s);
+    seq.tick(4, 1);
+    assert.deepEqual(clapFlags, [true], 'lofihiphop tapekeys carves overlapping claps');
+    const trapState = defaultState();
+    applyOverrides(trapState, generate('trap', 11));
+    trapState.artist = { style: 'trap' };
+    const trapPat = trapState.patterns[0];
+    trapPat.steps.clap[4] = 0.85;
+    trapPat.hm = 1;
+    trapPat.hook = { v: 'tapekeys', o: 0, s: Array.from({ length: 16 }, (_, i) => i === 4 ? [0, 2] : null) };
+    const trapEngine = new Engine(fakeCtx(), trapState, { realtime: false });
+    const trapClaps = [];
+    trapEngine.clap = (_t, _v, underHook) => trapClaps.push(Boolean(underHook));
+    const trapSeq = new Sequencer(trapEngine, trapState);
+    trapSeq.tick(4, 1);
+    assert.deepEqual(trapClaps, [false], 'trap claps are not carved by lofi tapekeys rule');
+    const lofiNotes = [];
+    e.keys = (_t, _v, iv, root) => lofiNotes.push(...iv.map(semi => root + semi));
+    e.rhodesKeys = () => false;
+    e.stab(1, 0.8);
+    assert.ok(lofiNotes.length > 0 && Math.max(...lofiNotes) <= 81, 'lofihiphop chord pitches stay at or below A5 (MIDI 81)');
+    console.log('Lo-Fi tapekeys onset, clap carve and A5 chord-register cap PASS; non-lofi genres unchanged.');
+  }
+
   const rows = [];
   for (const style of Object.keys(STYLES)) rows.push(await measure(style));
   if (process.argv.includes('--verbose')) for (const r of rows) console.log(r.style.padEnd(11), 'peak', String(r.peak).padStart(4), 'avg', String(r.avg).padStart(4), JSON.stringify(r.by));
