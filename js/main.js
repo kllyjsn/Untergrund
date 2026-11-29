@@ -3170,15 +3170,19 @@ document.addEventListener('click', (e) => {
 });
 // Native Tab scrolling can leave a focused control beneath fixed phone chrome.
 document.addEventListener('focusin', ({ target }) => {
-  if (!(target instanceof HTMLElement) || !target.matches(':focus-visible') || !matchMedia('(max-width: 760px)').matches) return;
-  const nav = document.querySelector('.tabbar');
-  if (!nav?.getClientRects().length || nav.contains(target) || target.closest('[role="dialog"]')) return;
-  const rect = target.getBoundingClientRect();
-  const sections = document.querySelector('.studio-tabs')?.getBoundingClientRect();
-  const top = sections?.height && sections.top <= 0 ? sections.bottom + 8 : 8;
-  if (rect.top < top || rect.bottom > nav.getBoundingClientRect().top - 8) {
-    target.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
-  }
+  if (!(target instanceof HTMLElement) || !matchMedia('(max-width: 760px)').matches) return;
+  // Let the browser's own focus scrolling finish before correcting occlusion.
+  requestAnimationFrame(() => {
+    if (document.activeElement !== target || !target.matches(':focus-visible')) return;
+    const nav = document.querySelector('.tabbar');
+    if (!nav?.getClientRects().length || nav.contains(target) || target.closest('[role="dialog"]')) return;
+    const rect = target.getBoundingClientRect();
+    const sections = document.querySelector('.studio-tabs')?.getBoundingClientRect();
+    const top = sections?.height && sections.top <= 0 ? sections.bottom + 8 : 8;
+    if (rect.top < top || rect.bottom > nav.getBoundingClientRect().top - 8) {
+      target.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+    }
+  });
 });
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
