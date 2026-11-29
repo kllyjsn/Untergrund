@@ -80,11 +80,11 @@ const hitsPerBar = (log, from, bars) => log.filter((L) => L.k === 'trigger' && L
   const later = song.chain.indexOf('D', pickup + 1);
   const step = 14;
   assert.equal(gridSteps(fill, 'snare', true, pickup)[step], 0);
-  assert.equal(gridSteps(fill, 'snare', true, later)[step], 1, 'the grid shows the sounding later fill');
-  editGridStep(fill, 'snare', step, 2, pickup);
+  assert.equal(gridSteps(fill, 'snare', true, later)[step], 2, 'the grid shows the sounding later fill');
+  editGridStep(fill, 'snare', step, 1, pickup);
   editGridStep(fill, 'snare', step, 0, later);
   assert.equal(patternAt(fill, later).steps.snare[step], 0, 'later fill edits reach playback');
-  assert.equal(patternAt(fill, pickup).steps.snare[step], 2, 'the later edit leaves the opening pickup alone');
+  assert.equal(patternAt(fill, pickup).steps.snare[step], 1, 'the later edit leaves the opening pickup alone');
   assert.equal(gridSteps(intro, 'snare', true)[4], 1);
   assert.equal(gridSteps(intro, 'snare', false)[4], 0);
   const scoped = patternAt(intro, 1);
