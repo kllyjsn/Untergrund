@@ -1173,6 +1173,7 @@ export class Engine {
       this.sectionBeforeClip = beforeClip;
     }
     for (const id of TRACK_IDS) for (const k of Object.keys(this.state.params[id])) this.applyParam(id, k, true);
+    this.trimApplied = this.trimStyle;
     for (const k of Object.keys(this.state.master)) this.applyMaster(k, true);
     // Per-genre (and per-masterwork) make-up gain into the limiter so every song lands on its loudness target (js/loudness.js).
     const piece = this.state.patterns?.find((p) => p.score?.piece)?.score.piece;
@@ -1203,6 +1204,7 @@ export class Engine {
     const at = this.at;
     this.at = t;
     for (const id of Object.keys(DEEP_HOUSE_DRUMS)) this.applyParam(id, 'level');
+    this.trimApplied = this.trimStyle;
     this.at = at;
   }
 
@@ -6023,10 +6025,10 @@ export class Sequencer {
     if (abs % 16 === 0) e.vocal(t, pos, 0, roomGridTime, false, vocalSettling);
     const pat = patternAt(s.patterns[this.cur], pos);
     if (!pat.score) e.stepScale = n ? feelTempo(s, this.chainArr, pos, abs % 16, e.playbackStyle ?? s.artist?.style) : 1;
-    const firstTick = !e.playingPattern, previousJazz = jazzStyle(s, e.playingPattern), previousTrim = e instanceof Engine ? e.trimStyle : null;
+    const firstTick = !e.playingPattern, previousJazz = jazzStyle(s, e.playingPattern);
     e.playingPattern = pat;
     if (firstTick || (abs % 16 === 0 && previousJazz !== jazzStyle(s, pat))) e.applyOutputTrim?.(false, t);
-    if (e instanceof Engine && (firstTick || previousTrim !== e.trimStyle)) e.applyStyleLevels(t);
+    if (e instanceof Engine && e.trimApplied !== e.trimStyle) e.applyStyleLevels(t);
     const bar = Math.floor(abs / 16), vary = s.master.vary || 0;
     const prevHarm = e.harm;
     e.harm = pat.prog?.length ? pat.prog[bar % pat.prog.length] : null;
