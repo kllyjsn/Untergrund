@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
 import { createNowPlaying, resumeStep, songClock, ACTIONS, APP_ART } from '../js/media-session.js';
-import { defaultState } from '../js/state.js';
+import { defaultState, sanitize, refreshSong } from '../js/state.js';
+import { parseChain } from '../js/engine.js';
 import { trackTiming, trackSection, formatTime } from '../js/track-timing.js';
 
 // Listening time is musical data, not a percentage or a guessed metronome duration.
@@ -18,8 +21,8 @@ import { trackTiming, trackSection, formatTime } from '../js/track-timing.js';
   assert.equal(trackTiming(state).finite, false, 'ending off is an open loop even for a full arrangement');
   state.ending = true; state.chain = 'AABB';
   assert.deepEqual(state, before, 'reading the clock does not edit music');
-  state.current = 3; state.artist.title = 'Another title';
   const unchanged = trackTiming(state);
+  state.current = 3; state.artist.title = 'Another title';
   assert.equal(trackTiming(state), unchanged, 'playhead and display identity do not reset the clock');
   state.chain = 'AABBCC';
   assert.equal(trackTiming(state).duration, 12, 'an arrangement edit invalidates its old duration');
@@ -33,6 +36,92 @@ import { trackTiming, trackSection, formatTime } from '../js/track-timing.js';
   assert.notEqual(score.duration, score.steps * 15 / state.bpm, 'a breathing score is not timed as a flat metronome');
   assert.equal(formatTime(59.99), '0:59', 'clock never displays impossible 0:60');
   assert.equal(formatTime(60), '1:00');
+}
+
+// Run the real public transport controller with a controlled audio clock and a
+// non-rendering Engine. This is lifecycle coverage, not audible-ending proof.
+// Native generated-track completion is verified separately in the browser.
+{
+  const source = readFileSync(new URL('../js/player.js', import.meta.url), 'utf8')
+    .replace(/^import[^;]+;\s*/gm, '').replace(/^export /gm, '');
+  function harness(ready = true) {
+    let now = 0, unblock, ended = 0, engine;
+    const intervals = new Set(), timeouts = new Set(), outcomes = [], starts = [], hits = [];
+    class Context {
+      state = 'running';
+      get currentTime() { return now; }
+    }
+    class FakeEngine {
+      constructor(ctx, state) { engine = this; this.state = state; this.stepDur = 15 / state.bpm; this.syncLatency = .05; }
+      applyAll() {}
+      panic() {}
+    }
+    class FakeSequencer {
+      tick(step, at) { hits.push([step, at]); }
+      startAt(step, at) { starts.push([step, at]); }
+    }
+    const scope = {
+      window: { AudioContext: Context }, navigator: { userAgent: '', platform: 'Linux' },
+      Engine: FakeEngine, Sequencer: FakeSequencer, parseChain, sanitize, refreshSong, resumeStep, trackTiming,
+      liveSet: () => null, liveSets: () => [], withTakes: (sets) => sets, setsReady: () => ready,
+      loadSets: () => new Promise((resolve) => { unblock = resolve; }),
+      createPlaybackAnalytics: () => ({ start() {}, end: (outcome) => outcomes.push(outcome) }),
+      setInterval: (fn) => { intervals.add(fn); return fn; }, clearInterval: (fn) => intervals.delete(fn),
+      setTimeout: (fn, ms) => { const timer = { fn, at: now + ms / 1000 }; timeouts.add(timer); return timer; },
+      clearTimeout: (timer) => timeouts.delete(timer),
+    };
+    runInNewContext(source + '\nglobalThis.subject = createPlayer;', scope);
+    const player = scope.subject({ onEnd: () => ended++ });
+    const advance = (to) => {
+      while (now < to) {
+        now = Math.min(to, now + .01);
+        for (const fn of [...intervals]) fn();
+        for (const timer of [...timeouts]) if (timer.at <= now) { timeouts.delete(timer); timer.fn(); }
+      }
+    };
+    return { player, advance, outcomes, hits, starts, decode: () => unblock(), get ended() { return ended; }, get engine() { return engine; } };
+  }
+  const raw = defaultState();
+  Object.assign(raw, { bpm: 120, fresh: 0, chainOn: true, chain: 'AB', ending: true });
+  const h = harness();
+  h.player.play(raw, 'fixture');
+  assert.equal(h.player.duration(raw), 4);
+  h.advance(4.36);
+  assert.equal(h.player.playing, true, 'scheduling the final step does not prematurely finish playback');
+  assert.equal(h.ended, 0);
+  h.advance(4.41);
+  assert.equal(h.player.playing, false, 'natural completion releases the playing state after its existing tail');
+  assert.equal(h.ended, 1);
+  assert.deepEqual(h.hits.map(([step]) => step), Array.from({ length: 32 }, (_, i) => i), 'the whole arrangement is scheduled exactly once');
+  h.advance(9);
+  assert.equal(h.ended, 1, 'a stopped timer cannot emit duplicate natural completion');
+  assert.equal(h.outcomes.filter((o) => o === 'complete').length, 1);
+  h.player.play(raw, 'fixture'); h.advance(9.5); h.player.stop(); h.advance(20);
+  assert.equal(h.ended, 1, 'manual Stop is not a natural finish');
+  assert.equal(h.player.position, 0);
+
+  const resumed = harness();
+  resumed.player.play(raw, 'fixture'); resumed.advance(2.5);
+  const locks = resumed.engine.recLock;
+  resumed.player.pause(); resumed.advance(10);
+  assert.equal(resumed.ended, 0, 'pause cannot complete a track in the background');
+  assert.equal(resumed.player.paused, true);
+  resumed.player.resume();
+  assert.equal(resumed.engine.recLock, locks, 'resume retains the actual instrument choice lock');
+  assert.equal(resumed.starts[0][0], 16, 'resume starts at the sounding bar');
+  resumed.advance(13);
+  assert.equal(resumed.ended, 1, 'resuming into the final bar can naturally complete');
+  assert.equal(resumed.player.paused, false);
+
+  const loading = harness(false);
+  loading.player.play(raw, 'fixture');
+  assert.equal(loading.player.loading, true);
+  loading.player.stop(); loading.decode();
+  await Promise.resolve(); loading.advance(30);
+  assert.equal(loading.player.playing, false, 'late decode cannot resurrect cancelled playback');
+  assert.equal(loading.player.loading, false);
+  assert.equal(loading.hits.length, 0);
+  assert.equal(loading.ended, 0, 'cancelled preload is not a natural finish');
 }
 
 function fakeSession({ throwOn = [] } = {}) {
