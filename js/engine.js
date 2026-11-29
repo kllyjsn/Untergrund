@@ -411,7 +411,7 @@ const REGGAETON_GUITAR_HOOK_EQ = [
   [2643.88, 33.41, -12.32], [2792, 32, -21],
   [2958.34, 18.65, -18.9], [3085.16, 75.05, -20.79],
 ];
-const DEEP_KEYS_GAIN = 4.2, DEEP_KEYS_STAB_UNDER = 0.35;
+const DEEP_KEYS_GAIN = 4.2, DEEP_KEYS_STAB_UNDER = 0.35, DEEP_KEYS_CLAP_CARVE = -12;
 // Deep House's clap, hats and shaker carry the groove's snap and the top of the mix, so they ride above their faders.
 // The Studio's selected genre, for untagged patterns in projects with no song style; js/main.js sets it, so exports get it too.
 let studioStyle = () => undefined;
@@ -1715,7 +1715,7 @@ export class Engine {
     }
     switch (id) {
       case 'kick': return this.kick(t, v);
-      case 'clap': return this.clap(t, v);
+      case 'clap': return this.clap(t, v, underHarp);
       case 'snare': return this.snare(t, v);
       case 'ch': return this.hat(t, v, false);
       case 'oh': return this.hat(t, v, true);
@@ -2113,7 +2113,7 @@ export class Engine {
     this.duckAt(t, v);
   }
 
-  clap(t, v) {
+  clap(t, v, underHook = false) {
     if (this.playbackStyle === 'bailefunk') return this.funkDrum('clap', t, v);
     const p = this.state.params.clap, out = this.ch.clap.input;
     const sp = (0.6 + p.spread * 0.9) * (0.88 + hash(t * 997, 5) * 0.24);
@@ -2134,7 +2134,10 @@ export class Engine {
     if (!this.hardTechno) g.gain.setValueAtTime(v * k, t + last);
     if (this.hardTechno) g.gain.linearRampToValueAtTime(v * k, t + last + 0.002);
     g.gain.exponentialRampToValueAtTime(EPS * k, t + last + p.decay);
-    n.connect(bp).connect(hp).connect(g).connect(out);
+    // Under a piano riff note the clap clears the 2–5 kHz band where the note's hammer speaks.
+    let pre = hp;
+    if (underHook) { const carve = this.filter('peaking', 3000, 1.4); carve.gain.value = DEEP_KEYS_CLAP_CARVE; pre = hp.connect(carve); }
+    n.connect(bp).connect(hp); pre.connect(g).connect(out);
     this.retire(n, g);
   }
 
@@ -4353,9 +4356,10 @@ export class Engine {
       out.channelCount = 2; out.channelCountMode = 'explicit';
       const pres = (this.deepKeysPresence ||= new Map());
       if (!pres.has(out)) {
-        const body = this.filter('peaking', 750, 0.9), f = this.filter('peaking', 3000, 0.8);
-        body.gain.value = -9; f.gain.value = 7;
-        body.connect(f).connect(out); pres.set(out, body);
+        // The notch takes down the samples' G♯ partial at 2.52 kHz, which rings on as a line once the riff is up front.
+        const body = this.filter('peaking', 750, 0.9), f = this.filter('peaking', 3000, 0.8), gs = this.filter('peaking', 2522, 40);
+        body.gain.value = -9; f.gain.value = 7; gs.gain.value = -12;
+        body.connect(f).connect(gs).connect(out); pres.set(out, body);
       }
       if (set) {
         const len = Math.max(0.3, Math.min(dur * 1.6, dur + this.stepDur * 1.5));
@@ -4363,7 +4367,7 @@ export class Engine {
         // Right-hand octaves, as house pianists play a riff, with a hammer that is bright for its first few ms
         // and a puff of felt noise: the attack reads on small speakers without leaving a sustained resonant line.
         const hammer = this.filter('peaking', 3500, 0.7);
-        hammer.gain.setValueAtTime(12, t); hammer.gain.setTargetAtTime(0, t + 0.012, 0.015);
+        hammer.gain.setValueAtTime(15, t); hammer.gain.setTargetAtTime(0, t + 0.02, 0.015);
         hammer.connect(pres.get(out));
         const nz = this.noiseSrc(t, 0.06), bp = this.filter('bandpass', 3000, 0.7), ng = this.gain(0);
         this.adEnv(ng.gain, t, v * 0.5, 0.001, 0.045);
@@ -5784,6 +5788,13 @@ function peakStep(s) {
   for (let i = 16; i < 32; i++) if (s[i] && s[i][1] >= 2 && (at < 0 || s[i][0] > s[at][0])) at = i;
   return at;
 }
+// Whether the lead sounds its motif step: it breathes in phrase three, plays only the call
+// in call-only mode, and drops out for the last half bar before a drop unless the style is smooth.
+function leadSounds(hk, hm, abs, bar, i16, dropNext, smooth) {
+  const hi = abs % 32, x = hk.x || { space: 0.4 };
+  const breathe = hm > 1 && Math.floor(bar / 2) % 4 === 2 && hi < 16 && hash(abs, 95) < 0.2 + x.space * 0.45;
+  return !!hk.s[hi] && (hm > 1 || hi < 16) && !breathe && !(dropNext && i16 >= 8 && !smooth);
+}
 function hookBusy(hk, hi, hm) {
   const plays = (j) => hk.s[j] && (hm > 1 || j < 16);
   for (let k = 0; k < 16; k++) { const j = (hi - k + 32) % 32; if (plays(j) && hk.s[j][1] > k) return true; }
@@ -6154,6 +6165,11 @@ export class Sequencer {
     const roller = rp >= 0 && i16 >= fillAt && pat.steps.snare.some(Boolean) ? 'snare' : 'clap';
     const grid = { abs, tt, bar, i16, vary, rp, pos, n, fillAt, roller, pk, band, sung, hum: s.master.humanize || 0, liveKit: Math.round(s.master.kit || 0) === 1, hp };
     const hitContext = editable ? { e, cur: this.cur, runLen: this.runLen, smooth: this.smooth, build: this.build } : null;
+    const hm = pat.hm || 0, scale = SCALES[s.scale]?.notes || SCALES.minor.notes;
+    const hk = sung ? null : pat.hook && !pat.hook.h && this.songBars ? (pat.sec === 'pre' ? this.climb(pat.hook, bar % 4, scale) : this.motif(pat.hook, motifPlan(bar, this.songBars, this.cur, pat.hook.s.filter(Boolean).length), scale)) : pat.hook;
+    const leadOn = !s.mutes.stab && (!anySolo || s.solos.stab), busy = sung ? this.songBars && leadOn && sung.busy[i16] : this.songBars && hk && hm && leadOn && hookBusy(hk, abs % 32, hm);
+    // A clap under a piano riff note the lead actually plays clears the band where the note's hammer speaks.
+    const underRiff = pat.hook?.v === 'deepkeys' && !!hm && leadOn && !!hk && leadSounds(hk, hm, abs, bar, i16, this.dropNext, this.smooth);
     let kickAt;
     for (const id of TRACK_IDS) {
       const on = !held && (!alone || (alone === 'stab' && id === 'stab')) && !s.mutes[id] && (!anySolo || s.solos[id]);
@@ -6220,6 +6236,7 @@ export class Sequencer {
           // The final chorus's dropout bar leaves only the lead or the chords: no drum is planned or replanned into it.
           if (!current || current.peak === 'dropout') return null;
           const hit = this.gridHit.call(hitContext, id, current, grid);
+          if (hit?.method === 'trigger' && id === 'clap' && underRiff) hit.args[3] = true;
           return hit && { ...hit, key: JSON.stringify([hit.method, ...hit.args]), step, scale, harm };
         });
         if (id === 'kick') kickAt = hit?.time;
@@ -6232,14 +6249,12 @@ export class Sequencer {
       const hit = this.gridHit(id, pat, grid);
       // Under the piano riff the chord stab still plays, but softer, so the riff's attack reads over it.
       if (hit && id === 'stab' && hookStep && pat.hook?.v === 'deepkeys') hit.args[2] *= DEEP_KEYS_STAB_UNDER;
+      if (hit?.method === 'trigger' && id === 'clap' && underRiff) hit.args[3] = true;
       if (hit) e[hit.method](...hit.args);
       if (id === 'kick') kickAt = hit?.time;
     }
     // A band adds players by section (BAND_LAYER): strings under the changes, a piano doubling the strum.
     if (band && !alone && i16 % 8 === 0 && pat.sec && !pat.score && !s.mutes.stab && (!anySolo || s.solos.stab)) e.bandLayer(tt, pat.sec, i16, s.artist?.style);
-    const hm = pat.hm || 0, scale = SCALES[s.scale]?.notes || SCALES.minor.notes;
-    const hk = sung ? null : pat.hook && !pat.hook.h && this.songBars ? (pat.sec === 'pre' ? this.climb(pat.hook, bar % 4, scale) : this.motif(pat.hook, motifPlan(bar, this.songBars, this.cur, pat.hook.s.filter(Boolean).length), scale)) : pat.hook;
-    const leadOn = !s.mutes.stab && (!anySolo || s.solos.stab), busy = sung ? this.songBars && leadOn && sung.busy[i16] : this.songBars && hk && hm && leadOn && hookBusy(hk, abs % 32, hm);
     const sp = pat.steps.stab;
     const roots = rootsFor(s, pat);
     const emptyEnding = roots?.answer === 'fiddle' && (sung ? !sung.busy.slice(12, 15).some(Boolean) : !hk || ![12, 13, 14].some((j) => hookBusy(hk, (abs - i16 + j) % 32, hm)));
@@ -6273,9 +6288,7 @@ export class Sequencer {
       // One remembered motif, played like a musician: breathe in phrase three,
       // lean into answers, then spend the octave leap only at the peak (in a song, only in the chorus).
       const ph = Math.floor(bar / 2) % 4;
-      const breathe = hm > 1 && ph === 2 && hi < 16 && hash(abs, 95) < 0.2 + x.space * 0.45;
-      // The lead also drops out for the last half bar before a drop, leaving the riser and snare roll alone; a smooth style keeps it playing.
-      if (st && (hm > 1 || hi < 16) && !breathe && !(this.dropNext && i16 >= 8 && !this.smooth)) {
+      if (leadSounds(hk, hm, abs, bar, i16, this.dropNext, this.smooth)) {
         const lift = (hm > 1 && hi >= 16 && (hk.up || (ph === 3 && x.risk >= 0.3)) && (!pat.sec || pat.sec === 'chorus') ? 12 : 0) + (this.keyLift || 0);
         const b = 0.58 + 0.42 * ((bar % 8) / 7);
         const answer = hi >= 16;
