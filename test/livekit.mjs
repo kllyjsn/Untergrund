@@ -440,6 +440,11 @@ assert.deepEqual(BAND_LAYER.rock.chorus.parts, ['org']);
     assert(over < 4 && over > -8, `${name}: harmonic ${k} ${over.toFixed(1)} dB from its neighbours`);
     assert(x[x.length - 1] === 0, `${name}: ends at ${x[x.length - 1]}, not digital zero`);
   }
+  // F#4's upper partials stay under the 10 dB screen: agtr_66's 10th (3.71 kHz) and agtrb_66's 11th (4.09 kHz, notched).
+  for (const [name, k] of [['agtr_66', 10], ['agtrb_66', 11]]) {
+    const over = fromNeighbours(take(name, 369.99).partial, k, [k - 2, k - 1, k + 1, k + 2]);
+    assert(over < 10, `${name}: harmonic ${k} ${over.toFixed(1)} dB over its neighbours`);
+  }
   // E♭4's 10th (3.13 kHz) is notched to its neighbours; its 7th to 11th all stay near theirs, and the 9th (2.81 kHz) keeps its unnotched level.
   for (const [name, h9] of [['agtr_63', 24.773], ['agtrb_63', 27.287]]) {
     const { x, partial } = take(name, 311.13);
