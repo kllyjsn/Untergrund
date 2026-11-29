@@ -408,7 +408,7 @@ const REGGAETON_GUITAR_HOOK_EQ = [
   [2643.88, 33.41, -12.32], [2792, 32, -21],
   [2958.34, 18.65, -18.9], [3085.16, 75.05, -20.79],
 ];
-const DEEP_KEYS_GAIN = 4.2, DEEP_KEYS_STAB_UNDER = 0.35;
+const DEEP_KEYS_GAIN = 4.2, DEEP_KEYS_STAB_UNDER = 0.35, DEEP_KEYS_CLAP_CARVE = -14;
 // Deep House's clap, hats and shaker carry the groove's snap and the top of the mix, so they ride above their faders.
 // The Studio's selected genre, for untagged patterns in projects with no song style; js/main.js sets it, so exports get it too.
 let studioStyle = () => undefined;
@@ -1712,7 +1712,7 @@ export class Engine {
     }
     switch (id) {
       case 'kick': return this.kick(t, v);
-      case 'clap': return this.clap(t, v);
+      case 'clap': return this.clap(t, v, underHarp);
       case 'snare': return this.snare(t, v);
       case 'ch': return this.hat(t, v, false);
       case 'oh': return this.hat(t, v, true);
@@ -2110,7 +2110,7 @@ export class Engine {
     this.duckAt(t, v);
   }
 
-  clap(t, v) {
+  clap(t, v, underHook = false) {
     if (this.playbackStyle === 'bailefunk') return this.funkDrum('clap', t, v);
     const p = this.state.params.clap, out = this.ch.clap.input;
     const sp = (0.6 + p.spread * 0.9) * (0.88 + hash(t * 997, 5) * 0.24);
@@ -2131,7 +2131,10 @@ export class Engine {
     if (!this.hardTechno) g.gain.setValueAtTime(v * k, t + last);
     if (this.hardTechno) g.gain.linearRampToValueAtTime(v * k, t + last + 0.002);
     g.gain.exponentialRampToValueAtTime(EPS * k, t + last + p.decay);
-    n.connect(bp).connect(hp).connect(g).connect(out);
+    // Under a piano riff note the clap clears the 2–5 kHz band where the note's hammer speaks.
+    let pre = hp;
+    if (underHook) { const carve = this.filter('peaking', 3300, 0.6); carve.gain.value = DEEP_KEYS_CLAP_CARVE; pre = hp.connect(carve); }
+    n.connect(bp).connect(hp); pre.connect(g).connect(out);
     this.retire(n, g);
   }
 
@@ -4350,9 +4353,10 @@ export class Engine {
       out.channelCount = 2; out.channelCountMode = 'explicit';
       const pres = (this.deepKeysPresence ||= new Map());
       if (!pres.has(out)) {
-        const body = this.filter('peaking', 750, 0.9), f = this.filter('peaking', 3000, 0.8);
-        body.gain.value = -9; f.gain.value = 7;
-        body.connect(f).connect(out); pres.set(out, body);
+        // The notch takes down the samples' G♯ partial at 2.52 kHz, which rings on as a line once the riff is up front.
+        const body = this.filter('peaking', 750, 0.9), f = this.filter('peaking', 3000, 0.8), gs = this.filter('peaking', 2522, 24);
+        body.gain.value = -9; f.gain.value = 7; gs.gain.value = -12;
+        body.connect(f).connect(gs).connect(out); pres.set(out, body);
       }
       if (set) {
         const len = Math.max(0.3, Math.min(dur * 1.6, dur + this.stepDur * 1.5));
@@ -4360,7 +4364,7 @@ export class Engine {
         // Right-hand octaves, as house pianists play a riff, with a hammer that is bright for its first few ms
         // and a puff of felt noise: the attack reads on small speakers without leaving a sustained resonant line.
         const hammer = this.filter('peaking', 3500, 0.7);
-        hammer.gain.setValueAtTime(12, t); hammer.gain.setTargetAtTime(0, t + 0.012, 0.015);
+        hammer.gain.setValueAtTime(15, t); hammer.gain.setTargetAtTime(0, t + 0.02, 0.015);
         hammer.connect(pres.get(out));
         const nz = this.noiseSrc(t, 0.06), bp = this.filter('bandpass', 3000, 0.7), ng = this.gain(0);
         this.adEnv(ng.gain, t, v * 0.5, 0.001, 0.045);
@@ -6229,6 +6233,7 @@ export class Sequencer {
       const hit = this.gridHit(id, pat, grid);
       // Under the piano riff the chord stab still plays, but softer, so the riff's attack reads over it.
       if (hit && id === 'stab' && hookStep && pat.hook?.v === 'deepkeys') hit.args[2] *= DEEP_KEYS_STAB_UNDER;
+      if (hit?.method === 'trigger' && id === 'clap' && hookStep && pat.hook?.v === 'deepkeys') hit.args[3] = true;
       if (hit) e[hit.method](...hit.args);
       if (id === 'kick') kickAt = hit?.time;
     }
