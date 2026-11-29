@@ -51,8 +51,10 @@ import { readShareParams, decodeSong, normalizeSong, remixState } from './share-
 import { dailyDrop, dropSong, isDropDate } from './daily.js';
 import { songTimeline } from './timeline-ui.js';
 import { handoffStep, reanchor, MIN_LEAD } from './handoff.js';
-import { createNowPlaying, resumeStep, songClock } from './media-session.js';
-import { drawArtwork, artSeed } from './artwork.js';
+import { createNowPlaying, resumeStep } from './media-session.js';
+import { createReactions } from './reactions-ui.js';
+import { drawArtwork, artworkKey } from './artwork.js';
+import { trackTiming, formatTime, GROOVE_STYLES, sectionName } from './track-timing.js';
 import { applyPart } from './jam.js';
 
 const savedProject = load(true);
@@ -76,6 +78,47 @@ let roomFirstNote = null;
 let queuedRoomSwitch = null, roomReplayLoad = null;
 // A song waiting for its downbeat: { step, from, plan, out } (see queueSong).
 let handoff = null;
+// The scheduler adopts the next state ahead of its audible downbeat. Keep its old
+// identity on screen until that audio-clock instant, including during navigation.
+let pendingListening = null, listeningClock = null, listeningOutcome = '', heardStep = 0;
+const audibleState = () => pendingListening?.previous || state;
+function markListeningClock(step, at) {
+  const timing = trackTiming(state);
+  listeningClock = { at: at + (engine?.syncLatency || 0), offset: timing.at(step), timing };
+  heardStep = step;
+}
+function listeningTime() {
+  const timing = playing || paused ? listeningClock?.timing || ui.npTiming : ui.npTiming || listeningClock?.timing;
+  const live = artistLive || roomResume;
+  const duration = live || !audibleState().ending ? null : timing?.duration;
+  const elapsed = paused ? (timing?.at(paused.step) || 0) : playing && listeningClock
+    ? listeningClock.offset + Math.max(0, ctx.currentTime - listeningClock.at) : listeningOutcome === 'complete' ? duration || 0 : 0;
+  return { elapsed: duration ? Math.min(duration, elapsed) : elapsed, duration, mode: live ? 'LIVE' : timing?.waiting ? '—' : 'LOOP' };
+}
+function finishListeningHandoff(audible = true) {
+  const p = pendingListening;
+  if (!p || audible && ctx.currentTime < p.at) return;
+  clearTimeout(p.timer);
+  pendingListening = null;
+  if (audible) markListeningClock(0, p.rawAt);
+  if (audible && playing) beginListen(listenPos(0));
+  if (audible) { renderHome(); miniAt = 0; }
+  syncNowPlaying();
+}
+function waitForListeningHandoff(p) {
+  if (pendingListening !== p) return;
+  const wait = (p.at - ctx.currentTime) * 1000;
+  if (wait > 0) p.timer = setTimeout(() => waitForListeningHandoff(p), Math.min(200, wait + 1));
+  else finishListeningHandoff();
+}
+function cancelNextSong(expected = handoff) {
+  if (!expected || handoff !== expected) return;
+  handoff = null;
+  engine.handoffCancel();
+  renderHome();
+  miniAt = 0;
+  toast('Next track cancelled. This track keeps playing.');
+}
 const uiQueue = [];
 let selected = 'kick';
 let family = localStorage.getItem('untergrund.family') || 'TECHNO';
@@ -113,7 +156,7 @@ const ui = { rows: {}, playhead: -1 };
 const app = document.getElementById('app');
 const roomLights = h('div', { class: 'room-lights', 'aria-hidden': 'true' }, h('i', { class: 'l-key' }), h('i', { class: 'l-air' }), h('i', { class: 'l-floor' }));
 document.body.prepend(roomLights);
-const isText = (el) => el && (el.tagName === 'INPUT' || el.tagName === 'SELECT' || el.tagName === 'TEXTAREA');
+const isText = (el) => el && (el.isContentEditable || el.tagName === 'INPUT' || el.tagName === 'SELECT' || el.tagName === 'TEXTAREA');
 
 let saveTimer = 0;
 // While someone else's song plays (shared link, jukebox) the listener's own project stays untouched in storage.
@@ -488,6 +531,7 @@ function queueSong(plan) {
 // room clock; the new song starts from its own bar 1 at its own tempo (snapped on the bar).
 function landSong(t) {
   const { plan } = handoff;
+  const previous = clone(state);
   handoff = null;
   const fromBpm = state.bpm;
   if (!trackingReplay) playbackStats.end('skip');
@@ -510,7 +554,10 @@ function landSong(t) {
   uiQueue.length = 0;
   lastPlayedPat = null;
   lastPlayedPos = null;
-  return () => { plan.finish(true); beginListen(listenPos(0)); syncNowPlaying(); };
+  const view = pendingListening = { previous, plan, rawAt: t, at: t + (engine.syncLatency || 0), timer: 0 };
+  // Keep the existing save/persist callback atomic with scheduler adoption. Only
+  // the listening identity and its start signal wait for the audible downbeat.
+  return () => { plan.finish(true); waitForListeningHandoff(view); };
 }
 
 // A song on recorded instruments holds its first downbeat until they're decoded (up to 8 s); a score waits longer,
@@ -570,6 +617,8 @@ function start({ step = 0, delay = 0.06, startsAt = null, stepWall = null, room 
   if (handoff) { handoff = null; engine.handoffCancel(); }
   const wait = stepWall === null ? Math.max(0.01, delay) : (stepWall - wallNow) / 1000;
   nextTime = switchAt ?? roomMediaTime(audioNow + wait - (room ? engine.finalPeakLatency ?? 0 : 0), room, mediaRoute);
+  listeningOutcome = '';
+  markListeningClock(abs, nextTime);
   seq.startAt(abs, Math.max(audioNow, nextTime));
   state.current = seq.cur;
   songOver = false;
@@ -621,6 +670,11 @@ function cancelRoomPrime() {
 }
 
 function stop(playbackOutcome = 'stop') {
+  // A committed switch cannot be cancelled; retain its generated/saved state if
+  // Stop arrives in the few milliseconds before its visual clock catches up.
+  finishListeningHandoff(false);
+  listeningOutcome = playbackOutcome;
+  heardStep = playbackOutcome === 'complete' ? Math.max(0, (listeningClock?.timing.steps || 1) - 1) : 0;
   const next = playbackOutcome === 'complete' ? queuedRoomSwitch : null;
   if (next?.track) return;
   queuedRoomSwitch = roomReplayLoad = null;
@@ -677,9 +731,12 @@ function recordPlayback(source, at, step) {
 
 // Where the listener is in the song now: bar, length in bars and the section name.
 function listenPos(step = playing && seq ? abs - seq.origin : paused?.step ?? 0) {
-  const sid = STYLES[state.artist?.style] ? state.artist.style : style;
-  const sc = pat()?.score ? ui.npScore : null;
-  const chain = state.chainOn ? parseChain(state.chain) : [];
+  const source = audibleState();
+  if (pendingListening) step = heardStep;
+  const sid = STYLES[source.artist?.style] ? source.artist.style : style;
+  const spec = source.patterns[source.current]?.score;
+  const sc = spec ? compose(spec) : null;
+  const chain = source.chainOn ? parseChain(source.chain) : [];
   const bars = sc ? sc.bars : chain.length;
   const bar = Math.max(0, Math.floor(step / (sc?.barLen || 16)));
   const sec = sc ? sc.sections.findLast((x) => x.at <= bar)?.name : chain.length ? sectionName(sid, chain[Math.min(bar, chain.length - 1)]) : PATTERN_NAMES[state.current];
@@ -727,7 +784,7 @@ function clearPaused() {
 }
 function pause(reason = 'remote') {
   if (!playing && !tuning) return;
-  const step = playing ? resumeStep({ next: abs, origin: seq.origin, ahead: nextTime - ctx.currentTime, stepSec: engine.stepDur, ended: songOver }) : 0;
+  const step = playing ? resumeStep({ next: abs, origin: seq.origin, ahead: nextTime - ctx.currentTime + (engine.syncLatency || 0), stepSec: engine.stepDur, ended: songOver, barLen: trackTiming(state).barLen }) : 0;
   const live = artistLive && { ...artistLive, bar: -1 };
   const rejoin = roomResume;
   const room = roomPlayback;
@@ -814,15 +871,15 @@ function radioButton() {
 
 // Lock-screen cover: the song's own procedural artwork, drawn once per song off the critical path.
 let cover = { key: '', url: '' };
-function coverArt(title, sid) {
-  const key = `${title}|${sid}|${state.bpm}|${state.chain}`;
+function coverArt(title, sid, source = audibleState()) {
+  const key = `${title}|${sid}|${artworkKey(source)}`;
   if (cover.key !== key) {
     if (cover.url) URL.revokeObjectURL(cover.url);
-    const mine = cover = { key, url: '' }, s = state;
+    const mine = cover = { key, url: '' }, s = source;
     setTimeout(() => {
       if (cover !== mine) return;
       try {
-        drawArtwork(s, { title, style: STYLES[sid]?.name, seed: artSeed(key), size: 512 }).toBlob((b) => {
+        drawArtwork(s, { title, style: STYLES[sid]?.name, size: 512 }).toBlob((b) => {
           if (cover !== mine || !b) return;
           mine.url = URL.createObjectURL(b);
           syncNowPlaying();
@@ -835,7 +892,7 @@ function coverArt(title, sid) {
 
 function syncNowPlaying() {
   if (!nowPlaying.supported || (!ctx && !jukeboxNow)) return;
-  const jb = jukeboxNow, a = state.artist || {}, song = guest?.song, live = artistLive || paused?.live;
+  const jb = jukeboxNow, source = audibleState(), a = source.artist || {}, song = guest?.song, live = artistLive || paused?.live;
   const sid = STYLES[a.style] ? a.style : style;
   // A recorded set in the Jukebox plays through its own audio element.
   const ownAudio = jb?.playing() != null;
@@ -851,9 +908,9 @@ function syncNowPlaying() {
   // A Club listener follows the room: no skipping ahead of it.
   const room = !!roomResume && !jb;
   nowPlaying.actions({ play: remote.play, pause: remote.pause, nexttrack: room ? null : remote.nexttrack, previoustrack: room ? null : remote.previoustrack });
-  const timed = !ownAudio && !live && !room && !pat()?.score && state.chainOn;
-  const step = playing ? abs - seq.origin - Math.max(0, nextTime - ctx.currentTime) / engine.stepDur : paused?.step || 0;
-  nowPlaying.position((timed && songClock({ bars: parseChain(state.chain).length, bpm: state.bpm, step })) || {});
+  const timed = !ownAudio && !live && !room;
+  const time = listeningTime();
+  nowPlaying.position(timed && time.duration ? { duration: time.duration, position: time.elapsed } : {});
 }
 
 function audition(id) {
@@ -985,10 +1042,10 @@ function showPublish({ audio = null, title = '' } = {}) {
 }
 
 function showSongPublish() {
-  const a = state.artist || {};
+  const source = audibleState(), a = source.artist || {};
   const sid = STYLES[a.style] ? a.style : style;
   openSongPublish({
-    state: clone(state), style: sid, artist: a.name || 'UNTERGRUND',
+    state: clone(source), style: sid, artist: a.name || 'UNTERGRUND',
     title: a.title || trackTitle((Math.random() * 144) | 0), toast,
     soundcloud: (title) => showPublish({ title }), jukebox: showJukebox,
     share: (song) => showShare(song, 'publish'),
@@ -996,8 +1053,8 @@ function showSongPublish() {
 }
 
 function currentSong() {
-  const a = state.artist || {};
-  return { state: clone(state), title: a.title || 'Untitled set', artist: a.name || 'UNTERGRUND', style: STYLES[a.style] ? a.style : style, remixOf: state.remixOf };
+  const source = audibleState(), a = source.artist || {};
+  return { state: clone(source), title: a.title || 'Untitled set', artist: a.name || 'UNTERGRUND', style: STYLES[a.style] ? a.style : style, remixOf: source.remixOf };
 }
 // The song whose share sheet is open, so a share made before pressing play still names the song it shared.
 let sharing = null;
@@ -1678,6 +1735,7 @@ const trackActive = (id) => {
 // ---------------- build ----------------
 // keepHeader leaves the transport header in place so an open menu there (style, key, FILE) survives playback redraws.
 function build({ keepHeader = false } = {}) {
+  const focused = app.contains(document.activeElement) ? document.activeElement?.dataset.npFocus : null;
   const top = keepHeader && ui.pats?.closest('header.top');
   if (top?.parentNode === app) { for (const n of [...app.children]) if (n !== top) n.remove(); } else app.innerHTML = '';
   ui.rows = {};
@@ -1685,6 +1743,7 @@ function build({ keepHeader = false } = {}) {
   document.body.dataset.stab = studioTab;
   document.body.dataset.spage = String(stepPage);
   app.append(top?.parentNode === app ? '' : buildHeader(), studioOpen ? studioTabs() : '', buildGenerateHome(), state.patterns[0]?.score ? '' : timeline.mount(), h('main', { class: 'main studio-workspace' }, h('div', { class: 'left' }, buildGrid(), buildEditor()), buildMaster()), buildTabBar());
+  restoreListeningFocus(focused);
   guardPushOffer();
   renderPatterns();
   for (const id of TRACK_IDS) renderRow(id);
@@ -1725,13 +1784,6 @@ const STYLE_HUE = {
   amapiano: '#f5c542', afrobeats: '#ff7b54', reggaeton: '#e83cff', bailefunk: '#4dff4d', trap: '#9b5cff', drill: '#5c7cff', jerseyclub: '#00ffd0', hyperpop: '#ff5ce1',
   pop: '#ff6fae', rnb: '#c77dff', rock: '#ff453a', folk: '#d4a373', country: '#e9b44c',
 };
-const BAND_STYLES = new Set(['pop', 'rnb', 'rock', 'folk', 'country']);
-const GROOVE_STYLES = new Set(['jazzfunk', 'bossa', 'swing', 'modal', 'neosoul', 'boombap', ...HIPHOP_STYLES, 'deephouse', 'ukg', 'euphoric', 'amapiano', 'afrobeats', 'reggaeton', 'trap', 'drill', 'hyperpop', ...BAND_STYLES]);
-const SECTION_NAMES = {
-  groove: ['INTRO', 'BUILD', 'VERSE', 'FILL', 'BRIDGE', 'BRIDGE', 'HOOK', 'HOOK'],
-  club: ['INTRO', 'BUILD', 'DROP', 'FILL', 'BREAKDOWN', 'BREAKDOWN', 'DROP', 'HALF-TIME'],
-};
-const sectionName = (sid, i) => SECTION_NAMES[GROOVE_STYLES.has(sid) ? 'groove' : 'club'][i] || PATTERN_NAMES[i];
 const hue = (id) => STYLE_HUE[id] || '#30d158';
 
 function setSong(on) {
@@ -1879,6 +1931,7 @@ function chooseFavorite(id) {
   selectFamily(STYLES[id].family);
 }
 function generateNow(drop = null, { radio = false } = {}) {
+  if (pendingListening) return toast('The next track is starting. Try again on the downbeat.');
   if (!drop?.date) drop = null;
   roomResume = null;
   queue = null;
@@ -2023,35 +2076,66 @@ function styleCard(id, value, isPlaying) {
   return card;
 }
 
+// Move the cached canvas into rebuilt cards instead of redrawing grain while audio runs.
+let listeningSleeve = { key: '', canvas: null };
+function listeningArtwork(title, sid, source) {
+  const key = `${artworkKey(source)}|${title}|${sid}`;
+  if (listeningSleeve.key !== key) listeningSleeve = {
+    key, canvas: drawArtwork(source, { title, style: STYLES[sid].name, size: 360 }),
+  };
+  return listeningSleeve.canvas;
+}
+
 function buildNowPlaying(primary, feels = null) {
-  const a = state.artist || {};
+  const source = audibleState(), a = source.artist || {};
   const sid = STYLES[a.style] ? a.style : style;
-  const sc = pat()?.score ? compose(pat().score) : null;
-  const chain = sc ? sc.sections : state.chainOn ? parseChain(state.chain) : [];
+  const spec = source.patterns[source.current]?.score;
+  const sc = spec ? compose(spec) : null;
+  const chain = sc ? sc.sections : source.chainOn ? parseChain(source.chain) : [];
   const reactions = reactionButtons();
+  ui.npTiming = trackTiming(source);
+  if (playing && listeningClock && !pendingListening) listeningClock.timing = ui.npTiming;
+  const time = listeningTime();
+  ui.npElapsed = h('b', {}, formatTime(time.elapsed));
+  const status = paused ? 'PAUSED' : tuning ? 'LOADING INSTRUMENTS' : playing ? 'NOW PLAYING' : listeningOutcome === 'complete' ? 'FINISHED' : 'READY TO PLAY';
+  const action = playing ? 'Pause' : paused ? 'Resume' : 'Play';
+  const next = handoff?.plan.next || pendingListening?.plan.next;
+  const queued = next ? h('div', { class: 'np-queued', role: 'group', 'aria-label': 'Next track' },
+    h('div', {}, h('span', {}, 'NEXT'), h('b', {}, next.artist?.title || 'Untitled set'),
+      h('small', {}, pendingListening ? 'Starting on the downbeat…' : handoff.due ? 'Starts on the next bar' : 'Loading instruments. This track keeps playing.')),
+    h('button', { class: 'btn ghost', type: 'button', ...(pendingListening ? { disabled: true } : {}), onclick: () => cancelNextSong(), 'aria-label': 'Cancel next track' }, 'CANCEL')) : null;
   ui.npScore = sc;
-  ui.npCanvas = h('canvas', { class: 'np-viz', width: 1200, height: 220 });
-  ui.npSection = h('b', {}, sc ? sc.sections[0].name : chain.length ? sectionName(sid, chain[0]) : `PATTERN ${PATTERN_NAMES[state.current]}`);
+  ui.npCanvas = h('canvas', { class: 'np-viz', width: 1200, height: 220, 'aria-hidden': 'true' });
+  ui.npSection = h('b', {}, sc ? sc.sections[0].name : chain.length ? sectionName(sid, chain[0]) : `PATTERN ${PATTERN_NAMES[source.current]}`);
   ui.npBar = h('span', {}, sc ? `BAR 1 / ${sc.bars}` : chain.length ? `BAR 1 / ${chain.length}` : '');
   // Long songs show one cell per 4-bar section so the strip stays legible on a phone.
   ui.npGroup = chain.length > 48 ? 4 : 1;
   ui.npCells = Array.from({ length: Math.ceil(chain.length / ui.npGroup) }, () => h('i', { class: 'np-cell' }));
   ui.npChain = chain;
   ui.npStyle = sid;
+  queueMicrotask(() => updateNowPlaying({ abs: paused?.step ?? heardStep }));
   return [
-    h('div', { class: 'now-playing' },
-      h('div', { class: 'np-top' }, h('span', { class: 'np-eyebrow' }, h('i', { class: 'np-dot' }), paused ? 'PAUSED' : 'NOW PLAYING'), h('span', { class: 'np-top-r' }, radioButton(), reactions.buttons)),
+    h('div', { class: 'now-playing', 'data-state': playing ? 'playing' : paused ? 'paused' : 'ready' },
+      h('div', { class: 'np-top' }, h('span', { class: 'np-eyebrow' }, h('i', { class: 'np-dot' }), status), h('span', { class: 'np-top-r' }, radioButton(), reactions.buttons)),
       reactions.reasons,
-      h('h1', {}, a.title || 'Untitled set'),
+      h('div', { class: 'np-identity' },
+      h('div', { class: 'np-sleeve', 'aria-hidden': 'true' }, listeningArtwork(a.title || 'Untitled set', sid, source)),
+      h('div', { class: 'np-caption' }, h('h1', {}, a.title || 'Untitled set'),
       // A listener hears a feeling, not a tempo and key (those stay in Studio); songs without one show tempo and key.
-      h('div', { class: 'np-meta' }, [a.name || 'UNTERGRUND', STYLES[sid].name, ...(!sc && isFeel(state.feel) ? [FEELS[state.feel].label.toUpperCase()]
-        : [`${state.bpm} BPM`, sc?.meta ? sc.meta.key.toUpperCase() : `${KEYS[state.key]} ${sc ? (pat().score.mode === 'm' ? 'MINOR' : 'MAJOR') : SCALES[state.scale]?.name || 'MINOR'}`])]
-        .flatMap((v, i) => [i ? ' ' : '', h('span', {}, i ? `· ${v}` : v)])),
-      ui.npCanvas,
-      h('div', { class: 'np-progress' }, h('div', { class: 'np-label' }, ui.npSection, ui.npBar), h('div', { class: 'np-cells' }, ui.npCells))),
+      h('div', { class: 'np-meta' }, [a.name || 'UNTERGRUND', STYLES[sid].name, ...(!sc && isFeel(source.feel) ? [FEELS[source.feel].label.toUpperCase()]
+        : [`${source.bpm} BPM`, sc?.meta ? sc.meta.key.toUpperCase() : `${KEYS[source.key]} ${sc ? (spec.mode === 'm' ? 'MINOR' : 'MAJOR') : SCALES[source.scale]?.name || 'MINOR'}`])]
+        .flatMap((v, i) => [i ? ' ' : '', h('span', {}, i ? `· ${v}` : v)])))),
+      h('div', { class: 'np-transport', role: 'group', 'aria-label': 'Playback' },
+        h('button', { class: 'np-play' + (playing ? ' on' : ''), type: 'button', ...(tuning ? { disabled: true } : {}),
+          title: paused ? 'Resume from the start of this bar (Space)' : `${action} (Space)`,
+          'data-np-focus': 'play', onclick: () => playing ? remote.pause() : remote.play() }, h('i', { 'aria-hidden': 'true' }), tuning ? 'LOADING…' : action.toUpperCase()),
+        h('button', { class: 'np-end btn ghost', type: 'button', 'data-np-focus': 'stop', ...(!playing && !paused && !tuning ? { disabled: true } : {}), onclick: () => stop(),
+          title: 'Stop and return to the beginning. Recording is separate.' }, h('i', { 'aria-hidden': 'true' }), tuning ? 'CANCEL LOADING' : 'STOP'),
+        h('span', { class: 'np-time', 'aria-label': 'Track time' }, ui.npElapsed, h('span', {}, time.duration ? ` / ${formatTime(time.duration)}` : ` · ${time.mode}`))),
+      h('div', { class: 'np-progress', role: 'group', 'aria-label': 'Song arrangement (not seekable)' }, h('div', { class: 'np-label' }, ui.npSection, ui.npBar), h('div', { class: 'np-cells' }, ui.npCells)),
+      h('div', { class: 'np-energy' }, h('span', {}, 'LIVE ENERGY'), ui.npCanvas), queued),
     h('div', { class: 'generate-actions np-actions' },
-      paused ? h('button', { class: 'np-stop resume', title: 'Resume (Space)', 'aria-label': 'Resume', onclick: toggle }, h('i'))
-        : h('button', { class: 'np-stop', title: 'Stop (Space)', 'aria-label': 'Stop', onclick: toggle }, h('i')),
+      h('span', { class: 'np-create-label' }, 'NEXT GENERATION'),
       primary,
       feels,
       ...lifecycleActions()),
@@ -2064,6 +2148,7 @@ const DOWN_WHY = { boring: 'Boring', no_feeling: "Didn't feel anything", sounds_
 // Now Playing can render before the next song's listen begins (song handoffs), so the controls repaint once it has.
 // Now Playing and the mini-player each have a set; a tap on either repaints both.
 const reactionPaints = new Set();
+const reactionViews = { full: { id: '', open: false }, mini: { id: '', open: false } };
 function paintReactions() {
   for (const p of reactionPaints) if (p.el.isConnected) p(); else reactionPaints.delete(p);
   ui.lib?.paint();
@@ -2072,31 +2157,29 @@ function beginListen(pos) {
   listens.begin(listenCtx(), pos);
   paintReactions();
 }
-function reactionButtons() {
+function reactionButtons(surface = 'full') {
   const l = listens.recent();
-  if (!l) return { buttons: null, reasons: null };
-  const chips = Object.entries(DOWN_WHY).map(([why, label]) => h('button', { class: 'np-why-chip', type: 'button', 'data-why': why,
-    onclick: () => {
+  if (!l || l.fp !== songFingerprint(audibleState())) return { buttons: null, reasons: null };
+  const view = reactionViews[surface];
+  if (view.id !== l.id) { view.id = l.id; view.open = false; }
+  const tap = (fn) => {
+    const on = fn(listenPos());
+    if (on != null) { paintReactions(); nativeHaptic(on ? 'medium' : 'light'); }
+    return on;
+  };
+  const controls = createReactions({ view, labels: DOWN_WHY,
+    getState: () => { const cur = listens.recent(); return { id: cur?.id || '', loved: listens.isLoved(cur?.fp), downed: listens.isDowned(cur?.fp), why: cur?.why }; },
+    onLove: () => tap(listens.toggleLove), onDown: () => tap(listens.toggleDown),
+    onReason: (why) => {
       if (!listens.reason(why, listenPos())) return;
       paintReactions(); nativeHaptic('light');
       // Not for me, and why: with Radio on, the next song takes over on the bar.
       if (playing && radioPlays()) { trackEvent('radio', { kind: 'skip' }); radioNext(why); }
-    } }, label));
-  const reasons = h('div', { class: 'np-why', role: 'group', 'aria-label': 'Why? (optional)' }, h('span', {}, 'WHY?'), chips);
-  const tap = (fn) => () => { const on = fn(listenPos()); if (on != null) { paintReactions(); nativeHaptic(on ? 'medium' : 'light'); } };
-  const love = h('button', { class: 'np-love', type: 'button', 'aria-label': 'Love this song', onclick: tap(listens.toggleLove) }, h('i', { 'aria-hidden': 'true' }));
-  const down = h('button', { class: 'np-down', type: 'button', 'aria-label': 'Not for me', onclick: tap(listens.toggleDown) }, h('i', { 'aria-hidden': 'true' }));
-  function paint() {
-    const cur = listens.recent(), loved = listens.isLoved(cur?.fp), downed = listens.isDowned(cur?.fp);
-    love.classList.toggle('on', loved); love.setAttribute('aria-pressed', String(loved)); love.title = loved ? 'Loved. Tap to undo' : 'Love this song';
-    down.classList.toggle('on', downed); down.setAttribute('aria-pressed', String(downed)); down.title = downed ? 'Not for me. Tap to undo' : 'Not for me';
-    reasons.hidden = !downed;
-    for (const c of chips) c.setAttribute('aria-pressed', String(cur?.why === c.dataset.why));
-  }
-  paint.el = love;
-  paint();
-  reactionPaints.add(paint);
-  return { buttons: h('span', { class: 'np-react' }, down, love), reasons };
+    },
+  });
+  for (const p of reactionPaints) if (!p.el.isConnected) reactionPaints.delete(p);
+  reactionPaints.add(controls.paint);
+  return controls;
 }
 
 // After a song plays: keep it, share it, play it live. The first step not yet taken on this device is lit, with one line on why.
@@ -2150,6 +2233,10 @@ function updateNowPlaying(ev) {
 }
 
 function drawNowPlaying() {
+  if (ui.npElapsed?.isConnected) {
+    const text = formatTime(listeningTime().elapsed);
+    if (ui.npElapsed.textContent !== text) ui.npElapsed.textContent = text;
+  }
   const cv = ui.npCanvas;
   if (!cv || !engine || !cv.isConnected) return;
   const g = cv.getContext('2d'), W = cv.width, H = cv.height;
@@ -2177,22 +2264,32 @@ function drawNowPlaying() {
   ui.home?.style.setProperty('--pulse', (energy / bars).toFixed(3));
 }
 
+function restoreListeningFocus(key) {
+  if (!key) return;
+  const next = ui.home?.querySelector(`[data-np-focus="${key}"]`);
+  const reaction = key.startsWith('reaction-') && ui.home?.querySelector('.np-down');
+  const fallback = reaction || ui.home?.querySelector('.np-play:not(:disabled), .np-end:not(:disabled)');
+  (next && !next.disabled && next.getClientRects().length ? next : fallback)?.focus({ preventScroll: true });
+}
 function renderHome() {
   const old = ui.home;
   if (!old?.isConnected) return;
+  const focused = old.contains(document.activeElement) ? document.activeElement?.dataset.npFocus : null;
   const scroll = old.querySelector('.family-tabs')?.scrollLeft || 0;
   old.replaceWith(buildGenerateHome());
+  restoreListeningFocus(focused);
   const row = ui.home.querySelector('.family-tabs');
   if (row) row.scrollLeft = scroll;
   guardPushOffer();
 }
 
-const hasMade = () => studioOpen || playing || localStorage.getItem('untergrund.made') === '1' || cloudLibrary.recent().length > 0;
+const hasMade = () => studioOpen || playing || !!state.artist?.title || localStorage.getItem('untergrund.made') === '1' || cloudLibrary.recent().length > 0;
 function buildGenerateHome() {
   ui.npCanvas = null; ui.npCells = null;
   const families = [...new Set(Object.values(STYLES).map((v) => v.family))];
   if (!families.includes(family)) family = STYLES[style].family;
-  const playingStyle = (playing || paused) && state.artist?.style;
+  const currentStyle = audibleState().artist?.style;
+  const playingStyle = (playing || paused) && currentStyle;
   const picker = h('div', { class: 'generate-families' },
     favoriteGenres.length ? h('div', { class: 'listener-shortcuts', role: 'group', 'aria-label': 'Favorite genres' },
       h('span', {}, 'FAVORITES'), favoriteGenres.map((id) => h('button', { type: 'button',
@@ -2206,11 +2303,11 @@ function buildGenerateHome() {
   // While a new song waits for its downbeat the button fills up to the switch.
   const wait = handoff?.due ? Math.max(0, handoff.due - performance.now()) : 0, band = handoff && !handoff.due;
   const primary = tuning
-    ? h('button', { class: 'generate-primary tuning', 'aria-busy': 'true', style: `--tune-at:${((tuning.at - performance.now()) / 1000).toFixed(2)}s`, onclick: () => generateNow() },
-      h('span', {}, 'TUNING UP'), h('small', {}, `${STYLES[state.artist?.style]?.name || STYLES[style].name} · ${tuning.label}`))
-    : h('button', { class: 'generate-primary' + (performance.now() - generatedAt < 900 ? ' fired' : '') + (wait || band ? ' gen-queued' : ''), style: wait ? `--gen-wait:${Math.round(handoff.total)}ms;--gen-at:${Math.round(wait - handoff.total)}ms` : null, onclick: () => generateNow() },
-      h('span', {}, 'GENERATE'), h('small', {}, band ? 'Up next · seating the band' : wait ? 'Up next · on the bar' : [STYLES[style].name, feelAsked() && FEELS[feelAsked()].label, STYLES[style].family === 'CLASSICAL' ? 'full piece' : songLength === 'sketch' ? 'sketch' : 'full song'].filter(Boolean).join(' · ')));
-  const showNp = (playing || !!paused) && !studioOpen;
+    ? h('button', { class: 'generate-primary tuning', 'aria-busy': 'true', disabled: true },
+      h('span', {}, 'LOADING INSTRUMENTS'), h('small', {}, tuning.label))
+    : h('button', { class: 'generate-primary' + (performance.now() - generatedAt < 900 ? ' fired' : '') + (wait || band ? ' gen-queued' : ''), ...(pendingListening ? { disabled: true } : {}), style: wait ? `--gen-wait:${Math.round(handoff.total)}ms;--gen-at:${Math.round(wait - handoff.total)}ms` : null, onclick: () => generateNow() },
+      h('span', {}, playing || paused || state.artist?.title ? 'GENERATE NEXT' : 'GENERATE A TRACK'), h('small', {}, [STYLES[style].name, handoff ? 'replaces queued track' : feelAsked() && FEELS[feelAsked()].label, STYLES[style].family === 'CLASSICAL' ? 'full piece' : songLength === 'sketch' ? 'sketch' : 'full song'].filter(Boolean).join(' · ')));
+  const showNp = (playing || !!paused || !!state.artist?.title) && !studioOpen;
   // First visit shows only the essentials; the rest unlocks once a track has been made.
   const made = hasMade();
   if (playing) localStorage.setItem('untergrund.made', '1');
@@ -2243,7 +2340,7 @@ function buildGenerateHome() {
   const following = followingRow({ hue, onPlay: (t) => openShared(t.id, true), onLoad: renderHome });
   const flagship = flagshipShelf({ onPlay: playFlagship, onLoad: renderHome });
   const live = made ? liveStrip() : null;
-  const home = h('section', { role: studioOpen ? 'region' : 'main', 'aria-label': 'Create', class: 'generate-home' + (showNp ? ' is-playing' : '') + (concert ? ' has-concert' : '') + (live && !live.hidden ? ' has-live' : '') + (made ? '' : ' first-run') + (unlock ? ' unlock' : ''), style: `--hue:${hue(showNp ? playingStyle || style : style)}` + (unlock ? `;--ua:${-Math.round(since)}ms` : '') }, left, describeBox(), live, picker, concert, recents, following, flagship,
+  const home = h('section', { role: studioOpen ? 'region' : 'main', 'aria-label': 'Create', class: 'generate-home' + (showNp ? ' is-playing' : '') + (concert ? ' has-concert' : '') + (live && !live.hidden ? ' has-live' : '') + (made ? '' : ' first-run') + (unlock ? ' unlock' : ''), style: `--hue:${hue(showNp ? currentStyle || style : style)}` + (unlock ? `;--ua:${-Math.round(since)}ms` : '') }, left, describeBox(), live, picker, concert, recents, following, flagship,
     h('div', { class: 'home-foot-links' },
       h('a', { class: 'home-research', href: '/start/' }, 'GETTING STARTED', h('span', {}, 'Create, listen, remix and release')),
       h('a', { class: 'home-research', href: '/research/' }, 'RESEARCH', h('span', {}, 'How we measure the sound')),
@@ -2411,10 +2508,11 @@ function showLibrary() {
 // The mini-player (js/mini-player.js): on every screen while a song plays or is paused, except where Now Playing
 // (or GENERATE) is already on screen, and over Rooms and the Jukebox, which have their own players.
 const mini = createMiniPlayer({
-  onOpen: () => { closeOverlays(); if (studioOpen) toggleStudio(); scrollTo({ top: 0, behavior: 'smooth' }); },
+  onOpen: () => { closeOverlays(); if (studioOpen) toggleStudio(); document.querySelector('.np-play')?.focus({ preventScroll: true }); document.querySelector('.np-transport')?.scrollIntoView({ block: 'center', behavior: 'instant' }); },
   onToggle: () => { nativeHaptic(); return playing || tuning ? remote.pause() : remote.play(); },
   onNext: () => { nativeHaptic(); remote.nexttrack(); },
   onRadio: toggleRadio,
+  onCancelNext: () => cancelNextSong(),
 });
 document.body.append(mini.el);
 let miniAt = 0;
@@ -2423,24 +2521,31 @@ function syncMini() {
   const t = performance.now();
   if (t - miniAt < 200) return;
   miniAt = t;
-  // Hidden while Now Playing is on screen, or while GENERATE is where the bar would cover it.
+  // A sleeve can fill a zoomed viewport. Hide only when the full transport is
+  // actually visible, not merely some part of the listening card.
   const zone = innerHeight - (phone.matches ? 140 : 76);
   const box = (el) => el?.getBoundingClientRect();
-  const np = box(document.querySelector('.now-playing')), gen = box(document.querySelector('.generate-primary'));
+  const np = box(document.querySelector('.np-transport'));
   const other = document.querySelector('.overlay:not(.lib-ov), .club-overlay, .jb');
-  const home = !document.querySelector('.overlay') && ((np?.height && np.bottom > 56 && np.top < zone) || (gen?.height && gen.bottom > zone && gen.top < innerHeight));
+  const home = !document.querySelector('.overlay') && np?.height && np.top >= 0 && np.bottom <= zone;
   const on = !!(playing || tuning || paused) && !jukeboxNow && !roomResume && songOrigin.src !== 'room' && !other && !home;
-  mini.show(on);
+  const visibilityChanged = mini.show(on);
   if (!on) return;
-  const a = state.artist || {}, sid = STYLES[a.style] ? a.style : style, l = listens.recent();
-  mini.paint({ title: a.title || 'Untitled set', artist: a.name || 'UNTERGRUND', styleName: STYLES[sid].name, hue: hue(sid), state,
-    playing: !!(playing || tuning), radio: radioOn(), listen: l?.id || '' }, reactionButtons);
-  const pos = listenPos();
-  mini.progress(pos.bars ? (100 * pos.bar) / pos.bars : 0);
+  const source = audibleState(), a = source.artist || {}, sid = STYLES[a.style] ? a.style : style, l = listens.recent();
+  const layoutChanged = mini.paint({ title: a.title || 'Untitled set', artist: a.name || 'UNTERGRUND', styleName: STYLES[sid].name, hue: hue(sid), state: source,
+    playing: !!playing, loading: !!tuning, paused: !!paused, radio: radioOn(), listen: l?.id || '',
+    nextTitle: (handoff?.plan.next || pendingListening?.plan.next)?.artist?.title || '', committed: !!pendingListening }, () => reactionButtons('mini'));
+  if (visibilityChanged || layoutChanged) clearPhoneFocus(document.activeElement);
+  const time = listeningTime(), timing = listeningClock?.timing;
+  const step = paused?.step ?? heardStep, bar = Math.floor(step / (timing?.barLen || 16));
+  const section = timing?.sections?.findLast((x) => x.at <= bar)?.name || (timing?.chain.length
+    ? sectionName(sid, timing.chain[Math.min(bar, timing.chain.length - 1)]) : `Pattern ${PATTERN_NAMES[source.current]}`);
+  mini.progress(time.duration ? 100 * time.elapsed / time.duration : 0,
+    `${formatTime(time.elapsed)}${time.duration ? ` / ${formatTime(time.duration)}` : ` · ${time.mode}`} · ${section}`);
 }
 
 function buildHeader() {
-  const playBtn = h('button', { class: 'btn play', title: 'Play / Stop (Space)', 'aria-label': playing ? 'Stop' : 'Play', onclick: toggle },
+  const playBtn = h('button', { class: 'btn play', title: 'Start / Stop. Space pauses or resumes.', 'aria-label': playing ? 'Stop' : 'Play', onclick: toggle },
     h('span', { class: 'ico-play', 'aria-hidden': 'true' }), h('span', { class: 'ico-stop', 'aria-hidden': 'true' }));
   const bpm = numBox({ min: 60, max: 200, step: 1, def: 133, label: 'BPM' }, state.bpm, (v) => {
     if (playing && v !== state.bpm) {
@@ -3033,11 +3138,13 @@ function drawLights() {
 }
 
 function frame() {
+  finishListeningHandoff();
   if (playing && ctx) {
     const lat = engine.syncLatency;
     let ev = null;
     while (uiQueue.length && uiQueue[0].t + lat <= ctx.currentTime) ev = uiQueue.shift();
     if (ev) {
+      heardStep = ev.abs;
       const previousGridPos = gridPosition();
       lastPlayedPos = ev.pos;
       if (ev.pat !== lastPlayedPat) {
@@ -3074,7 +3181,7 @@ function frame() {
 function showHelp() {
   const close = () => ov.remove();
   const rows = [
-    ['SPACE', 'play / stop'], ['1–9', 'mute track'], ['SHIFT + 1–9', 'solo track'], ['← →', 'previous / next pattern (queued at bar end)'],
+    ['SPACE', 'play / pause · resumes at the start of the bar'], ['1–9', 'mute track'], ['SHIFT + 1–9', 'solo track'], ['← →', 'previous / next pattern (queued at bar end)'],
     ['G', 'generate pattern'], ['M', 'mutate pattern'], ['CTRL + Z', 'undo'], ['CTRL + SHIFT + Z / CTRL + Y', 'redo'], ['R (hold)', 'roll / ratchet'], ['T (hold)', 'FX throw'], ['Y (hold)', 'riser'],
     ['STEP CLICK', 'toggle · shift/right-click = accent · drag paints'], ['ACID STEP', 'alt-click = slide'], ['KNOBS', 'drag · wheel · shift = fine · double-click = reset'],
     ['L', 'lock a track so generate / mutate / variation keeps it'], ['VAR →', 'evolve this loop into the next pattern slot'],
@@ -3096,7 +3203,11 @@ window.addEventListener('keydown', (e) => {
   if (isText(document.activeElement)) return;
   if (e.repeat && !['ArrowLeft', 'ArrowRight'].includes(e.key)) { if ([' ', 'r', 't', 'y'].includes(e.key.toLowerCase())) e.preventDefault(); return; }
   const k = e.key.toLowerCase();
-  if (e.code === 'Space') { e.preventDefault(); toggle(); return; }
+  if (e.code === 'Space') {
+    // Native buttons own their Space activation; inputs and editable fields keep typing.
+    if (e.defaultPrevented || document.activeElement?.closest('button, a, [contenteditable="true"]')) return;
+    e.preventDefault(); playing || tuning ? remote.pause() : remote.play(); return;
+  }
   if ((e.ctrlKey || e.metaKey) && !e.altKey && ((k === 'z' && e.shiftKey) || (k === 'y' && !e.shiftKey))) { e.preventDefault(); redo(); return; }
   if ((e.ctrlKey || e.metaKey) && !e.altKey && k === 'z') { e.preventDefault(); undo(); return; }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -3212,7 +3323,7 @@ document.addEventListener('click', (e) => {
   for (const m of document.querySelectorAll('details.menu[open]')) if (!m.contains(e.target)) m.open = false;
 });
 // Native Tab scrolling can leave a focused control beneath fixed phone chrome.
-document.addEventListener('focusin', ({ target }) => {
+function clearPhoneFocus(target) {
   if (!(target instanceof HTMLElement) || !matchMedia('(max-width: 760px)').matches) return;
   // Let the browser's own focus scrolling finish before correcting occlusion.
   requestAnimationFrame(() => {
@@ -3224,11 +3335,13 @@ document.addEventListener('focusin', ({ target }) => {
     const sections = document.querySelector('.studio-tabs')?.getBoundingClientRect();
     const top = sections?.height && sections.top <= 0 ? sections.bottom + 8 : 8;
     const playerBox = player?.getBoundingClientRect();
-    const bottom = Math.min(nav.getBoundingClientRect().top, playerBox?.height ? playerBox.top : Infinity) - 8;
+    const extras = player?.querySelector('.mini-extras')?.getBoundingClientRect();
+    const bottom = Math.min(nav.getBoundingClientRect().top, playerBox?.height ? playerBox.top : Infinity, extras?.height ? extras.top : Infinity) - 8;
     const shift = rect.bottom > bottom ? rect.bottom - bottom : rect.top < top ? rect.top - top : 0;
     if (shift) window.scrollBy({ top: shift, behavior: 'instant' });
   });
-}, true);
+}
+document.addEventListener('focusin', ({ target }) => clearPhoneFocus(target), true);
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
   for (const m of document.querySelectorAll('details.menu[open]')) { m.open = false; if (m.contains(document.activeElement)) m.querySelector('summary')?.focus(); }

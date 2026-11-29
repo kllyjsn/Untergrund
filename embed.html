@@ -8,40 +8,53 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&family=Inter+Tight:wght@700;900&display=swap" rel="stylesheet" />
   <style>
-    html, body { margin: 0; height: 100%; background: #060607; color: #dedee3; font: 11px 'JetBrains Mono', ui-monospace, monospace; -webkit-font-smoothing: antialiased; overflow: hidden; }
-    .player { box-sizing: border-box; height: 100%; min-height: 120px; display: flex; align-items: center; gap: 14px; padding: 14px; border: 1px solid #222227; border-radius: 14px; background: radial-gradient(420px 160px at 0% 0%, rgba(255,43,43,.14), transparent 70%), #0b0b0d; }
-    #art { flex: none; width: 96px; height: 96px; border-radius: 8px; overflow: hidden; background: #111; }
+    :root { color-scheme: dark; --canvas: #111210; --equipment: #1c1e1a; --sleeve: #eeeadf; --secondary: #b4b8ac; --rule: #42473b; --edge: #737b69; --signal: #ff694a; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; background: var(--canvas); color: var(--sleeve); font: 11px 'JetBrains Mono', ui-monospace, monospace; -webkit-font-smoothing: antialiased; }
+    body { overflow: auto; }
+    .player { min-height: 100%; display: grid; grid-template-columns: 96px minmax(0,1fr) 48px; align-items: center; gap: 14px; padding: 12px; border: 1px solid var(--rule); background: var(--equipment); }
+    #art { width: 96px; height: 96px; overflow: hidden; border: 1px solid var(--rule); background: var(--canvas); }
     #art canvas { width: 100%; height: 100%; display: block; }
-    .info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
-    .brand { color: #ff2b2b; font-weight: 700; letter-spacing: .18em; font-size: 9px; }
-    #title { margin: 0; font: 900 20px 'Inter Tight', system-ui, sans-serif; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-transform: uppercase; }
-    #meta { color: #8a8a94; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .track { height: 3px; background: #222227; border-radius: 2px; overflow: hidden; margin-top: 2px; }
-    #bar { height: 100%; width: 0; background: #ff2b2b; transition: width .1s linear; }
-    .links { display: flex; gap: 12px; align-items: center; }
-    .links a, .links button { color: #dedee3; background: none; border: 0; padding: 0; font: inherit; font-size: 9px; font-weight: 700; letter-spacing: .12em; cursor: pointer; text-decoration: none; opacity: .7; }
-    .links a:hover, .links button:hover { opacity: 1; }
-    #play { flex: none; width: 64px; height: 64px; border-radius: 50%; border: 0; background: #ff2b2b; cursor: pointer; display: grid; place-items: center; box-shadow: 0 0 0 0 rgba(255,43,43,.5); transition: transform .15s; }
-    #play:hover { transform: scale(1.05); }
+    .info { min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+    .brand { display: flex; flex-wrap: wrap; gap: 4px 10px; color: var(--sleeve); font-weight: 700; letter-spacing: .14em; font-size: 9px; }
+    #state { color: var(--secondary); font-size: 8px; letter-spacing: .08em; }
+    #title { margin: 0; font: 900 20px/1.05 'Inter Tight', system-ui, sans-serif; color: var(--sleeve); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-transform: uppercase; }
+    #meta { color: var(--secondary); font-size: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .clock { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px; font-size: 9px; font-variant-numeric: tabular-nums; }
+    #section { color: var(--secondary); }
+    .track { height: 3px; background: var(--rule); overflow: hidden; }
+    #bar { height: 100%; width: 0; background: var(--signal); }
+    .links { display: flex; flex-wrap: wrap; gap: 0 12px; align-items: center; }
+    .links a, .links button { display: inline-flex; align-items: center; min-height: 24px; color: var(--secondary); background: none; border: 0; padding: 0; font: 700 9px 'JetBrains Mono', monospace; letter-spacing: .04em; cursor: pointer; text-decoration: none; }
+    .links a:hover, .links button:hover { color: var(--sleeve); }
+    .controls { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+    #play { width: 48px; height: 48px; border-radius: 50%; border: 0; background: var(--sleeve); color: var(--canvas); cursor: pointer; display: grid; place-items: center; }
+    #play:hover { background: var(--signal); }
     #play:disabled { opacity: .4; cursor: default; }
-    #play i { width: 0; height: 0; border-left: 18px solid #fff; border-top: 11px solid transparent; border-bottom: 11px solid transparent; margin-left: 5px; }
-    body.on #play i { width: 16px; height: 16px; border: 0; margin: 0; border-radius: 2px; background: #fff; }
-    body.on #play { animation: beat 1s infinite; }
-    @keyframes beat { 0% { box-shadow: 0 0 0 0 rgba(255,43,43,.45); } 100% { box-shadow: 0 0 0 14px rgba(255,43,43,0); } }
-    @media (max-width: 360px) { #art { display: none; } }
+    #play i { width: 0; height: 0; border-left: 12px solid currentColor; border-top: 8px solid transparent; border-bottom: 8px solid transparent; margin-left: 4px; }
+    body.on #play i { width: 12px; height: 14px; border: 0; margin: 0; background: linear-gradient(90deg,currentColor 0 4px,transparent 4px 8px,currentColor 8px); }
+    #stop { min-height: 32px; width: 100%; padding: 0; border: 1px solid var(--edge); border-radius: 3px; background: transparent; color: var(--sleeve); font: 700 9px 'JetBrains Mono', monospace; cursor: pointer; }
+    #stop:disabled { opacity: .45; cursor: default; }
+    a:focus-visible, button:focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; }
+    @media (max-width: 400px) { .player { grid-template-columns: 56px minmax(0,1fr) 44px; gap: 10px; } #art { width: 56px; height: 56px; } #play { width: 44px; height: 44px; } #title { font-size: 18px; } }
+    @media (max-width: 260px) { .player { grid-template-columns: 40px minmax(0,1fr) 40px; padding: 8px; gap: 8px; } #art { width: 40px; height: 40px; } #play { width: 40px; height: 40px; } #title { white-space: normal; overflow-wrap: anywhere; } }
   </style>
 </head>
 <body>
   <div class="player">
-    <div id="art"></div>
+    <div id="art" aria-hidden="true"></div>
     <div class="info">
-      <div class="brand">UNTERGRUND</div>
+      <div class="brand">UNTERGRUND <span id="state" role="status"></span></div>
       <h1 id="title">Loading…</h1>
       <div id="meta"></div>
-      <div class="track"><div id="bar"></div></div>
-      <div class="links"><a id="open" target="_blank" rel="noopener">REMIX IT ON UNTERGRUND.SH ↗</a><button id="copy" type="button">EMBED</button></div>
+      <div class="clock"><span id="time"></span><span id="section"></span></div>
+      <div class="track" aria-hidden="true"><div id="bar"></div></div>
+      <div class="links"><a id="open" target="_blank" rel="noopener">OPEN FULL PLAYER ↗</a><button id="copy" type="button">EMBED</button></div>
     </div>
-    <button id="play" aria-label="Play" disabled><i></i></button>
+    <div class="controls" role="group" aria-label="Playback">
+      <button id="play" type="button" aria-label="Play" disabled><i aria-hidden="true"></i></button>
+      <button id="stop" type="button" disabled>STOP</button>
+    </div>
   </div>
   <script type="module" src="js/embed.js"></script>
 </body>

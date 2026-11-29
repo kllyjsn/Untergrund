@@ -125,3 +125,35 @@ body.pp-playing .pp-brand .logo b { animation: pulse .45s infinite; }
 }
 @media (prefers-reduced-motion: reduce) { .pp-play, .pp-cells i, .pp-row-bar, .pp-toast { transition: none; } }
 body:has(.pp-missing) .pp-make { display: none; }
+
+/* The same listening hierarchy as Create: identity, real transport, then arrangement. */
+.pp-release .pp-art { border: 1px solid var(--rule); border-radius: 0; background: var(--equipment); box-shadow: none; }
+.pp-release .pp-info { min-width: 0; }
+.pp-release .pp-meta, .pp-release .pp-by { color: var(--secondary); }
+.pp-release .pp-meta { font: 400 12px/1.7 var(--mono); overflow-wrap: anywhere; }
+.pp-status { display: block; margin-top: 24px; color: var(--secondary); font: 600 10px var(--mono); letter-spacing: .14em; }
+.pp-release .pp-actions { gap: 10px; margin-top: 12px; }
+.pp-release .pp-play { min-width: 122px; min-height: 48px; height: auto; padding: 14px 18px; border: 1px solid var(--sleeve); background: var(--sleeve); color: var(--canvas); box-shadow: none; font: 700 12px var(--mono); text-transform: uppercase; letter-spacing: .08em; }
+.pp-release .pp-play i { border-left-color: currentColor; }
+.pp-release .pp-play.on i { width: 12px; height: 14px; border: 0; border-radius: 0; background: linear-gradient(90deg,currentColor 0 4px,transparent 4px 8px,currentColor 8px); }
+.pp-stop { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 12px; border: 1px solid var(--control-edge); border-radius: var(--r1); background: transparent; color: var(--sleeve); font: 600 11px var(--mono); cursor: pointer; text-transform: uppercase; }
+.pp-stop::before { content: ''; width: 9px; height: 9px; background: currentColor; }
+.pp-stop:disabled { opacity: .45; cursor: default; }
+.pp-release .pp-share { height: 44px; padding-inline: 14px; color: var(--sleeve); border-color: var(--control-edge); font: 600 11px var(--mono); text-transform: uppercase; }
+.pp-release .pp-progress { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 10px; padding-top: 18px; border-top: 1px solid var(--rule); }
+.pp-release .pp-cells { grid-column: 1 / -1; width: 100%; }
+.pp-section { color: var(--secondary); font: 500 10px/1.5 var(--mono); overflow-wrap: anywhere; }
+.pp-release .pp-time { min-width: 0; color: var(--sleeve); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pp-release .pp-cells i.now { background: var(--signal); box-shadow: none; }
+.pp-release .pp-cells i.past { background: var(--secondary); }
+.pp button:focus-visible, .pp a:focus-visible { outline: 2px solid var(--signal); outline-offset: 3px; }
+.pp-facts dt, .pp-cat { color: var(--secondary); }
+@media (max-width: 319px) {
+  .pp-top { flex-wrap: wrap; gap: 12px; }
+  .pp-main { padding-inline: 12px; }
+  .pp-release .pp-progress { grid-template-columns: minmax(0,1fr); }
+  .pp-release .pp-time { text-align: left; }
+  .pp-facts { grid-template-columns: minmax(0,1fr); }
+  .pp-facts dd, .pp-note, .pp-remix { overflow-wrap: anywhere; white-space: normal; }
+  .pp-release .pp-play { flex-basis: 100%; }
+}

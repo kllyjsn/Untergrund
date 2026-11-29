@@ -1,5 +1,29 @@
 import assert from 'node:assert/strict';
 import { createNowPlaying, resumeStep, songClock, ACTIONS, APP_ART } from '../js/media-session.js';
+import { defaultState } from '../js/state.js';
+import { trackTiming, trackSection, formatTime } from '../js/track-timing.js';
+
+// Listening time is musical data, not a percentage or a guessed metronome duration.
+{
+  const state = defaultState();
+  Object.assign(state, { bpm: 120, chainOn: true, chain: 'AABB', ending: true, artist: { style: 'hypnotic', title: 'Night Index' } });
+  const before = structuredClone(state), timing = trackTiming(state);
+  assert.equal(timing.duration, 8, 'four 4/4 bars at 120 BPM take eight seconds');
+  assert.equal(timing.at(16), 2);
+  assert.deepEqual(state, before, 'reading the clock does not edit music');
+  state.current = 3; state.artist.title = 'Another title';
+  assert.equal(trackTiming(state), timing, 'playhead and display identity do not reset the clock');
+  state.chain = 'AABBCC';
+  assert.equal(trackTiming(state).duration, 12, 'an arrangement edit invalidates its old duration');
+  assert.equal(trackSection(state, 64), 'DROP', 'section names follow the audible position, not selected pattern');
+  state.bpm = 60;
+  assert.equal(trackTiming(state).duration, 24, 'tempo edits invalidate the cached duration');
+  state.patterns[0].score = { form: 'nocturne', seed: 9, mode: 'm' };
+  const score = trackTiming(state);
+  assert.notEqual(score.duration, score.steps * 15 / state.bpm, 'a breathing score is not timed as a flat metronome');
+  assert.equal(formatTime(59.99), '0:59', 'clock never displays impossible 0:60');
+  assert.equal(formatTime(60), '1:00');
+}
 
 function fakeSession({ throwOn = [] } = {}) {
   const log = [], handlers = {};
@@ -81,6 +105,8 @@ function fakeSession({ throwOn = [] } = {}) {
   assert.equal(resumeStep({ next: 300, ahead: 0, stepSec, ended: true }), 0, 'a finished song starts over');
   // Background lookahead (1.5 s) still lands on the sounding bar.
   assert.equal(resumeStep({ next: 16 * 6 + 8, ahead: 1.5, stepSec }), 80);
+  assert.equal(resumeStep({ next: 41, ahead: 0.1, stepSec, barLen: 12 }), 36, 'a waltz resumes on its actual three-beat bar');
+  assert.equal(resumeStep({ next: 25, ahead: 0.25, stepSec, barLen: 12 }), 12, 'queued score notes do not advance the resumed bar');
 }
 
 // Song clock for the lock-screen progress bar.

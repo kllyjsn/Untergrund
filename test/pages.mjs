@@ -24,7 +24,7 @@ const tag = (html, prop) => html.match(new RegExp(`<meta (?:property|name)="${pr
 assert.equal(tag(t.body, 'og:title'), '&lt;/title&gt;&lt;script&gt;alert(1)&lt;/script&gt; Tunnel — Nova &quot;&amp;&quot; &lt;Co&gt;');
 assert.equal(tag(t.body, 'og:type'), 'music.song');
 assert.equal(tag(t.body, 'og:url'), `${site}/t/${track.id}`);
-assert.equal(tag(t.body, 'og:image'), `${site}/api/page?og=${track.id}&amp;v=2`);
+assert.equal(tag(t.body, 'og:image'), `${site}/api/page?og=${track.id}&amp;v=3`);
 assert.match(t.body, /class="pp-yours"[\s\S]*href="\/\?t=[^"]+&amp;remix=1"/, 'release page invites a remix');
 assert.match(t.body, /class="pp-cat">UG-[0-9A-Z]{6}</, 'release page has a catalogue number');
 assert.match(t.body, /"@type":"MusicRecording"/);
@@ -45,7 +45,7 @@ const a = await handlePage({ a: 'NOVA' }, { kv, crate, site, og });
 assert.equal(a.status, 200);
 assert.equal(tag(a.body, 'og:type'), 'profile');
 assert.equal(tag(a.body, 'og:url'), `${site}/a/nova`);
-assert.equal(tag(a.body, 'og:image'), `${site}/api/page?og=${track.id}&amp;v=2`, 'artist card uses the latest track art');
+assert.equal(tag(a.body, 'og:image'), `${site}/api/page?og=${track.id}&amp;v=3`, 'artist card uses the latest track art');
 assert.equal(tag(a.body, 'og:description'), 'Warehouse &lt;/script&gt; sets');
 assert(a.body.includes(`href="/t/${track.id}"`));
 console.log('artist page meta passed');

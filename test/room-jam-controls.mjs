@@ -43,7 +43,7 @@ async function render(withEdit, route = true, action = '', actionAt = .9, mute =
     abs: 0, nextTime: .06, transportOrigin: 1000100, uiQueue: [], handoff: null,
     timeline: {skip: () => 0}, artistTick: noop, midiClockStep: noop, BG_LEAD: 1.5, ROOM_LEAD: .42,
     requestAnimationFrame: noop, cancelAnimationFrame: noop,
-    clearPaused: noop, stopPreview: noop, closePractice: noop, ensureAudio: noop, roomResume: null,
+    clearPaused: noop, stopPreview: noop, closePractice: noop, ensureAudio: noop, roomResume: null, markListeningClock: noop,
     trackingReplay: true, pat: () => state.patterns[seq.cur], timer: {postMessage: noop},
     midiClockStart: noop, syncNowPlaying: noop, beginListen: noop, listenPos: noop,
     playStarted: noop, renderHome: noop, style: 'test',
