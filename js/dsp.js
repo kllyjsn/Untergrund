@@ -85,6 +85,16 @@ export function clipCurve(headroom = 1) {
   return c;
 }
 
+export function peakGuardCurve() {
+  const c = new Float32Array(8193);
+  const ceiling = 10 ** (-2.2 / 20), knee = 10 ** (-2.3 / 20), width = ceiling - knee;
+  for (let i = 0; i < c.length; i++) {
+    const x = 4 * i / (c.length - 1) - 2, a = Math.abs(x);
+    c[i] = Math.sign(x) * (a <= knee ? a : knee + width * Math.tanh((a - knee) / width));
+  }
+  return c;
+}
+
 export function encodeWav(channels, sampleRate) {
   const nCh = channels.length;
   const len = channels[0].length;
