@@ -113,6 +113,7 @@ function waitForListeningHandoff(p) {
 }
 function cancelNextSong(expected = handoff) {
   if (!expected || handoff !== expected) return;
+  if (queue) delete queue.pendingI;
   handoff = null;
   engine.handoffCancel();
   renderHome();
@@ -689,6 +690,7 @@ function stop(playbackOutcome = 'stop') {
   clearTimeout(roomJoinTimer);
   roomJoinTimer = 0;
   playing = false;
+  if (queue) delete queue.pendingI;
   roomPlayback = false;
   roomEditor = false;
   roomFirstNote = null;
@@ -841,12 +843,12 @@ const radioPlays = () => radioOn() && !jukeboxNow && !roomResume && !artistLive 
   !hostingRoom() && !document.querySelector('.club-overlay');
 async function radioNext(why = '') {
   const current = queue;
-  const pick = () => nextUp({ queue: current && { ids: current.items, i: current.i }, style, styles: STYLES, why, feel: feelPick, skip: (t) => (t.fps || songFps(t.state)).some(listens.isDowned) });
+  const pick = () => nextUp({ queue: current && { ids: current.items, i: current.pendingI ?? current.i }, style, styles: STYLES, why, feel: feelPick, skip: (t) => (t.fps || songFps(t.state)).some(listens.isDowned) });
   let n = pick();
   while (n.kind === 'track') {
-    const index = current.i = n.i;
-    const stillNext = () => queue === current && current.i === index;
-    if (await openRecent(current.items[index], stillNext) || !stillNext()) return;
+    const index = current.pendingI = n.i;
+    const stillNext = () => queue === current && current.pendingI === index;
+    if (await openRecent(current.items[index], stillNext, { queue: current, i: index }) || !stillNext()) return;
     n = pick();
   }
   queue = null;
@@ -2014,7 +2016,7 @@ function surprise() {
   localStorage.setItem('untergrund.family', family);
   generateNow();
 }
-async function openRecent(t, stillNext) {
+async function openRecent(t, stillNext, cursor = null) {
   ensureAudio();
   try {
     const project = t.cloud || t.pending ? await cloudLibrary.load(t.id) : null;
@@ -2025,10 +2027,16 @@ async function openRecent(t, stillNext) {
     if (STYLES[saved]) { style = saved; family = STYLES[saved].family; }
     const next = refreshSong(sanitize(track.state)), origin = { src: 'crate', tid: String(t.id || '').startsWith('local-') ? '' : t.id || '' };
     if (project) origin.library = bindLibrary({ id: t.id, owner: project.owner, updatedAt: project.updatedAt }, next);
-    if (playing && !pat().score && !next.patterns.some((q) => q.score)) queueSong({ next, origin, finish: () => { build(); persist(); } });
+    const advanceQueue = () => {
+      if (!cursor || queue !== cursor.queue) return;
+      queue.i = cursor.i;
+      if (queue.pendingI === cursor.i) delete queue.pendingI;
+    };
+    if (playing && !pat().score && !next.patterns.some((q) => q.score)) queueSong({ next, origin, finish: () => { advanceQueue(); build(); persist(); } });
     else {
       songOrigin = origin;
       replaceState(next, undefined, origin.library);
+      advanceQueue();
       play();
     }
     return true;
