@@ -2552,8 +2552,9 @@ export class Engine {
           attackGain: funk && !p.rhodesLine ? 0.6 : undefined, release: funk && !p.rhodesLine ? 0.012 : 0.03, ringOut: true });
       if (funk && !p.rhodesLine) {
         const gain = hit.g.gain;
-        gain.cancelScheduledValues(at + hold * 0.25);
-        gain.setValueAtTime(level * 0.6, at + hold * 0.25);
+        gain.cancelScheduledValues(at + 0.01);
+        gain.linearRampToValueAtTime(level * 0.6, at + 0.01);
+        gain.linearRampToValueAtTime(level * 0.6, at + Math.max(0.01, hold * 0.25));
         gain.linearRampToValueAtTime(level, at + hold * 0.5);
         gain.linearRampToValueAtTime(level * 0.8, at + hold);
         gain.setTargetAtTime(0, at + hold, 0.012);

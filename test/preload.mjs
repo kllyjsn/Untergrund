@@ -330,7 +330,8 @@ const feeds = (source, dest) => source === dest || dest.inputs.some((input) => f
     const [, at, level, , , hold, fx] = hit;
     assert.equal(fx.fade, .01); assert.equal(fx.attackGain, .6);
     assert.deepEqual(envelopes[i].events, [
-      { k: 's', t: at + hold * .25, v: level * .6 },
+      { k: 'l', t: at + .01, v: level * .6 },
+      { k: 'l', t: at + Math.max(.01, hold * .25), v: level * .6 },
       { k: 'l', t: at + hold * .5, v: level },
       { k: 'l', t: at + hold, v: level * .8 },
       { k: 'g', t: at + hold, v: 0, tc: .012 },
@@ -348,6 +349,16 @@ const feeds = (source, dest) => source === dest || dest.inputs.some((input) => f
   e.playbackStyle = 'rnb'; hits.length = 0;
   assert.equal(Engine.prototype.rhodesKeys.call(e, 1, .8, [0, 4], 60, state.params.stab, ctx.destination), false, 'fall through only when octave repair cannot make three voices');
   assert.equal(hits.length, 0, 'FM fallback schedules no recorded fragments');
+  e.playbackStyle = 'jazzfunk';
+  const longHits = [], playBuf = e.playBuf;
+  e.playBuf = (...args) => { const hit = Engine.prototype.playBuf.apply(e, args); longHits.push({ ...hit, at: args[1], level: args[2] }); return hit; };
+  Engine.prototype.rhodesKeys.call(e, 1, .8, [0], 60, { ...state.params.stab, rhodesHold: .4, env: .12 }, ctx.destination);
+  const { g, at, level } = longHits[0];
+  assert.deepEqual(g.gain.events.map(event => event.k), ['s', 'l', 'l', 'l', 'l', 'g'], 'long comp has no gain step after the attack');
+  for (const offset of [.01, .06, .1]) assert(Math.abs(g.gain.at(at + offset) / level - .6) < 1e-12, 'comp stays at its attack level through the first quarter');
+  assert(Math.abs(g.gain.at(at + .2) / level - 1) < 1e-12, 'comp swells continuously to full level');
+  assert(Math.abs(g.gain.at(at + .4) / level - .8) < 1e-12, 'comp tapers before its damper');
+  e.playBuf = playBuf;
   assert.equal(chord(.8, 'rnb').length, 3, 'a fitting R&B chord retains three recorded voices');
   const rnbShelf = ctx.destination.inputs.at(-1);
   for (const shelf of [rnbShelf, rnbShelf.inputs[0]]) {
