@@ -34,6 +34,9 @@ export function placeHook(patterns, hook) {
     if (p.score) return;
     p.hook = JSON.parse(JSON.stringify(hook));
     p.hm = Math.max(1, p.hm ?? SHAPE[i] ?? 2);
+    if (p.at?.some((take) => take.grid && take.hm === 0)) {
+      p.at = p.at.map((take) => take.grid && take.hm === 0 ? { ...take, hm: p.hm } : take);
+    }
   });
 }
 

@@ -1408,7 +1408,7 @@ function neoSoulOpening(patterns, chain, keep) {
   for (let bar = 0; bar < end; bar++) edit(intro, bar, { stab: comp, snare: backbeat });
   const pickup = [...backbeat];
   pickup[15] = 1;
-  edit(fill, end, { ...intro.steps, stab: comp, snare: pickup }, { hm: 0, prog: intro.prog });
+  edit(fill, end, { ...intro.steps, stab: comp, snare: pickup }, { hm: fill.hook?.h ? fill.hm : 0, prog: intro.prog });
 }
 
 // The form written into a fresh arrangement: chain plus the takes that develop each repeat.
