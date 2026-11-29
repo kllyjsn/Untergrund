@@ -47,6 +47,52 @@ const finalPeakGuard = await withChrome((run) => run(`(async () => {
 })()`));
 if (finalPeakGuard) console.log('Jazz-Funk final limiter: transparent quiet gain, intersample peak after boost, and exact Trap bypass passed');
 
+const hardHookEntry = await withChrome(run => run(`(async () => {
+  const { song, render } = await import('/test/audio-quality-page.js');
+  const { router, stemList } = await import('/js/stems.js');
+  const state = song('hardtechno', 42), ids = stemList(state), starts = new Set();
+  const r = router(ids), n = 1440;
+  const onEngine = e => {
+    r.onEngine(e);
+    const hook = e.hook;
+    e.hook = (t, ...args) => {
+      starts.add(Math.round(t * 48000));
+      return hook.call(e, t, ...args);
+    };
+  };
+  let b;
+  try {
+    b = await render(state, 32, 40, { channels: ids.length * 2, tail: 0.5, onContext: r.onContext, onEngine });
+  } finally { r.restore(); }
+  const channels = Array.from({length: b.numberOfChannels}, (_, i) => b.getChannelData(i));
+  const h = ids.indexOf('hook') * 2;
+  return [...starts].map(start => [false, true].map(hann => {
+    const power = [0, 0];
+    for (let c = 0; c < 2; c++) {
+      const lead = channels[h + c], other = channels.filter((_, k) => k % 2 === c && k !== h + c);
+      const window = Array.from({length: n}, (_, i) => hann ? 0.5 - 0.5 * Math.cos(2 * Math.PI * i / (n - 1)) : 1);
+      const samples = [window.map((w, i) => w * lead[start + i]),
+        window.map((w, i) => w * other.reduce((sum, ch) => sum + ch[start + i], 0))];
+      for (let k = 60; k <= 150; k++) for (let stem = 0; stem < 2; stem++) {
+        let re = 0, im = 0;
+        for (let i = 0; i < n; i++) {
+          const phase = 2 * Math.PI * k * i / n, x = samples[stem][i];
+          re += x * Math.cos(phase);
+          im += x * Math.sin(phase);
+        }
+        power[stem] += re * re + im * im;
+      }
+    }
+    return 10 * Math.log10(power[0] / power[1]);
+  }));
+})()`));
+if (hardHookEntry) {
+  assert.equal(hardHookEntry.length, 6);
+  assert(hardHookEntry.every(pair => pair.every(db => Number.isFinite(db) && db > 0)),
+    'Hard Techno hook must lead the backing in both 30 ms attack windows: ' + JSON.stringify(hardHookEntry));
+  console.log('Hard Techno: all six hook entries lead the backing in 30 ms rectangular and Hann windows');
+}
+
 const midiPeakLatency = await withChrome(run => run(`(async () => {
   const { Engine } = await import('/js/engine.js');
   const { song } = await import('/test/audio-quality-page.js');

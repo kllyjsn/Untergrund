@@ -2482,15 +2482,42 @@ export class Engine {
     return input;
   }
 
-  hardLead(t, v, f, dur, out) {
+  hardLead(t, v, f, dur, out, hook = false) {
     if (!this.hardTechno || ![t, v, f, dur].every(Number.isFinite) || v <= 0 || f <= 0 || dur <= 0) return;
     const c = this.ctx, len = Math.max(0.08, dur * 0.92), end = t + len + 1.2;
     const stereo = c.createChannelMerger(2);
     stereo.connect(this.hardVoiceOut(out, -4, true));
+    let drift;
+    if (hook) {
+      const attack = c.createOscillator(), hit = this.gain(0), attackEnd = t + 0.036;
+      attack.frequency.setValueAtTime(f * Math.max(1, Math.round(3650 / f)), t);
+      attack.frequency.exponentialRampToValueAtTime(f * Math.max(1, Math.round(2150 / f)), attackEnd);
+      hit.gain.setValueAtTime(0, t);
+      hit.gain.linearRampToValueAtTime(v * 1.6, t + 0.006);
+      hit.gain.linearRampToValueAtTime(0, attackEnd);
+      attack.connect(hit);
+      hit.connect(stereo, 0, 0);
+      hit.connect(stereo, 0, 1);
+      this.startSource(attack, t);
+      attack.stop(attackEnd);
+      this.retire(attack, hit);
+
+      const lfo = c.createOscillator();
+      lfo.frequency.setValueAtTime(6.7, t);
+      lfo.frequency.linearRampToValueAtTime(12.3, t + len);
+      drift = this.gain(48);
+      lfo.connect(drift);
+      this.startSource(lfo, t);
+      lfo.stop(end);
+    }
     const voice = (detune, side) => {
       const osc = c.createOscillator(), mod = c.createOscillator(), index = this.gain(0);
       osc.type = 'sawtooth'; osc.frequency.value = f; osc.detune.value = detune;
       mod.frequency.value = f * 2;
+      if (drift) {
+        drift.connect(osc.detune);
+        drift.connect(mod.detune);
+      }
       index.gain.setValueAtTime(f * 0.9, t);
       index.gain.exponentialRampToValueAtTime(f * 0.08, t + Math.max(0.06, len * 0.65));
       mod.connect(index).connect(osc.frequency);
@@ -4487,7 +4514,7 @@ export class Engine {
     const festival = this.playbackStyle === 'trap' && [0, 2].includes(Math.round(p.voice)), lift = festival && Math.round(p.voice) === 2 ? 3 : 0;
     const out = this.trimOut(`hook-${voice}:${hdb + lift}`, hdb + lift, synth ? this.technoHookOut(voice) : this.hookBus || this.ch.stab.input, (voice === 'softmallet' ? 4 : HOOK_LOW_DB) + lift);
     if (this.hardTechno) this.hardPalette(t, v / 1.3 * L.level, [f * 2], Math.max(0.2, dur), out, 'air');
-    if (this.hardTechno) return this.hardLead(t, v * L.level, f, dur, out);
+    if (this.hardTechno) return this.hardLead(t, v * L.level, f, dur, out, true);
     const len = Math.max(0.06, dur * 0.92), end = t + len + 0.6, vn = Math.min(1, v / 1.3);
     // Played legato into a close note, the lead slides there instead of re-striking.
     const prev = this.lastLead, semis = prev ? Math.abs(12 * Math.log2(f / prev.f)) : 0;
@@ -6300,7 +6327,8 @@ export class Sequencer {
         const phraseVel = [0.82, 0.92, 0.72, 1][ph] * (answer ? 1.04 : 0.96);
         const lean = (answer ? 0.006 : -0.003) * x.feel + (hash(hi, 97) - 0.5) * 0.008 * x.feel;
         const resolve = hm > 1 && answer && ph === 1 && !hk.s.slice(hi + 1).some(Boolean);
-        const strong = !hk.h && (hi % 4 === 0 || st[1] >= 2), ht = tt + lean + (s.master.humanize || 0) * 0.008;
+        const strong = !hk.h && (hi % 4 === 0 || st[1] >= 2);
+        const ht = tt + lean + (s.master.humanize || 0) * 0.008 + (e.hardTechno ? Math.min(0.06, sd * 0.6) : 0);
         let expression = Object.hasOwn(WIND_HOOK, hk.v)
           ? { ...x, take: windTake(hk.s, hi, 0, Math.floor(abs / 32)) } : x;
         // Country: the Telecaster sings the verse and chorus; the harmonica takes the intro and carries the breakdown.
