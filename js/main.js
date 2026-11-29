@@ -3179,11 +3179,11 @@ document.addEventListener('focusin', ({ target }) => {
     const rect = target.getBoundingClientRect();
     const sections = document.querySelector('.studio-tabs')?.getBoundingClientRect();
     const top = sections?.height && sections.top <= 0 ? sections.bottom + 8 : 8;
-    if (rect.top < top || rect.bottom > nav.getBoundingClientRect().top - 8) {
-      target.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
-    }
+    const bottom = nav.getBoundingClientRect().top - 8;
+    const shift = rect.bottom > bottom ? rect.bottom - bottom : rect.top < top ? rect.top - top : 0;
+    if (shift) window.scrollBy({ top: shift, behavior: 'instant' });
   });
-});
+}, true);
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
   for (const m of document.querySelectorAll('details.menu[open]')) { m.open = false; if (m.contains(document.activeElement)) m.querySelector('summary')?.focus(); }
