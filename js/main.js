@@ -1752,8 +1752,8 @@ function afterTimelineEdit(i, pos) {
   if (pos != null) {
     const pattern = pat();
     selectedGridSection = i === state.current ? { pattern, chain: state.chain, entries: state.chainEntries, pos } : null;
-    renderAllRows();
   }
+  renderAllRows();
   persist();
   const inp = document.querySelector('input.chain');
   if (inp) inp.value = state.chain;
@@ -2469,6 +2469,7 @@ function buildHeader() {
       const chain = e.target.value.toUpperCase().replace(/[^A-H]/g, '');
       const caret = e.target.value.slice(0, e.target.selectionStart).toUpperCase().replace(/[^A-H]/g, '').length;
       setChain(state, chain, undefined, caret - Math.max(0, chain.length - state.chain.length));
+      renderAllRows();
       touched(); persist(); timeline.refresh();
     } });
   const chainBtn = h('button', { class: 'btn toggle chain-toggle' + (state.chainOn ? ' on' : ''), title: 'Play the arrangement chain',
@@ -2690,7 +2691,7 @@ function applyStep(id, i, target) {
 
 function renderAllRows() {
   for (const id of TRACK_IDS) renderRow(id);
-  if (pat().at?.some((t) => t.grid)) renderRoll();
+  renderRoll();
 }
 
 function renderRow(id) {

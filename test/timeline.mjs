@@ -9,6 +9,7 @@ import {
   setPattern, append, dropIndex, loopSkip, MAX_BARS,
 } from '../js/timeline.js';
 import { cleanChainEntries, identifyChainEntries, editChainEntries, setChain } from '../js/chain.js';
+import { SCALES } from '../js/params.js';
 
 {
   const state = freshSong('neosoul', 960733779), sections = () => toSections(state.chain);
@@ -45,6 +46,59 @@ import { cleanChainEntries, identifyChainEntries, editChainEntries, setChain } f
   assert.equal(patternAt(p, starts(sections())[pickup]).steps.snare[step], original);
   ctx.selectPattern(3);
   assert.equal(ctx.gridPosition(), null);
+}
+
+{
+  const main = readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
+  const timeline = readFileSync(new URL('../js/timeline-ui.js', import.meta.url), 'utf8');
+  const declarations = ['selectPattern', 'selectedGridPosition', 'gridPosition', 'beforeTimelineEdit', 'afterTimelineEdit',
+    'applyStep', 'renderAllRows', 'buildRoll', 'renderRoll']
+    .map(name => main.match(new RegExp(`function ${name}\\([\\s\\S]*?\\n}`))[0]);
+  for (const name of ['tap', 'follow', 'edit', 'commit']) declarations.push(timeline.match(new RegExp(`function ${name}\\([\\s\\S]*?\\n  }`))[0]);
+  declarations.push(main.match(/const chainInput = h\('input', \{ class: 'chain',[\s\S]*?\n    } \}\);/)[0], 'this.chainInput = chainInput;');
+  const h = (_tag, props, ...kids) => {
+    const classes = new Set();
+    return { props, children: kids.flat(), append(...items) { this.children.push(...items); },
+      classList: { toggle: (name, on) => on ? classes.add(name) : classes.delete(name), contains: name => classes.has(name) } };
+  };
+  const results = {};
+  for (const action of ['chain input', 'delete pickup']) {
+    const state = freshSong('neosoul', 960733779);
+    state.chainEntries = [...state.chain].map((letter, id) => ({ p: letter.charCodeAt(0) - 65, id }));
+    const sections = () => toSections(state.chain, state.chainEntries);
+    const o = { state: () => state, playing: () => false, current: () => state.current, track() {} };
+    const ctx = { state, o, sections, starts, toChain, toChainEntries, setChain, remove, cache: null,
+      sel: 0, loopAt: null, playing: false, selectedGridSection: null, pat: () => state.patterns[state.current],
+      ui: {}, h, SCALES, STEPS: 16, TRACK_IDS: ['acid'], noteName: String, timeline: { refresh() {} },
+      gridSteps, editGridStep, document: { querySelector: () => null },
+      render() {}, renderRow() {}, renderPatterns() {}, persist() {}, pushUndo() {}, touched() {}, reviseRoomHits() {}, auditionNote() {},
+      build() { ctx.buildRoll(); ctx.renderRoll(); } };
+    runInNewContext(declarations.join('\n'), ctx);
+    Object.assign(o, { select: ctx.selectPattern, before: ctx.beforeTimelineEdit, after: ctx.afterTimelineEdit });
+    const pickup = sections().findIndex(s => s.p === 3);
+    const later = sections().findIndex((s, i) => i > pickup && s.p === 3);
+    const shownPitch = () => ctx.ui.roll.notes.find((_, row) => ctx.ui.rollCols[8].children[row].classList.contains('on'));
+    if (action === 'chain input') {
+      ctx.tap(later);
+      assert.equal(shownPitch(), 10);
+      const value = state.chain + 'A';
+      ctx.chainInput.props.oninput({ target: { value, selectionStart: value.length } });
+      assert.equal(ctx.gridPosition(), null);
+    } else {
+      ctx.tap(pickup);
+      assert.equal(shownPitch(), 7);
+      ctx.edit('delete', pickup);
+      assert.equal(ctx.pat().at?.some(t => t.grid) || false, false);
+    }
+    const pitch = shownPitch();
+    ctx.ui.rollCols[8].children[ctx.ui.roll.notes.indexOf(pitch)].props.onpointerdown({ preventDefault() {} });
+    const note = gridSteps(ctx.pat(), 'acid', true, ctx.gridPosition())[8];
+    results[action] = { pitch, onAfterClick: note.on };
+  }
+  assert.deepEqual(results, {
+    'chain input': { pitch: 7, onAfterClick: false },
+    'delete pickup': { pitch: 10, onAfterClick: false },
+  }, 'chain edits refresh the piano roll so the lit pitch toggles off');
 }
 
 {
