@@ -78,6 +78,33 @@ const roomLimiterRetired = await withChrome(run => run(`(async () => {
 })()`));
 if (roomLimiterRetired) console.log('Room handoffs retire both outgoing peak limiter nodes and control sources');
 
+const mixedLimiterAligned = await withChrome(run => run(`(async () => {
+  const { Engine } = await import('/js/engine.js');
+  const { song } = await import('/test/audio-quality-page.js');
+  const fs = 48000, len = fs / 2, delay = Math.ceil(fs * 0.003) + 8;
+  const ctx = new OfflineAudioContext(2, len, fs), state = song('jazzfunk', 42);
+  const funk = state.patterns.find(p => p.jazz?.style === 'jazzfunk'), other = song('trap', 42).patterns[0];
+  state.patterns = [other, funk];
+  state.current = 0;
+  const e = new Engine(ctx, state, { realtime: false });
+  await e.outputReady;
+  if (!e.finalPeakLimiter) throw Error('Mixed peak stage missing');
+  for (const [pattern, at] of [[funk, 0.1], [other, 0.25]]) {
+    e.playingPattern = pattern;
+    e.applyOutputTrim(false, at);
+  }
+  const source = ctx.createBufferSource(), pcm = source.buffer = ctx.createBuffer(1, len, fs);
+  const input = pcm.getChannelData(0);
+  for (let i = 0; i < len; i++) input[i] = 0.2 * Math.cos(i * Math.PI / delay);
+  source.connect(e.finalPeakLimiter);
+  source.start();
+  const out = (await ctx.startRendering()).getChannelData(0);
+  if (out.subarray(delay).some((v, i) => v !== input[i]))
+    throw Error('Dry and limited paths do not emit the same sample on a quiet transition');
+  return true;
+})()`));
+if (mixedLimiterAligned) console.log('Jazz-Funk entry and exit preserve a sustained tone at unity gain');
+
 for (const args of [[48000, 0, 4220], [48000, 4220, 1790], [8000, 1790, 4220], [NaN, 1790, 4220], [Infinity, 1790, 4220], [48000, 1790, 4220, 0], [48000, 1790, 4220, -16], [48000, 1790, 4220, NaN]]) {
   assert.throws(() => stringStopSections(...args), RangeError);
 }

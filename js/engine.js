@@ -778,7 +778,9 @@ export class Engine {
       enable.offset.value = 0;
       this.startContinuous(enable);
       this.peakEnable = enable.offset;
-      this.outputReady = loadFinalPeakLimiter(c).then(node => {
+      const alignBypass = this.realtime || !!destination || jazzStyle(this.state) === 'jazzfunk' ||
+        this.state.patterns?.some(p => p.jazz?.style === 'jazzfunk');
+      this.outputReady = loadFinalPeakLimiter(c, alignBypass).then(node => {
         if (!node) return;
         if (this.roomTailEnded) {
           node.port.postMessage('retire');

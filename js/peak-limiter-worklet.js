@@ -7,9 +7,10 @@ const HALF = TAPS / 2;
 class FinalPeakLimiter extends AudioWorkletProcessor {
   static get parameterDescriptors() { return [{ name: 'enable', defaultValue: 0, minValue: 0, maxValue: 1 }]; }
 
-  constructor() {
+  constructor({ processorOptions }) {
     super();
     this.port.onmessage = ({ data }) => { if (data === 'retire') this.retired = true; };
+    this.alignBypass = processorOptions.alignBypass;
     this.delay = Math.ceil(sampleRate * 0.003) + HALF;
     const size = 2 ** Math.ceil(Math.log2(this.delay + 2 * TAPS));
     this.mask = size - 1;
@@ -60,8 +61,9 @@ class FinalPeakLimiter extends AudioWorkletProcessor {
         this.first = this.end = 0;
         this.gain = 1;
       }
-      for (let c = 0; c < output.length; c++) output[c][i] = this.mix ? samples[c][index] * (1 - this.mix) + samples[c][delayed] * this.gain * this.mix : samples[c][index];
-      trace[i] = 1 + this.mix * (this.gain - 1);
+      const gain = 1 + this.mix * (this.gain - 1), read = this.alignBypass || this.mix ? delayed : index;
+      for (let c = 0; c < output.length; c++) output[c][i] = samples[c][read] * gain;
+      trace[i] = gain;
     }
     return true;
   }
