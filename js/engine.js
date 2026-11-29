@@ -392,6 +392,8 @@ const REGGAETON_GUITAR_HOOK_EQ = [
   [2958.34, 18.65, -18.9], [3085.16, 75.05, -20.79],
 ];
 const DEEP_KEYS_GAIN = 4.2, DEEP_KEYS_STAB_UNDER = 0.35;
+// Deep House's clap, hats and shaker carry the groove's snap and the top of the mix, so they ride above their faders.
+const DEEP_HOUSE_DRUMS = { clap: 1 / 0.55, ch: 0.75 / 0.42, oh: 0.45 / 0.38, perc: 0.7 / 0.45, ride: 0.36 / 0.3 };
 const BAND_PLAY = {
   marimba: { gain: 1.35, len: 0.9, min: 0.15, max: 0.44, strum: 0.0015, shift: 0, lo: 48, hi: 84, lp: 7000, fade: 0.002, rel: 0.07, even: 0.35 },
   upright: { gain: 4, lo: 45, hi: 79, lp: 2800, rel: .18, even: .25 },
@@ -1287,7 +1289,7 @@ export class Engine {
         const fade = this.jamAt != null || (!this.at && immediate) ? 0 : this.at ? HANDOFF_FADE : PARAM_FADE;
         this.ukgVowelKeys?.audibility(this.jamAt ?? (this.at || this.ctx.currentTime), fade * 5);
       }
-      const trim = tid === 'ch' && this.playbackStyle === 'euphoric' ? 10 ** (-1 / 20) : 1;
+      const style = this.playbackStyle, trim = tid === 'ch' && style === 'euphoric' ? 10 ** (-1 / 20) : style === 'deephouse' ? DEEP_HOUSE_DRUMS[tid] ?? 1 : 1;
       const gain = v * trim * (tid === 'stab' && this.smoothOn > 0 ? 10 ** (this.smoothOn / 20) : 1), fade = this.hardFade;
       if (tid === 'stab' && this.dubPadBus) this.setTo(this.dubPadBus.gain, this.state.artist?.style === 'dub' ? gain : 0, immediate);
       if (this.jamAt == null || !this.hardTechno || this.hardFadeAt == null) return this.chordParam(ch.level.gain, p => this.setTo(p, gain, immediate));
