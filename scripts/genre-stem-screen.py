@@ -20,7 +20,7 @@ def measure(path):
     if 'reason' in row:
         return row
     audio = np.fromfile(path.with_suffix('.f32'), '<f4').reshape(-1, 4)
-    hook = audio[:, :2].astype(float)
+    hook = audio[row.pop('resonanceStart'):row.pop('resonanceEnd'), :2].astype(float)
     if len(hook) < FFT_SIZE or not np.isfinite(audio).all() or not np.any(hook):
         return {**row, 'reason': 'short, non-finite, or silent hook audio'}
     peaks = screen['peaks'](hook)
@@ -31,6 +31,8 @@ def measure(path):
     for label, window in [('hann', np.hanning(ATTACK_FRAMES)), ('rectangular', np.ones(ATTACK_FRAMES))]:
         margins = []
         for start in starts:
+            if start < 0:
+                continue
             excerpt = audio[start:start + ATTACK_FRAMES]
             if len(excerpt) < ATTACK_FRAMES:
                 continue

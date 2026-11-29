@@ -16,25 +16,31 @@ async function renderExcerpt(style, seed) {
   const s = song(style, seed);
   if (s.patterns.some((p) => p.score)) return { reason: 'score has no routed hook stem' };
   const p = plan(s, 8), fixed = style === 'deephouse' ? { 2: 28, 11: 32, 42: 32 } : {};
-  const hookNotes = [...(p.c.notes.hook || []), ...(p.c.notes.fiddle || [])];
-  if (!hookNotes.length) return { reason: 'no hook notes in the arrangement' };
   const from = fixed[seed] ?? p.peakBar, to = Math.min(p.bars, from + 8);
   const ids = stemList(s, p.bars), hook = ids.indexOf('hook');
   if (hook < 0) return { reason: 'no routed hook stem' };
-  const frames = (t) => Math.round(t * 48000), start = frames(0.05), end = start + frames(p.barTimes[to] - p.barTimes[from]);
-  const starts = [...new Set(hookNotes
-    .filter(({ t }) => t >= p.barTimes[from] && t < p.barTimes[to])
-    .map(({ t }) => frames(t - p.barTimes[from])))].sort((a, b) => a - b);
-  const r = router(ids);
+  const frames = (t) => Math.round(t * 48000);
+  const resonanceStart = frames(0.05), resonanceEnd = resonanceStart + frames(p.barTimes[to] - p.barTimes[from]);
+  const r = router(ids), scheduled = new Set();
+  const onEngine = (e) => {
+    r.onEngine(e);
+    const playHook = e.hook;
+    e.hook = function (t, ...args) {
+      scheduled.add(frames(t));
+      return playHook.call(this, t, ...args);
+    };
+  };
   let buf;
   try {
-    buf = await render(s, from, to, { channels: 2 * ids.length, tail: 0.5, onContext: r.onContext, onEngine: r.onEngine });
+    buf = await render(s, from, to, { channels: 2 * ids.length, tail: 0.5, onContext: r.onContext, onEngine });
   } finally {
     r.restore();
   }
+  const starts = [...scheduled].sort((a, b) => a - b);
+  const end = Math.min(buf.length, Math.max(resonanceEnd, (starts.at(-1) ?? 0) + frames(0.03)));
   const ch = Array.from({ length: buf.numberOfChannels }, (_, i) => buf.getChannelData(i));
-  const pcm = new Float32Array((end - start) * 4);
-  for (let i = start, j = 0; i < end; i++, j += 4) {
+  const pcm = new Float32Array(end * 4);
+  for (let i = 0, j = 0; i < end; i++, j += 4) {
     pcm[j] = ch[2 * hook][i];
     pcm[j + 1] = ch[2 * hook + 1][i];
     for (let k = 0; k < ids.length; k++) {
@@ -43,7 +49,7 @@ async function renderExcerpt(style, seed) {
       pcm[j + 3] += ch[2 * k + 1][i];
     }
   }
-  return { bars: [from, to], starts, pcm: new Uint8Array(pcm.buffer).toBase64() };
+  return { bars: [from, to], starts, resonanceStart, resonanceEnd, pcm: new Uint8Array(pcm.buffer).toBase64() };
 }
 
 let next = 0;
