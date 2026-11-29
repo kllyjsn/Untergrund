@@ -2116,8 +2116,8 @@ export class Engine {
   clap(t, v, underHook = false) {
     if (this.playbackStyle === 'bailefunk') return this.funkDrum('clap', t, v);
     const p = this.state.params.clap, out = this.ch.clap.input;
-    // Deep House claps come off one sampled hit: every backbeat has the same flam and noise grain.
-    const sampled = this.playbackStyle === 'deephouse', jit = (x, k) => sampled ? 0.5 : hash(x, k);
+    // Deep House claps, including a Studio Deep House pattern's, come off one sampled hit: every backbeat has the same flam and noise grain.
+    const sampled = this.trimStyle === 'deephouse', jit = (x, k) => sampled ? 0.5 : hash(x, k);
     const sp = (0.6 + p.spread * 0.9) * (0.88 + jit(t * 997, 5) * 0.24);
     const offs = [0, 0.0105 * sp * (0.9 + jit(t * 991, 6) * 0.2), 0.021 * sp, 0.031 * sp * (0.94 + jit(t * 983, 7) * 0.12)];
     const last = offs[offs.length - 1];
