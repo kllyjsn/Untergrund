@@ -13,6 +13,16 @@ style explicitly. The command fails if no unused null style is available.
 difference at or below that threshold, measured on raw same-window renders.
 Existing dated pack directories and keys are never overwritten.
 
+Add `--lossless` to retain MP3s and also write 48 kHz stereo, 24-bit FLACs in
+`blind-pilot-lossless/`, with a separate `blind-rating-pack-<date>-lossless.zip`.
+The usual ZIP contains only the MP3 sheet/files. Both encoders receive the same
+ordered, faded, normalized and gain-matched float WAV halves and silence. FLAC
+stores that signal as 24-bit integer PCM (not lossy MP3-derived audio).
+Decoded FLAC halves must also match within 0.1 LU and pass the side-identity audit;
+each pair's `lossless` entry records its bit depth, decoded LUFS and PCM audit.
+PCM differences are always recorded. Omit `--min-difference` to keep even identical
+comparisons; supplying it makes the threshold a rejection gate.
+
 Use `--max-pairs 6` to retain the four core genres and cap additional styles.
 Styles supplied with `--genres pop,hypnotic` take priority over detected additions.
 The key records dropped styles. Every half receives 10 ms fade-in and fade-out
