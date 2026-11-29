@@ -1,5 +1,18 @@
 import assert from 'node:assert/strict';
-import { attackSheet, selectItems, unusedSeeds } from '../scripts/attack-margin-items.mjs';
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { assertPrivatePath, attackSheet, selectItems, unusedSeeds } from '../scripts/attack-margin-items.mjs';
+
+const dir = mkdtempSync(join(tmpdir(), 'attack-path-'));
+try {
+  const pack = join(dir, 'pack');
+  mkdirSync(pack);
+  symlinkSync(pack, join(dir, 'alias'), 'dir');
+  for (const path of [pack, join(pack, 'private'), join(dir, 'alias/private/nested')]) assert.throws(() => assertPrivatePath(path, [pack]), /outside listener/);
+  assertPrivatePath(join(dir, 'pack-private'), [pack]);
+  assertPrivatePath(dir, [pack]);
+} finally { rmSync(dir, { recursive: true, force: true }); }
 
 const key = { pairs: [{ renderSeed: 1 }, { renderSeed: 4 }] };
 const seeds = unusedSeeds(key);

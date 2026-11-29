@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { withChrome } from '../test/chrome.mjs';
 import { edgeFadeFilter, encodeBlindPair, hash, random, shuffle } from './blind-pack.mjs';
@@ -10,6 +10,15 @@ import { edgeFadeFilter, encodeBlindPair, hash, random, shuffle } from './blind-
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const exec = (name, args, options = {}) => execFileSync(name, args, { encoding: 'utf8', maxBuffer: 128 * 1024 * 1024, ...options });
 const digest = (path) => createHash('sha256').update(readFileSync(path)).digest('hex');
+
+export function assertPrivatePath(path, folders) {
+  const canonical = (p) => existsSync(p) ? realpathSync(p) : join(canonical(dirname(p)), basename(p));
+  const target = canonical(resolve(path));
+  for (const folder of folders) {
+    const child = relative(canonical(resolve(folder)), target);
+    if (!child || (child !== '..' && !child.startsWith('..' + sep) && !child.startsWith(sep))) throw new Error('Private path must be outside listener folders');
+  }
+}
 
 export function unusedSeeds(key, count = 8) {
   if (!Number.isInteger(count) || count < 5) throw new Error('Need at least five seeds');
@@ -90,6 +99,8 @@ export async function main(argv = process.argv.slice(2)) {
   if (key.attackMargin) throw new Error('Attack items already exist in key');
   if (existsSync(work)) throw new Error('Use a fresh work directory');
   const out = join(ROOT, 'test/out/blind-packs', key.date), mp3 = join(out, 'blind-pilot'), flac = join(out, 'blind-pilot-lossless');
+  assertPrivatePath(work, [mp3, flac]);
+  assertPrivatePath(options.key, [mp3, flac]);
   for (const folder of [mp3, flac]) if (!existsSync(join(folder, 'README.md'))) throw new Error('Both format packs must exist');
   mkdirSync(work, { recursive: true }); mkdirSync(join(work, 'stems'));
   writeFileSync(join(work, 'key-before.json'), keyText);
