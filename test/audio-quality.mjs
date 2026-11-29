@@ -196,6 +196,41 @@ const mixedLimiterAligned = await withChrome(run => run(`(async () => {
 })()`));
 if (mixedLimiterAligned) console.log('Jazz-Funk entry and exit preserve a sustained tone at unity gain');
 
+const liveHandoffFixedTaps = await withChrome(run => run(`(async () => {
+  const { Engine, Sequencer, parseChain } = await import('/js/engine.js');
+  const { finalPeakLookaheadFrames } = await import('/js/peak-limiter.js');
+  const { song } = await import('/test/audio-quality-page.js');
+  const fs = 48000, len = fs / 4, delay = finalPeakLookaheadFrames(fs);
+  const ctx = new OfflineAudioContext(2, len, fs), state = song('trap', 42);
+  const e = new Engine(ctx, state), source = ctx.createBufferSource();
+  await e.outputReady;
+  e.outputGain.disconnect(e.finalPeakLimiter);
+  const seq = new Sequencer(e, state);
+  seq.tick(0, 0.01);
+  const enter = 3840, exit = 7680;
+  for (const [style, frame] of [['jazzfunk', enter], ['trap', exit]]) {
+    Object.assign(state, song(style, 42));
+    state.current = parseChain(state.chain)[0] ?? state.current;
+    Object.assign(seq, { origin: style === 'jazzfunk' ? 16 : 32, chainPos: 0, cur: state.current, queued: null });
+    e.handoffIn(frame / fs);
+    seq.tick(seq.origin, frame / fs);
+  }
+  source.buffer = ctx.createBuffer(1, len, fs);
+  const input = source.buffer.getChannelData(0);
+  for (let i = 0; i < len; i++) input[i] = 0.2 * Math.sin(i * 2 * Math.PI * 1000 / fs);
+  source.connect(e.finalPeakLimiter);
+  source.start();
+  const out = (await ctx.startRendering()).getChannelData(0);
+  for (let i = delay; i < len; i++) {
+    const blend = Math.max(0, Math.min(1, (i - enter + 1) / delay, 1 - (i - exit + 1) / delay));
+    const expect = input[i] * (1 - blend) + input[i - delay] * blend;
+    if (Math.abs(out[i] - expect) > 1e-7)
+      throw Error('Live handoff does not blend fixed-rate taps at frame ' + i + ': ' + out[i] + ' vs ' + expect);
+  }
+  return true;
+})()`));
+if (liveHandoffFixedTaps) console.log('Live Jazz-Funk handoffs crossfade fixed-rate taps without stretching audio');
+
 for (const args of [[48000, 0, 4220], [48000, 4220, 1790], [8000, 1790, 4220], [NaN, 1790, 4220], [Infinity, 1790, 4220], [48000, 1790, 4220, 0], [48000, 1790, 4220, -16], [48000, 1790, 4220, NaN]]) {
   assert.throws(() => stringStopSections(...args), RangeError);
 }

@@ -61,14 +61,15 @@ class FinalPeakLimiter extends AudioWorkletProcessor {
         this.first = this.end = 0;
         this.gain = 1;
       }
-      const lookahead = mode >= 0.5 || this.mix ? delay : 0;
-      if (!frame) this.readDelay = lookahead;
-      this.readDelay += Math.max(-0.25, Math.min(0.25, lookahead - this.readDelay));
-      const gain = 1 + this.mix * (this.gain - 1), read = frame - Math.ceil(this.readDelay);
-      const fraction = Math.ceil(this.readDelay) - this.readDelay;
+      const aligned = mode >= 0.5;
+      this.delayBlend = !frame ? (aligned ? delay : 0)
+        : aligned ? Math.min(delay, this.delayBlend + 1) : Math.max(0, this.delayBlend - 1);
+      const gain = 1 + this.mix * (this.gain - 1), delayed = (frame - delay) & mask;
+      const blend = this.delayBlend / delay;
       for (let c = 0; c < output.length; c++) {
-        const s = samples[c], x = s[read & mask];
-        output[c][i] = (fraction ? x + fraction * (s[(read + 1) & mask] - x) : x) * gain;
+        const s = samples[c];
+        output[c][i] = (blend === 0 ? s[index] : blend === 1 ? s[delayed]
+          : s[index] * (1 - blend) + s[delayed] * blend) * gain;
       }
       trace[i] = gain;
     }
