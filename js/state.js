@@ -1652,6 +1652,7 @@ export function sanitize(s) {
     if (!p) return e;
     const roots = cleanRoots(p.roots);
     if (roots) e.roots = roots;
+    if (STYLES[p.genre]) e.genre = p.genre;
     if (isJazz(p.jazz?.style)) e.jazz = { style: p.jazz.style, seed: Number.isFinite(+p.jazz.seed) ? p.jazz.seed | 0 : 1, ...(p.jazz.progBars === 1 ? { progBars: 1 } : {}),
       ...(p.jazz.style === 'bossa' && isBossaPart(p.jazz.bossaPart) ? { bossaPart: p.jazz.bossaPart } : {}) };
     for (const id of TRACK_IDS) {

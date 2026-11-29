@@ -764,6 +764,11 @@ function metallicBuf(mul, sr) {
 
 export class Engine {
   get playbackStyle() { return rootsFor(this.state, this.playingPattern)?.style ?? this.replay808Style ?? this.state.artist?.style; }
+  // The style whose level trims apply: a Studio pattern carries its own genre, whatever song the project came from.
+  get trimStyle() {
+    const p = this.playingPattern ?? this.state.patterns?.[this.state.current || 0];
+    return rootsFor(this.state, p)?.style ?? p?.genre ?? this.playbackStyle;
+  }
   get minimal() { return (jazzStyle(this.state, this.playingPattern) ?? this.playbackStyle) === 'minimal'; }
   get playbackSeed() { return this.replaySeed ?? this.state.artist?.seed; }
   get hardTechno() { return this.state.artist?.style === 'hardtechno'; }
@@ -1192,6 +1197,14 @@ export class Engine {
     this.paletteFxCutoff = cutoff;
   }
 
+  // A handoff or a Studio pattern can change the style mid-play: re-apply the levels its trims scale, on that step.
+  applyStyleLevels(t) {
+    const at = this.at;
+    this.at = t;
+    for (const id of Object.keys(DEEP_HOUSE_DRUMS)) this.applyParam(id, 'level');
+    this.at = at;
+  }
+
   applyOutputTrim(immediate = false, time) {
     const voice = Math.round(this.state.params.stab.voice), festival = this.playbackStyle === 'trap' && (voice === 0 || voice === 2);
     if (!festival && this.festivalGate) {
@@ -1289,7 +1302,7 @@ export class Engine {
         const fade = this.jamAt != null || (!this.at && immediate) ? 0 : this.at ? HANDOFF_FADE : PARAM_FADE;
         this.ukgVowelKeys?.audibility(this.jamAt ?? (this.at || this.ctx.currentTime), fade * 5);
       }
-      const style = this.playbackStyle, trim = tid === 'ch' && style === 'euphoric' ? 10 ** (-1 / 20) : style === 'deephouse' ? DEEP_HOUSE_DRUMS[tid] ?? 1 : 1;
+      const style = this.trimStyle, trim = tid === 'ch' && style === 'euphoric' ? 10 ** (-1 / 20) : style === 'deephouse' ? DEEP_HOUSE_DRUMS[tid] ?? 1 : 1;
       const gain = v * trim * (tid === 'stab' && this.smoothOn > 0 ? 10 ** (this.smoothOn / 20) : 1), fade = this.hardFade;
       if (tid === 'stab' && this.dubPadBus) this.setTo(this.dubPadBus.gain, this.state.artist?.style === 'dub' ? gain : 0, immediate);
       if (this.jamAt == null || !this.hardTechno || this.hardFadeAt == null) return this.chordParam(ch.level.gain, p => this.setTo(p, gain, immediate));
@@ -6009,9 +6022,10 @@ export class Sequencer {
     if (abs % 16 === 0) e.vocal(t, pos, 0, roomGridTime, false, vocalSettling);
     const pat = patternAt(s.patterns[this.cur], pos);
     if (!pat.score) e.stepScale = n ? feelTempo(s, this.chainArr, pos, abs % 16, e.playbackStyle ?? s.artist?.style) : 1;
-    const firstTick = !e.playingPattern, previousJazz = jazzStyle(s, e.playingPattern);
+    const firstTick = !e.playingPattern, previousJazz = jazzStyle(s, e.playingPattern), previousTrim = e.trimStyle;
     e.playingPattern = pat;
     if (firstTick || (abs % 16 === 0 && previousJazz !== jazzStyle(s, pat))) e.applyOutputTrim?.(false, t);
+    if (previousTrim !== e.trimStyle) e.applyStyleLevels?.(t);
     const bar = Math.floor(abs / 16), vary = s.master.vary || 0;
     const prevHarm = e.harm;
     e.harm = pat.prog?.length ? pat.prog[bar % pat.prog.length] : null;

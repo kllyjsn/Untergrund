@@ -1483,7 +1483,7 @@ function doGenerate() {
   const lockedParams = Object.fromEntries(TRACK_IDS.filter((id) => state.locks[id]).map((id) => [id, clone(state.params[id])]));
   autoMajor = matchStyleScale();
   const g = generate(style, seed, state.scale);
-  state.patterns[state.current] = g.pattern;
+  state.patterns[state.current] = Object.assign(g.pattern, { genre: style });
   for (const id of TRACK_IDS) if (state.locks[id]) {
     state.patterns[state.current].steps[id] = clone(before.steps[id]);
     state.patterns[state.current].len[id] = before.len[id];
