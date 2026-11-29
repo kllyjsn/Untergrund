@@ -96,6 +96,23 @@ KIT = {
     'hh_open_2': (['oh/hh/oh_hh_open_vl3_rr2.flac'], 1.2),
 }
 
+# A3's 13th harmonic (2.86 kHz) sits on the guitar's body ring and stands 11-19 dB over its neighbours in every take;
+# a narrow notch per take brings it back to the level of the other notes' partials.
+A3_NOTCH = {'agtr': -24.0, 'agtrb': -16.0}
+
+def notch(x, hz, db, width=20.0):
+    # Zero-padded so the filter's ring can't wrap the attack onto the file's end, then faded out again like process().
+    import numpy as np
+    n = 1 << int(np.ceil(np.log2(2 * len(x))))
+    X = np.fft.rfft(x, n); f = np.fft.rfftfreq(n, 1 / orch.SR)
+    X *= 10 ** (db / 20 * np.exp(-0.5 * ((f - hz) / width) ** 2))
+    y, fade = np.fft.irfft(X, n)[:len(x)], int(0.08 * orch.SR)
+    y[-fade:] *= np.linspace(1, 0, fade)
+    return y.astype(np.float32)
+
+def a3(prefix, m, x):
+    return notch(x, 13 * 220.0, A3_NOTCH[prefix]) if m == 57 and prefix in A3_NOTCH else x
+
 def onset(x, frac=0.1):
     import numpy as np
     return int(np.argmax(np.abs(x) > frac * np.max(np.abs(x))))
@@ -122,7 +139,7 @@ def takes():
     import numpy as np
     for prefix, (tpl, secs, ref, win) in TAKES.items():
         for m in AGTR:
-            x = process(decode(tpl.format(h=HOFNER[m], a=AGTR[m])), secs)
+            x = a3(prefix, m, process(decode(tpl.format(h=HOFNER[m], a=AGTR[m])), secs))
             y, n = load(f'{ref}_{m}'), int(win * orch.SR)
             rms = lambda z: np.sqrt(np.mean(z[:n] ** 2))
             write(f'{prefix}_{m}', x * min(rms(y) / rms(x), 0.98 / np.max(np.abs(x)))); print(prefix, m)
@@ -154,7 +171,7 @@ if __name__ == '__main__':
         for name, (files, secs) in KIT.items(): write(name, drum(files, secs, ref(name))); print(name)
         sys.exit()
     for m, n in AGTR.items():
-        write(f'agtr_{m}', process(decode(f'{SHINY}acoustic/{n}_vl3_rr1_1.wav'), 3.4)); print('agtr', n, m)
+        write(f'agtr_{m}', a3('agtr', m, process(decode(f'{SHINY}acoustic/{n}_vl3_rr1_1.wav'), 3.4))); print('agtr', n, m)
     for m, n in EBASS.items():
         write(f'ebass_{m}', process(decode(f'{BASSES}darkblack/reg/darkblack_{n}_mf_rr1.wav'), 3.0)); print('ebass', n, m)
     for m, n in TELE_NOTES.items():

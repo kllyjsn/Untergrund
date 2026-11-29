@@ -402,5 +402,25 @@ assert.ok(!liveSets({ ...ukg, params: { ...ukg.params, acid: { ...ukg.params.aci
 const other = { ...ukg, artist: { style: 'reggaeton' } };
 assert.ok(!liveSets(other).includes('org') && !liveSets(other).includes('abass'), 'other styles keep the synth organ and Reese');
 assert.deepEqual(BAND_LAYER.rock.chorus.parts, ['org']);
+{
+  // A3's 13th harmonic (2.86 kHz) rings on the acoustic's body resonance: both takes keep it near the other partials and end silent.
+  const { execFileSync } = await import('node:child_process');
+  for (const take of ['agtr_57', 'agtrb_57']) {
+    const pcm = execFileSync('ffmpeg', ['-loglevel', 'error', '-i', new URL(`${take}.flac`, dir).pathname, '-f', 'f32le', '-ac', '1', 'pipe:1'], { maxBuffer: 1 << 26 });
+    const x = new Float32Array(pcm.buffer, pcm.byteOffset, pcm.byteLength / 4), sr = 44100;
+    const power = (hz) => {
+      const w = 2 * Math.cos((2 * Math.PI * hz) / sr);
+      let a = 0, b = 0;
+      for (let i = 0; i < x.length; i++) { const c = x[i] * (0.5 - 0.5 * Math.cos((2 * Math.PI * i) / x.length)) + w * a - b; b = a; a = c; }
+      return a * a + b * b - w * a * b;
+    };
+    const partial = (k) => 10 * Math.log10([-6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6].map((d) => power(k * 220 * (1 + d * 0.0025))).reduce((p, q) => p + q));
+    const h = Array.from({ length: 10 }, (_, i) => partial(9 + i)).sort((p, q) => p - q);
+    const over = partial(13) - (h[4] + h[5]) / 2;
+    assert(over < 4, `${take}: 13th harmonic ${over.toFixed(1)} dB over its neighbours`);
+    const end = Math.max(...x.subarray(x.length - sr / 200).map(Math.abs));
+    assert(end < 10 ** (-70 / 20), `${take}: ends at ${(20 * Math.log10(end)).toFixed(1)} dBFS, not silence`);
+  }
+}
 console.log('live kit samples + license manifest passed');
 await import('./roots.mjs');
