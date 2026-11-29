@@ -149,7 +149,9 @@ body:has(.pp-missing) .pp-make { display: none; }
 .pp button:focus-visible, .pp a:focus-visible { outline: 2px solid var(--signal); outline-offset: 3px; }
 .pp-facts dt, .pp-cat { color: var(--secondary); }
 @media (max-width: 319px) {
-  .pp-top { flex-wrap: wrap; gap: 12px; }
+  .pp-top { flex-wrap: wrap; gap: 12px; padding-inline: 12px; }
+  .pp-brand { min-width: 0; max-width: 100%; flex-wrap: wrap; gap: 8px; font-size: 16px; }
+  .pp-brand > span { min-width: 0; overflow-wrap: anywhere; }
   .pp-main { padding-inline: 12px; }
   .pp-release .pp-progress { grid-template-columns: minmax(0,1fr); }
   .pp-release .pp-time { text-align: left; }
