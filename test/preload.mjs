@@ -294,7 +294,7 @@ const feeds = (source, dest) => source === dest || dest.inputs.some((input) => f
   const ctx = new FakeContext(2, 48000, 48000), hits = [], envelopes = [];
   const e = { state, ctx, step: 0, playbackStyle: 'lofihiphop', rec: () => null, gain: Engine.prototype.gain,
     startSource: Engine.prototype.startSource, filter: Engine.prototype.filter,
-    playBuf: (...a) => { const g = ctx.createGain(); hits.push(a); envelopes.push(g.gain); return { g }; } };
+    playBuf: (...a) => { const g = ctx.createGain(); hits.push(a); envelopes.push(g.gain); return { g, stop: a[1] + Math.min(a[5] + .4, a[0].duration / a[4] + .01) }; } };
   assert.equal(Engine.prototype.rhodesKeys.call(e, 1, .5, [0], 60, state.params.stab, ctx.destination), false, 'cold set falls through, never recurses');
   await loadBand('rhodes');
   for (const [i, [center]] of liveSet('rhodes').entries()) {
@@ -358,6 +358,18 @@ const feeds = (source, dest) => source === dest || dest.inputs.some((input) => f
   for (const offset of [.01, .06, .1]) assert(Math.abs(g.gain.at(at + offset) / level - .6) < 1e-12, 'comp stays at its attack level through the first quarter');
   assert(Math.abs(g.gain.at(at + .2) / level - 1) < 1e-12, 'comp swells continuously to full level');
   assert(Math.abs(g.gain.at(at + .4) / level - .8) < 1e-12, 'comp tapers before its damper');
+  for (const duration of [.24, .08, .05]) {
+    longHits.length = 0;
+    e.rec = () => [[60, { duration }]];
+    Engine.prototype.rhodesKeys.call(e, 1, .8, [0], 64, { ...state.params.stab, rhodesHold: .4, env: .12 }, ctx.destination);
+    const hit = longHits[0], naturalEnd = hit.at + duration / hit.s.playbackRate.value;
+    assert(hit.s.playbackRate.value > 1, 'short recording is pitched up');
+    assert(hit.g.gain.at(naturalEnd) / hit.level <= .01 + 1e-12, 'comp is at least 40 dB down before the recording runs out');
+    assert(hit.g.gain.at(hit.stop) / hit.level <= .01 + 1e-12, 'comp is damped before its scheduled source stop');
+    assert(hit.g.gain.events.every(event => event.t < hit.stop), 'no envelope event extends past source stop');
+    assert(hit.g.gain.events.filter(event => event.k === 's').every(event => event.t === hit.at), 'short comp has no post-attack gain steps');
+  }
+  e.rec = () => BAND.rhodes.map((n) => [n, { duration: 9 }]);
   e.playBuf = playBuf;
   assert.equal(chord(.8, 'rnb').length, 3, 'a fitting R&B chord retains three recorded voices');
   const rnbShelf = ctx.destination.inputs.at(-1);
