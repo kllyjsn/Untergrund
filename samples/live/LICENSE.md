@@ -211,8 +211,8 @@ Extra kit takes (round robins and in-between velocity layers, CC0 1.0 from the s
   on its 13th harmonic at 2.86 kHz (-24 dB on `agtr_57`, -21 dB on `agtrb_57`) and its 11th at 2.42 kHz (-13 dB and
   -8 dB), and its 15th at 3.32 kHz (-10 dB and -18 dB), which ring on the guitar's body resonance. The notches are
   zero-padded so nothing wraps onto the file's end, then refaded over 80 ms, and each notched partial sits near its
-  neighbouring harmonics. F#4 (`agtr_66`, `agtrb_66`) gets the same notch on its 9th harmonic at 3.34 kHz (-14 dB and
-  -10 dB). E♭4 (`agtr_63`, `agtrb_63`) gets it on its 10th harmonic at 3.13 kHz (-5 dB on both).
+  neighbouring harmonics. F#4 (`agtr_66`, `agtrb_66`) gets the same notch on its 9th harmonic at 3.34 kHz (-10 dB on
+  both), and `agtrb_66` on its 11th at 4.09 kHz (-3 dB). E♭4 (`agtr_63`, `agtrb_63`) gets it on its 10th harmonic at 3.13 kHz (-5 dB on both).
 
 | File | Source sample under `Samples/` | Key center (MIDI) |
 | --- | --- | --- |
