@@ -205,7 +205,9 @@ Extra kit takes (round robins and in-between velocity layers, CC0 1.0 from the s
 
 - Source: https://github.com/sfzinstruments/karoryfer.shinyguitar @ `57243cca85277dbcc120ce17c6178032f93c80f3`
 - License: CC0 1.0 Universal (`LICENSE` in that repo)
-- Fetched and processed by `scripts/fetch-band.py`.
+- Fetched and processed by `scripts/fetch-band.py`. A3 (`agtr_57`, `agtrb_57`) also gets a narrow notch on its 13th
+  harmonic at 2.86 kHz (-14 dB on `agtr_57`, -6.5 dB on `agtrb_57`, 20 Hz wide), which rings on the guitar's body
+  resonance; it then sits about 5 dB over the median of harmonics 9 to 18 in both takes.
 
 | File | Source sample under `Samples/` | Key center (MIDI) |
 | --- | --- | --- |
