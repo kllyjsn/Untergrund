@@ -1402,7 +1402,7 @@ function neoSoulOpening(patterns, chain, keep) {
   const edit = (base, bar, steps, extra = {}) => {
     const p = patternAt(base, bar);
     setTake(base, bar, { ...p, ...extra, steps: { ...p.steps, ...Object.fromEntries(
-      Object.entries(steps).filter(([id]) => !keep.includes(id)),
+      Object.entries(steps).filter(([id]) => !keep.includes(id)).map(([id, row]) => [id, clone(row)]),
     ) } });
   };
   for (let bar = 0; bar < end; bar++) edit(intro, bar, { stab: comp, snare: backbeat });

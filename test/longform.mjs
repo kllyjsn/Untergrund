@@ -61,6 +61,15 @@ const hitsPerBar = (log, from, bars) => log.filter((L) => L.k === 'trigger' && L
 }
 
 {
+  const song = freshSong('neosoul', 960733779);
+  const [intro, , verse, fill] = song.patterns, pickupBar = song.chain.indexOf('D');
+  const chord = verse.steps.stab.findIndex(Boolean);
+  verse.steps.stab[chord] = 0;
+  assert.equal(patternAt(intro, 0).steps.stab[chord], 1, 'editing the verse does not rewrite the opening comp');
+  assert.equal(patternAt(fill, pickupBar).steps.stab[chord], 1, 'editing the verse does not rewrite the pickup comp');
+}
+
+{
   const song = buildSong('minimal', 42), measured = scoreSong(song);
   assert(measured.melodyWindows > 0 && Number.isFinite(measured.motifRecall));
   for (const p of song.patterns) delete p.hook;
