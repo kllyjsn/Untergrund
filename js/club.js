@@ -563,6 +563,7 @@ export function openClub({ getState, getStyle, loadTrack, prepareTrack, getTrans
   let closed = false;
   let lobby = false;
   let lobbyTimer = 0;
+  let lobbyOpenPress = null;
   let goLive = intent === 'live';
   let joinKind = new URLSearchParams(location.search).has('room') ? 'link' : 'direct';
   const setRoomQuery = (id) => {
@@ -590,6 +591,9 @@ export function openClub({ getState, getStyle, loadTrack, prepareTrack, getTrans
     window.removeEventListener('untergrund:step', onStep);
     window.removeEventListener('untergrund:jam', onJam);
     window.removeEventListener('keydown', onKey, true);
+    window.removeEventListener('pointerup', onOpenRelease, true);
+    window.removeEventListener('pointercancel', onOpenRelease, true);
+    window.removeEventListener('blur', clearOpenPress);
     ov.remove();
   };
   const ov = h('div', { class: 'club-overlay', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'UNTERGRUND Club' });
@@ -609,6 +613,16 @@ export function openClub({ getState, getStyle, loadTrack, prepareTrack, getTrans
     e.stopPropagation();
   };
   window.addEventListener('keydown', onKey, true);
+  const clearOpenPress = () => { lobbyOpenPress = null; };
+  const onOpenRelease = (e) => {
+    const press = lobbyOpenPress;
+    if (press?.pointerId !== e.pointerId) return;
+    // A pointerup on OPEN is followed by a click; keep the button until it can receive it.
+    setTimeout(() => { if (lobbyOpenPress === press) clearOpenPress(); }, 0);
+  };
+  window.addEventListener('pointerup', onOpenRelease, true);
+  window.addEventListener('pointercancel', onOpenRelease, true);
+  window.addEventListener('blur', clearOpenPress);
   let kickTimer = 0;
   const onStep = (e) => {
     stageView.step(e.detail);
@@ -789,12 +803,12 @@ export function openClub({ getState, getStyle, loadTrack, prepareTrack, getTrans
 
   // Lobby: live rooms are the hero; with none live, one clear next step (go live, or make a song first).
   let naming = false;
-  function renderLobby() {
+  function renderLobby(roomDraft) {
     const dir = liveDirectory(), rooms = dir.rooms, hosting = parkedBus?.id || '';
     const suggested = myRoom(avatar.name);
     const playing = getTransport().playing;
     const hasSong = playing || localStorage.getItem('untergrund.made') === '1';
-    const nameInput = naming ? h('input', { class: 'inp lobby-name', value: suggested, maxlength: 32, 'aria-label': 'Room name', 'data-focus-key': 'lobby-room', spellcheck: 'false', autocapitalize: 'off', enterkeyhint: 'go',
+    const nameInput = naming ? h('input', { class: 'inp lobby-name', value: roomDraft ?? suggested, maxlength: 32, 'aria-label': 'Room name', 'data-focus-key': 'lobby-room', spellcheck: 'false', autocapitalize: 'off', enterkeyhint: 'go',
       onkeydown: (e) => { if (e.key === 'Enter') create(e.target.value); } }) : null;
     const create = (value) => {
       const id = cleanRoom(value || suggested);
@@ -811,7 +825,7 @@ export function openClub({ getState, getStyle, loadTrack, prepareTrack, getTrans
     const ctaBtn = h('button', { class: `btn lobby-cta${hero || !n ? ' accent' : ''}`, onclick: () => cta.run() }, cta.label);
     const naming$ = hosting ? null : naming
       ? h('div', { class: 'lobby-create' }, h('span', { class: 'lobby-slug' }, '/r/'), nameInput,
-        h('button', { class: 'btn ghost', onclick: () => create(nameInput.value) }, 'OPEN'))
+        h('button', { class: 'btn ghost', onpointerdown: (e) => { if (e.isPrimary && e.button === 0) lobbyOpenPress = e; }, onclick: () => create(nameInput.value) }, 'OPEN'))
       : h('p', { class: 'lobby-fine' }, `Your room: /r/${suggested}. Public, so anyone can join. `,
         h('button', { class: 'lobby-link', onclick: () => { naming = true; render(); modal.querySelector('.lobby-name')?.select(); } }, 'Use another name'));
     const head = h('div', { class: 'club-head' },
@@ -1191,6 +1205,8 @@ export function openClub({ getState, getStyle, loadTrack, prepareTrack, getTrans
   let view = 'stage';
   let lastSeen = null;
   function render() {
+    if (lobby && lobbyOpenPress) return;
+    const roomDraft = lobby ? modal.querySelector('.lobby-name')?.value : undefined;
     const focused = modal.contains(document.activeElement) ? document.activeElement : null;
     const draft = focused?.dataset?.focusKey ? {
       key: focused.dataset.focusKey,
@@ -1202,7 +1218,7 @@ export function openClub({ getState, getStyle, loadTrack, prepareTrack, getTrans
     modal.innerHTML = '';
     rendering = false;
     modal.classList.toggle('is-lobby', lobby);
-    if (lobby) { renderLobby(); restoreDraft(draft); return; }
+    if (lobby) { renderLobby(roomDraft); restoreDraft(draft); return; }
     const invite = roomInviteUrl(activeRoom);
     const isHost = !room.hostId || room.hostId === clientId();
     const roomPublic = roomIsPublic();
