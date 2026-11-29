@@ -645,11 +645,10 @@ function stop(playbackOutcome = 'stop') {
   midiClockStop();
   engine?.panic();
   uiQueue.length = 0;
-  setPlayhead(null);
-  timeline.frame(null);
   lastPlayedPat = null;
   lastPlayedPos = null;
-  if (pat().at?.some((t) => t.grid)) renderAllRows();
+  setPlayhead(null);
+  timeline.frame(null);
   if (seq) seq.queued = null;
   if (artistLive) stopArtistLive(false);
   document.body.classList.remove('playing');
@@ -2699,6 +2698,7 @@ function renderRow(id) {
 
 function setPlayhead(ev) {
   const p = pat();
+  if (!ev && p.at?.some((t) => t.grid)) renderAllRows();
   for (const id of TRACK_IDS) {
     const r = ui.rows[id]; if (!r) continue;
     const prev = r.ph;
