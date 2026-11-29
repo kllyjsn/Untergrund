@@ -4,8 +4,10 @@ import { createHash } from 'node:crypto';
 import { VOWEL_BAND, VOWEL_TUNE, playVowel } from '../js/vowels.js';
 import { VowelDuck, VowelKeys, UKG_VOWEL_DUCK, vowelWindows } from '../js/vowel-duck.js';
 import { LIVE_FILES, BAND_FILES, KIT_EXTRA, HAND_FILES, BAND, TAKES, MUTE_LAYER, SOFT_LAYER, withTakes, liveSets, BAND_LAYER, playsAnalogBass } from '../js/livekit.js';
-import { defaultState, generate } from '../js/state.js';
-import { Engine } from '../js/engine.js';
+import { defaultState, freshSong, generate } from '../js/state.js';
+import { Engine, Sequencer } from '../js/engine.js';
+import { WIND_BANKS } from '../js/jazz-wind-data.js';
+import { Recorder } from '../js/midi.js';
 import { OfflineAudioContext, installGlobals } from './offline-audio.mjs';
 
 const dir = new URL('../samples/live/', import.meta.url);
@@ -369,6 +371,33 @@ console.log('VOX mid-vowel mute/solo natural tails and level-zero channel-fade k
   assert.equal(second, 1, 'a new offline bus inherits the existing timeline');
 }
 console.log('UKG recorded organ presence: vocal/chop hook regions only; empty hooks, other voices and genres unchanged');
+
+for (const repeatAt of [8, 16]) for (const [initial, next, expected] of [
+  [150, 100, ['jts21', 'jts22']],
+  [100, 150, ['jtv1', 'jts21']],
+]) {
+  const song = freshSong('modal', 7);
+  Object.assign(song, { bpm: initial, chainOn: false, current: 6, swing: 0 });
+  song.master.swing8 = false;
+  const pat = song.patterns[6];
+  pat.hook = { h: 1, v: 'tpt', o: 0, s: Array(32).fill(0), x: {} };
+  pat.hook.s[0] = [4, 2, .6];
+  pat.hook.s[repeatAt] = [4, 1, .6];
+  const e = new Recorder(song), seq = new Sequencer(e, song), banks = [];
+  e.rec = (bank) => WIND_BANKS[bank]?.map((m) => [m, bank]);
+  e.trimOut = () => ({});
+  e.bodyFor = (out) => out;
+  e.playBuf = (bank) => banks.push(bank);
+  e.hook = Engine.prototype.hook.bind(e);
+  let t = .05;
+  for (let step = 0; step <= repeatAt; step++) {
+    if (step === 4) song.bpm = next;
+    seq.tick(step, t);
+    t += e.stepDur;
+  }
+  assert.deepEqual(banks, expected, `trumpet backs its next take with the played tempo (${initial}→${next} BPM, step ${repeatAt})`);
+}
+console.log('Recorded trumpet staccato round robin retains its played articulation across BPM edits');
 assert.ok(!liveSets({ ...ukg, params: { ...ukg.params, acid: { ...ukg.params.acid, voice: 1 } } }).includes('abass'), 'UK Garage keeps its synth BASS voice');
 const other = { ...ukg, artist: { style: 'reggaeton' } };
 assert.ok(!liveSets(other).includes('org') && !liveSets(other).includes('abass'), 'other styles keep the synth organ and Reese');
