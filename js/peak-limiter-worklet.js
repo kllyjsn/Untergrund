@@ -1,4 +1,5 @@
 import { TRUE_PEAK_TAPS as TAPS, TRUE_PEAK_PHASES as PHASES } from './loudness.js';
+import { finalPeakLookaheadFrames } from './peak-limiter.js';
 
 const CEILING = 10 ** (-1.23 / 20);
 const QUIET = CEILING / Math.max(...PHASES.map(h => h.reduce((s, x) => s + Math.abs(x), 0)));
@@ -11,7 +12,7 @@ class FinalPeakLimiter extends AudioWorkletProcessor {
     super();
     this.port.onmessage = ({ data }) => { if (data === 'retire') this.retired = true; };
     this.alignBypass = processorOptions.alignBypass;
-    this.delay = Math.ceil(sampleRate * 0.003) + HALF;
+    this.delay = finalPeakLookaheadFrames(sampleRate);
     const size = 2 ** Math.ceil(Math.log2(this.delay + 2 * TAPS));
     this.mask = size - 1;
     this.samples = [new Float32Array(size), new Float32Array(size)];

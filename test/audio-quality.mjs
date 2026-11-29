@@ -42,6 +42,53 @@ const finalPeakGuard = await withChrome((run) => run(`(async () => {
 })()`));
 if (finalPeakGuard) console.log('Jazz-Funk final limiter: transparent quiet gain, intersample peak after boost, and exact Trap bypass passed');
 
+const midiPeakLatency = await withChrome(run => run(`(async () => {
+  const { Engine } = await import('/js/engine.js');
+  const { song } = await import('/test/audio-quality-page.js');
+  const fs = 48000, ctx = new OfflineAudioContext(2, 4096, fs);
+  const e = new Engine(ctx, song('trap', 42));
+  if (e.finalPeakLatency !== 0) throw Error('Delay reported before the worklet loads');
+  await e.outputReady;
+  const input = new EventTarget(), sent = [], aligned = [];
+  input.name = 'External clock';
+  const output = { name: 'Clock output', send: (bytes, time) => sent.push([bytes[0], time]) };
+  Object.defineProperty(navigator, 'requestMIDIAccess', { value: async () => ({
+    inputs: new Map([[0, input]]), outputs: new Map([[0, output]]),
+  }) });
+  Object.defineProperty(navigator.permissions, 'query', { value: async () => ({ state: 'granted' }) });
+  localStorage.setItem('untergrund.midi', '1');
+  localStorage.setItem('untergrund.midi.clock', JSON.stringify({ follow: input.name, out: output.name }));
+  const { initMidi, midiClockStart, midiClockStep } = await import('/js/midi-studio.js');
+  initMidi({ latency: () => 0.02, graphLatency: () => e.finalPeakLatency, play() {}, align: (_, at) => aligned.push(at) });
+  await new Promise(r => setTimeout(r, 0));
+  Date.now = () => 8000;
+  Object.defineProperty(performance, 'now', { value: () => 1000 });
+  ctx.getOutputTimestamp = () => ({ contextTime: 1, performanceTime: 2000 });
+  midiClockStart(ctx, 0, 2);
+  midiClockStep(ctx, 0, 2, 0.125);
+  for (const byte of [0xfa, 0xf8]) {
+    const event = new Event('midimessage');
+    Object.defineProperties(event, { data: { value: [byte] }, timeStamp: { value: 2000 } });
+    input.dispatchEvent(event);
+  }
+  const source = ctx.createBufferSource(), start = 512;
+  source.buffer = ctx.createBuffer(1, 1024, fs);
+  source.buffer.getChannelData(0)[0] = 0.5;
+  e.outputGain.gain.value = 1;
+  source.connect(e.outputGain);
+  source.start(start / fs);
+  const pcm = (await ctx.startRendering()).getChannelData(0);
+  const frames = pcm.indexOf(0.5) - start, ms = 1000 * frames / fs;
+  if (frames !== 152) throw Error('Expected live Trap lookahead of 152 frames, got ' + frames);
+  if (sent[0]?.[0] !== 0xfa || sent[1]?.[0] !== 0xf8 ||
+      Math.abs(sent[0][1] - (2999 + ms)) > 1e-9 || Math.abs(sent[1][1] - (3000 + ms)) > 1e-9)
+    throw Error('MIDI Start and Tick precede live audio: ' + JSON.stringify({ frames, sent }));
+  if (aligned.length !== 1 || Math.abs(aligned[0] - (9000 - 20 - ms)) > 1e-9)
+    throw Error('MIDI clock follow omitted the live lookahead');
+  return true;
+})()`));
+if (midiPeakLatency) console.log('Studio MIDI Start, Tick, and clock follow compensate the measured Trap lookahead');
+
 const roomLimiterRetired = await withChrome(run => run(`(async () => {
   const { Engine } = await import('/js/engine.js');
   const { song } = await import('/test/audio-quality-page.js');

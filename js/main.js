@@ -3053,6 +3053,7 @@ initMidi({
   // External clock: pull the transport toward where that clock says `step` started (Date ms).
   align: (step, at, blend) => { if (playing) transportOrigin += (at - step * (15000 / state.bpm) - transportOrigin) * blend; },
   latency: () => (ctx ? (ctx.outputLatency || 0) + (ctx.baseLatency || 0) : 0),
+  graphLatency: () => engine?.finalPeakLatency ?? 0,
 });
 restoreVoice();
 window.__untergrund = { get state() { return state; }, get engine() { return engine; } };

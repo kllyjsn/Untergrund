@@ -14,7 +14,7 @@ import { leadPreset, dbGain, STAB_TRIM_DB, HOOK_TRIM_DB, HOOK_LOW_DB, STAB_SHELF
 import { lowEnd } from './lowend.js';
 import { HIPHOP, stringStopSections } from './hiphop.js';
 import { midiHz, makeNoise, makeIR, driveCurve, clipCurve, satCurve, SAT_HEADROOM, peakGuardCurve } from './dsp.js';
-import { loadFinalPeakLimiter } from './peak-limiter.js';
+import { finalPeakLookaheadFrames, loadFinalPeakLimiter } from './peak-limiter.js';
 import { biquad, filter as filterVocal, processedStem } from './vocal-chain.js';
 import { makeupGain } from './loudness.js';
 import { harmRoot, chordIv, stabNotes, hookSnap, voiceLead } from './harmony.js';
@@ -722,6 +722,7 @@ export class Engine {
   }
 
   get stepDur() { return (60 / this.state.bpm / 4) * (this.stepScale || 1); }
+  get finalPeakLatency() { return this.finalPeakLimiter ? this.peakLookahead : 0; }
   get vocalStepDur() { return 60 / this.state.bpm / 4; }
   get vocalRubato() { return this.variableScoreTempo || this.stepDur !== this.vocalStepDur; }
 
@@ -780,6 +781,7 @@ export class Engine {
       this.peakEnable = enable.offset;
       const alignBypass = this.realtime || !!destination || jazzStyle(this.state) === 'jazzfunk' ||
         this.state.patterns?.some(p => p.jazz?.style === 'jazzfunk');
+      this.peakLookahead = alignBypass ? finalPeakLookaheadFrames(c.sampleRate) / c.sampleRate : 0;
       this.outputReady = loadFinalPeakLimiter(c, alignBypass).then(node => {
         if (!node) return;
         if (this.roomTailEnded) {

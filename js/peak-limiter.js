@@ -1,4 +1,8 @@
+import { TRUE_PEAK_TAPS } from './loudness.js';
+
 const loaded = new WeakMap();
+
+export const finalPeakLookaheadFrames = sampleRate => Math.ceil(sampleRate * 0.003) + TRUE_PEAK_TAPS / 2;
 
 export function loadFinalPeakLimiter(ctx, alignBypass) {
   if (!ctx.audioWorklet || typeof AudioWorkletNode !== 'function') return Promise.resolve(null);
