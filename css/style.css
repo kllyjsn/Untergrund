@@ -1653,6 +1653,7 @@ body:has(.club-overlay) .tab-club span,
 body:has(.lib-ov) .tab-library span,
 body:has(.artist-head) .tab-artist span { text-decoration: underline; text-underline-offset: 4px; }
 @media (max-width: 760px) {
+  html, body { scroll-padding-block: var(--header-height) calc(var(--nav-space) + var(--space-2)); }
   .tabbar { background: var(--equipment); }
   body:has(.club-overlay) .tab.tab-club, body:has(.jb) .tab.tab-jukebox, body:has(.artist-head) .tab.tab-artist { color: var(--accent); }
 }
@@ -1812,6 +1813,8 @@ body.mini-on { padding-bottom: 72px; }
   .describe-input { flex-basis: 100%; }
   body.studio-open .generate-primary { min-width: 0; flex-direction: column; align-items: flex-start; gap: 4px; padding: 12px; }
   body.studio-open .generate-primary small { white-space: normal; overflow-wrap: anywhere; }
+  /* Leave room for the two-row sticky Studio tabs when focus scrolls upward. */
+  html, body { scroll-padding-block-start: calc(100px + var(--space-2)); }
   body.studio-open .studio-tabs { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .club-look-hero { grid-template-columns: minmax(0,1fr); }
   .club-look-preview { width: 104px; }
