@@ -8,7 +8,7 @@ import { privateSeed } from '../scripts/blind-pack.mjs';
 assert.equal(privateSeed('123'), 123);
 assert.equal(privateSeed(0), 0);
 assert.equal(privateSeed(0xffffffff), 0xffffffff);
-for (const value of [-1, 0x100000000, NaN, 'no', 1.5]) assert.throws(() => privateSeed(value), /Invalid seed/);
+for (const value of [-1, 0x100000000, NaN, 'no', 1.5]) assert.throws(() => privateSeed(value), /Seed must/);
 const generated = Array.from({ length: 8 }, () => privateSeed());
 assert(generated.every((s) => Number.isInteger(s) && s >= 0 && s <= 0xffffffff));
 assert(new Set(generated).size > 1);

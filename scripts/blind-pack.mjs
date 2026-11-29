@@ -12,7 +12,7 @@ const git = (...args) => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8'
 export function privateSeed(value) {
   if (value === undefined) return randomBytes(4).readUInt32LE();
   const seed = Number(value);
-  if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) throw new Error('Invalid seed');
+  if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) throw new Error('Seed must be a uint32');
   return seed;
 }
 export function hash(text) {
