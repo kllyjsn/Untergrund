@@ -7,7 +7,7 @@ import { Engine, Sequencer, stabPitches } from '../js/engine.js';
 import { rhodesVoicing, rhodesFunkVoicing, rhodesLineOctave, rhodesPhraseOctave, rhodesLoFiVoicing, rhodesLoFiPhrase, rhodesRnBVoicing, RHODES_STYLES } from '../js/rhodes.js';
 import { Recorder, capture } from '../js/midi.js';
 import { KIT_BACKBEAT, HAND_KIT, MARIMBA_STAB, CHORDS } from '../js/params.js';
-import { defaultState, generate, STYLES, arrangement, applyOverrides, applySongPlan } from '../js/state.js';
+import { defaultState, generate, STYLES, arrangement, applyOverrides, applySongPlan, freshSong } from '../js/state.js';
 import { hookSnap } from '../js/harmony.js';
 import { createPlayer } from '../js/player.js';
 import { timelineSets } from '../js/live-sets.js';
