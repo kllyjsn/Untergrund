@@ -23,6 +23,18 @@ each pair's `lossless` entry records its bit depth, decoded LUFS and PCM audit.
 PCM differences are always recorded. Omit `--min-difference` to keep even identical
 comparisons; supplying it makes the threshold a rejection gate.
 
+To append five blinded hook-attack items to an existing dual-format pack, run
+`node scripts/attack-margin-items.mjs --key /private/DATE.json --work-dir /persistent/new-directory`.
+Requires Chrome, FFmpeg, NumPy/SciPy and local ref `pr463`. It renders unused Deep
+House seeds at the key's head using the onset/stem taps from `genre-stems.mjs`
+at `48166bf8`, preserves the six pair files, and replaces both ZIPs and the key.
+Four hook-only 30 ms envelopes (2 ms ramps) are solved to −12/−6/0/+3 dB Hann
+margins with PR 463's calibration code; a fifth item is unmodified in both
+intervals. Each item uses a different seed, identical backing and one common
+playback gain. Private work files retain the original key, calibration snapshot,
+candidate measurements and exact treatment metadata. Existing attack items are
+never overwritten. Tests: `node test/attack-margin.mjs` and `python3 test/attack-margin.py`.
+
 Use `--max-pairs 6` to retain the four core genres and cap additional styles.
 Styles supplied with `--genres pop,hypnotic` take priority over detected additions.
 The key records dropped styles. Every half receives 10 ms fade-in and fade-out

@@ -1,0 +1,22 @@
+import assert from 'node:assert/strict';
+import { attackSheet, selectItems, unusedSeeds } from '../scripts/attack-margin-items.mjs';
+
+const key = { pairs: [{ renderSeed: 1 }, { renderSeed: 4 }] };
+const seeds = unusedSeeds(key);
+assert.equal(seeds.length, 8);
+assert(seeds.every((s) => ![1, 2, 4, 11, 42].includes(s)));
+assert.deepEqual(seeds, unusedSeeds(key));
+assert.throws(() => unusedSeeds(key, 4));
+const candidates = seeds.map((seed) => ({ seed, onsetFrame: 96000, natural: { hann: 8 }, minimumHann: -30, beat: 1.25 }));
+const items = selectItems(candidates, 123);
+assert.deepEqual(items, selectItems(candidates, 123));
+assert.equal(new Set(items.map((p) => p.seed)).size, 5);
+assert.equal(items.filter((p) => p.control).length, 1);
+assert.deepEqual(items.filter((p) => !p.control).map((p) => p.targetDb).sort((a, b) => a - b), [-12, -6, 0, 3]);
+assert(items.every((p) => p.control ? p.softened === null : ['first', 'second'].includes(p.softened)));
+for (const values of [[], [{}], candidates.slice(0, 4), candidates.map((p) => ({ ...p, minimumHann: 0 }))]) assert.throws(() => selectItems(values, 123));
+const sheet = attackSheet(items);
+assert.equal((sheet.match(/Which interval has a distinct hook attack at bar 2 beat 1.25 of each interval: first, second, or no difference\?/g) || []).length, 5);
+assert.match(sheet, /one short reason \(one line\)/);
+assert(!/control|soften|target|seed/i.test(sheet));
+console.log('attack-margin: pure tests passed');
