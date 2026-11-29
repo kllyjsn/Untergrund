@@ -63,12 +63,18 @@ for (const style of ['bailefunk', 'minimal', 'dub', 'deephouse', 'euphoric', 'dn
 for (const hook of ['fiddle', 'twang']) {
   Object.assign(state, freshSong('country', 42), { current: 6, artist: { style: 'country' } });
   for (const p of state.patterns) p.roots.hook = hook;
-  const calls = [], e = { state, playingPattern: state.patterns[6], ctx: {}, harm: { r: 0, c: 0 }, hookBus: {},
-    rec: (name) => { calls.push(name); return []; }, bodyFor: () => ({}), slapFor: () => ({}), recordedNote() {} };
+  const calls = [], e = { state, playingPattern: state.patterns[6], ctx: {}, ch: { stab: {} }, harm: { r: 0, c: 0 }, hookBus: {},
+    rec: () => [], bodyFor: () => ({}), slapFor: () => ({}), teleFor: () => ({}),
+    recordedNote: (...args) => calls.push(args[7]) };
   for (const voice of ['tpt', 'airflute', 'harmon']) {
     calls.length = 0;
-    Engine.prototype.hook.call(e, 0, .5, 0, .5, voice);
-    assert.deepEqual(calls, [hook === 'fiddle' ? 'fiddle' : 'gtr'], 'saved roots ' + hook + ' overrides the selected ' + voice);
+    Engine.prototype.hook.call(e, 0, .5, 0, .3, voice);
+    assert.deepEqual(calls, [hook === 'fiddle' ? 'fiddle' : 'tele'], 'saved roots ' + hook + ' overrides the selected ' + voice);
+  }
+  if (hook === 'twang') {
+    calls.length = 0;
+    Engine.prototype.hook.call(e, 0, .5, 0, .3, 'harmon', 0, false, 1, false, { harp: 1 });
+    assert.deepEqual(calls, ['hca'], 'a Country harmonica answer uses the Country bank, not the Jazz Harmon bank');
   }
   assert.equal(button('HARMON'), undefined, hook + ' leads must not offer an ignored Harmon option');
   state.patterns[6].hook.v = 'harmon';
