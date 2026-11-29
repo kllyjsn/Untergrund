@@ -12,7 +12,7 @@ import { isJazz, jazzStyle, jazzHarmony, jazzBass, jazzVoicing, jazzNotes, jazzN
 import { funkBass, funkGroove, funkNotes, FUNK_KICK, FUNK_SNARE, FUNK_COMP, FUNK_GUITAR } from './jazzfunk.js';
 import { recordedJazzWind, HARMON_BANKS, trumpetStaccatoLayer } from './jazz-winds.js';
 import { bossaGrip, bossaLine, bossaPocket, bossaRhythm, BOSSA_KICK, BOSSA_HAT, BOSSA_BASS } from './bossa.js';
-import { leadPreset, dbGain, STAB_TRIM_DB, HOOK_TRIM_DB, HOOK_LOW_DB, STAB_SHELF_HZ, TECHNO_HOOK_SPACE } from './lead.js';
+import { leadPreset, dbGain, STAB_TRIM_DB, HOOK_TRIM_DB, POP_HOOK_TRIM_DB, POP_VOCAL, HOOK_LOW_DB, STAB_SHELF_HZ, TECHNO_HOOK_SPACE } from './lead.js';
 import { lowEnd } from './lowend.js';
 import { HIPHOP, stringStopSections } from './hiphop.js';
 import { midiHz, makeNoise, makeIR, driveCurve, clipCurve, satCurve, SAT_HEADROOM, peakGuardCurve } from './dsp.js';
@@ -4482,8 +4482,9 @@ export class Engine {
       return this.recordedNote(set, t, g, m, ring, dest, 0, kind, v / 1.3, false, {}, bend);
     }
     const f = midiHz(60 + k + oct * 12 + n), preset = leadPreset(voice, pocketOf(this.state.master)?.name);
-    const L = this.hardTechno ? { ...preset, cut: 380, env: 500, spread: 10, atk: 0.18, sus: 0.45, rel: 0.6, level: 0.12, bite: 0, air: 0.2 } : preset;
-    const hdb = this.soulBand() ? 0 : HOOK_TRIM_DB[voice] || 0;
+    const pop = this.playbackStyle === 'pop', popVocal = pop && voice === 'vocal';
+    const L = this.hardTechno ? { ...preset, cut: 380, env: 500, spread: 10, atk: 0.18, sus: 0.45, rel: 0.6, level: 0.12, bite: 0, air: 0.2 } : popVocal ? { ...preset, ...POP_VOCAL } : preset;
+    const hdb = pop ? POP_HOOK_TRIM_DB[voice] || 0 : this.soulBand() ? 0 : HOOK_TRIM_DB[voice] || 0;
     const festival = this.playbackStyle === 'trap' && [0, 2].includes(Math.round(p.voice)), lift = festival && Math.round(p.voice) === 2 ? 3 : 0;
     const out = this.trimOut(`hook-${voice}:${hdb + lift}`, hdb + lift, synth ? this.technoHookOut(voice) : this.hookBus || this.ch.stab.input, (voice === 'softmallet' ? 4 : HOOK_LOW_DB) + lift);
     if (this.hardTechno) this.hardPalette(t, v / 1.3 * L.level, [f * 2], Math.max(0.2, dur), out, 'air');
@@ -4503,21 +4504,25 @@ export class Engine {
     const tube = c.createWaveShaper(); tube.curve = driveCurve(tubeAmt, Math.tanh(tubeK) / tubeK);
     amp.connect(tube).connect(tame).connect(pan).connect(this.leadTone(L, out));
     const oscs = [], drift = (hash(t * 7, 11) - 0.5) * 9;
-    const vib = len > 0.24 && L.vib[1] ? c.createOscillator() : null, vibDepth = vib ? this.gain(0) : null;
+    const vib = (len > 0.24 || popVocal) && L.vib[1] ? c.createOscillator() : null, vibDepth = vib ? this.gain(0) : null;
     if (vib) {
       const rate = L.vib[0] + hash(t, 12) * 0.6, wait = Math.min(0.22, len * 0.3);
       const depth = L.vib[1] * (0.6 + 0.8 * (expression.feel ?? 0.4)) * Math.min(1, len / 0.8);
       vib.frequency.setValueAtTime(rate * 0.85, t);
       vib.frequency.linearRampToValueAtTime(rate * 1.08, t + len);
-      vibDepth.gain.setValueAtTime(0, t);
-      vibDepth.gain.setValueAtTime(0, t + wait);
+      // A singer's pitch is never parked: a little movement from the first syllable keeps the partials from ringing as lines.
+      vibDepth.gain.setValueAtTime(popVocal ? L.vib[1] * 0.8 : 0, t);
+      vibDepth.gain.setValueAtTime(popVocal ? L.vib[1] * 0.8 : 0, t + wait);
       vibDepth.gain.linearRampToValueAtTime(depth, t + Math.max(wait + 0.05, len * 0.85));
       vib.connect(vibDepth);
       oscs.push(vib);
     }
     const osc = (type, freq, det = 0, g = 1, dst = null) => {
       const o = c.createOscillator(), mul = freq / f; o.type = type; o.detune.value = det + drift;
-      if (L.bend) {
+      if (L.scoop && !from) {
+        o.detune.setValueAtTime(det + drift + L.scoop * vn, t);
+        o.detune.setTargetAtTime(det + drift, t, 0.03);
+      } else if (L.bend) {
         o.detune.setValueAtTime(det + drift + (from ? 0 : L.bend * vn), t);
         o.detune.linearRampToValueAtTime(det + drift, t + 0.032);
         o.detune.linearRampToValueAtTime(det + drift - L.bend * 0.35, t + Math.max(0.07, len));
@@ -4552,14 +4557,29 @@ export class Engine {
       const vowelA = this.filter('bandpass', 720 + 100 * b, 2.2);
       const vowelB = this.filter('bandpass', 1180 + 220 * b, 2.8);
       const source = this.gain(0.75), formants = this.gain(0.22);
-      osc('triangle', f, 0, 0.8, source);
-      osc('sawtooth', f, 2, 0.16, source);
-      source.connect(body).connect(amp);
+      // Above the presence band a sung tone falls away; the open synth top only reads as a whistle.
+      const top = popVocal ? this.filter('highshelf', 6500, 0.7) : null, into = top || amp;
+      if (top) { top.gain.value = POP_VOCAL.top; top.connect(amp); }
+      // A triangle's third harmonic is its loudest overtone and rings as one steady line over a held pop note:
+      // a narrow cut that follows the note (and its vibrato) evens it into the rest of the partials.
+      const third = popVocal ? this.filter('peaking', 3 * f, 4) : null, voiced = third || source;
+      if (third) { third.gain.value = POP_VOCAL.third; vibDepth?.connect(third.detune); third.connect(source); }
+      osc('triangle', f, 0, 0.8, voiced);
+      osc('sawtooth', f, 2, 0.16, voiced);
+      source.connect(body).connect(into);
       source.connect(vowelA).connect(formants);
       source.connect(vowelB).connect(formants);
-      formants.connect(amp);
+      formants.connect(into);
+      if (popVocal) {
+        // The singer's formant: a sung line projects in a 2.5–3.5 kHz band, where the keys and strings thin out.
+        const ring = this.filter('bandpass', 2500 + 250 * b, 0.9), rg = this.gain(0);
+        // It is brightest on the word's onset, the way a singer leans into a syllable, then settles.
+        rg.gain.setValueAtTime(1.2, t);
+        rg.gain.setTargetAtTime(0.7, t + 0.03, 0.05);
+        source.connect(ring).connect(rg).connect(into);
+      }
       amp.gain.setValueAtTime(EPS, t);
-      amp.gain.linearRampToValueAtTime(0.3 * v, t + 0.025);
+      amp.gain.linearRampToValueAtTime(0.3 * v, t + (popVocal ? 0.008 : 0.025));
       amp.gain.setTargetAtTime(0.24 * v, t + 0.05, 0.18);
       amp.gain.setTargetAtTime(0, t + len, 0.09);
     } else if (voice === 'reed') {
