@@ -92,11 +92,36 @@ for (let launch = 0; launch < 3; launch++) {
     }
     const { renderBars } = await import('/js/render.js');
     const { song } = await import('/test/audio-quality-page.js');
+    const { Engine } = await import('/js/engine.js');
     const { AUDIO_CONNECT } = await import('/js/audio-sums.js');
     for (const style of ['hardtechno', 'lofihiphop', 'deephouse']) {
       await renderBars(song(style, 42), 1, { sampleRate: 8000, tail: 0, onContext(ctx) {
         if (!!ctx[AUDIO_CONNECT] !== (style !== 'hardtechno')) throw Error('Unexpected sum routing for ' + style);
       } });
+    }
+    const ctx = new OfflineAudioContext(2, 1024, 48000);
+    const engine = new Engine(ctx, song('country', 77), { realtime: false });
+    await engine.outputReady;
+    engine.out.disconnect();
+    const band = engine.ch.stab.band, stereo = ctx.createChannelMerger(2), mono = ctx.createConstantSource();
+    mono.offset.value = 0.25;
+    mono.connect(band);
+    mono.start();
+    const quiet = ctx.createConstantSource();
+    quiet.offset.value = 0;
+    quiet.connect(stereo, 0, 1);
+    quiet.start();
+    stereo.connect(band);
+    band.connect(ctx.createStereoPanner()).connect(ctx.destination);
+    const change = ctx.suspend(512 / ctx.sampleRate).then(() => {
+      stereo.disconnect(band);
+      return ctx.resume();
+    });
+    const buf = await ctx.startRendering();
+    await change;
+    for (const channel of [0, 1]) {
+      const samples = buf.getChannelData(channel);
+      if (samples[128] !== 0.25 || samples[896] !== samples[128]) throw Error('Band pan law changed when the stereo layer disconnected');
     }
     return results;
   })()`));
@@ -105,3 +130,4 @@ for (let launch = 0; launch < 3; launch++) {
 }
 for (const row of rows) assert.deepEqual(row, [[0, 0], [0.125, 0.125], [1, 1], [0.875, 0.875], [0, 0], [0.125, 0.125], [0, 0], [0.875, 0.875], ...Array.from({ length: 80 }, () => [0, 0])]);
 console.log('Render determinism: node sums, intrinsic AudioParam sums, mono downmix, silence, connections, errors and context isolation passed across 3 Chrome launches');
+console.log('Render determinism: the offline Country band pan law survived a stereo layer disconnect in 3 Chrome launches');

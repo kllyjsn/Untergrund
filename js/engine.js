@@ -1017,6 +1017,11 @@ export class Engine {
       const ch = { input, level, pan, rev, dly, sc, strip, post, carve };
       if (t.id === 'stab') {
         ch.band = this.gain(1);
+        const layers = BAND_LAYER[this.state.artist?.style];
+        // A section-only stereo guitar must not change the mono players' pan law when it goes silent.
+        if (!this.realtime && layers && Object.values(layers).some(({ parts }) => parts.includes('egtr'))) {
+          ch.band.channelCountMode = 'explicit';
+        }
         ch.band.connect(input);
         ch.band.connect(this.bandIn);
         this.wireOrganFill(ch);
