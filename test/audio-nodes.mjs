@@ -1917,12 +1917,13 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const trapSeq = new Sequencer(trapEngine, trapState);
     trapSeq.tick(4, 1);
     assert.deepEqual(trapClaps, [false], 'trap claps are not carved by lofi tapekeys rule');
-    const lofiNotes = [];
-    e.keys = (_t, _v, iv, root) => lofiNotes.push(...iv.map(semi => root + semi));
+    const lofiFilters = [];
+    const origFilter2 = c.createBiquadFilter;
+    c.createBiquadFilter = () => { const f = origFilter2(); lofiFilters.push(f); return f; };
     e.rhodesKeys = () => false;
-    e.stab(1, 0.8);
-    assert.ok(lofiNotes.length > 0 && Math.max(...lofiNotes) <= 81, 'lofihiphop chord pitches stay at or below A5 (MIDI 81)');
-    console.log('Lo-Fi tapekeys onset, clap carve and A5 chord-register cap PASS; non-lofi genres unchanged.');
+    e.keys(1, 0.8, [0, 3, 7, 37], 62, { ...s.params.stab, cutoff: 4000, decay: 0.6, env: 0.5, detune: 0, voice: 1 }, e.ch.stab.input);
+    assert.ok(lofiFilters.some(f => f.type === 'lowpass' && f.frequency.value <= 1200), 'lofihiphop FM chords cap lowpass at <=1200 Hz');
+    console.log('Lo-Fi tapekeys onset, clap carve and FM chord lowpass/register damping PASS; non-lofi genres unchanged.');
   }
 
   const rows = [];

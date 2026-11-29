@@ -511,7 +511,7 @@ export function stabPitches(e) {
   const vi = (GRIPPED.has(STAB_VOICES[vo]) ? notes : voiced).map((m) => m - root);
   const iv = e.wide && !GRIPPED.has(STAB_VOICES[vo]) && vi.length > 2 ? [...vi, Math.max(...vi) + 12] : vi;
   if (vo <= 0) return { root, vo, iv };
-  const top = e.smoothOn || e.playbackStyle === 'lofihiphop' ? 81 - root : Infinity;
+  const top = e.smoothOn ? 81 - root : Infinity;
   return { root, vo, iv: [...new Set((e.smoothOn > 0 ? iv.map((m) => m + 12) : iv).map((m) => (m > top ? m - 12 * Math.ceil((m - top) / 12) : m)))] };
 }
 
@@ -2524,7 +2524,7 @@ export class Engine {
     const level = this.minimal ? Math.round(p.voice) === 7 ? 2.52 : 1.18 : 1;
     const damped = this.state.artist?.style === 'breaks' && Math.round(p.voice) === 1;
     const lofi = this.playbackStyle === 'lofihiphop' && !p.rhodesLine;
-    const lp = this.filter('lowpass', funk ? Math.min(2600, p.cutoff * 1.3) : Math.min(9000, p.cutoff * (this.minimal ? 1.8 : 2.5)), this.minimal ? -3.0103 + Math.max(0, Math.min(20, p.reso)) : 0.5);
+    const lp = this.filter('lowpass', lofi ? Math.min(1200, p.cutoff * 1.3) : funk ? Math.min(2600, p.cutoff * 1.3) : Math.min(9000, p.cutoff * (this.minimal ? 1.8 : 2.5)), this.minimal ? -3.0103 + Math.max(0, Math.min(20, p.reso)) : 0.5);
     if (felt) lp.frequency.value *= 0.75 + 0.5 * Math.max(0, Math.min(1, v));
     const trem = c.createStereoPanner();
     const lfo = c.createOscillator(); lfo.frequency.value = 4.8;
@@ -2533,7 +2533,7 @@ export class Engine {
     // Soft ARTICULATION is a mellow, felt-damped Rhodes; hard playing brings out the bark and the tine.
     const bite = 0.4 + 1.2 * Math.max(0, Math.min(1, p.env ?? 0.5));
     iv.forEach((n, k) => {
-      const f = midiHz(root + n), vel = v * (0.85 + hash(t * 97, k) * 0.3);
+      const f = midiHz(root + n), vel = v * (0.85 + hash(t * 97, k) * 0.3) * (lofi ? Math.min(1, 880 / f) ** 3 : 1);
       // A smooth style's upper tines bark less, as a real Rhodes does, so high chords stay round instead of ringing.
       const reg = damped || lofi ? Math.min(1, 200 / f) ** 4 : funk ? Math.min(1, 330 / f) ** 1.5 : this.minimal ? Math.min(1, 523 / f) : 1;
       const car = c.createOscillator(); car.frequency.value = f; car.detune.value = (k % 2 ? 1 : -1) * p.detune * 0.15;
