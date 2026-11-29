@@ -103,8 +103,8 @@ function syncTimebase(ctx) {
   if (ts && ts.performanceTime > 0 && ts.contextTime > 0) hub.timebase.update(ts.contextTime, ts.performanceTime);
   else hub.timebase.update(ctx.currentTime - (ctx.outputLatency || 0) - (ctx.baseLatency || 0), performance.now());
 }
-export function midiClockStart(ctx, step, t) { if (hub?.clockOutput && ctx) { syncTimebase(ctx); hub.clockStart(step, t); } }
-export function midiClockStep(ctx, abs, t, stepSec) { if (hub?.clockOutput && ctx) { syncTimebase(ctx); hub.clockStep(abs, t, stepSec); } }
+export function midiClockStart(ctx, step, t) { if (hub?.clockOutput && ctx) { syncTimebase(ctx); hub.clockStart(step, t + api.graphLatency()); } }
+export function midiClockStep(ctx, abs, t, stepSec) { if (hub?.clockOutput && ctx) { syncTimebase(ctx); hub.clockStep(abs, t + api.graphLatency(), stepSec); } }
 export function midiClockStop() { hub?.clockStop(); }
 
 // ---------------- connect ----------------
