@@ -2307,7 +2307,7 @@ function buildGenerateHome() {
       h('span', {}, 'LOADING INSTRUMENTS'), h('small', {}, tuning.label))
     : h('button', { class: 'generate-primary' + (performance.now() - generatedAt < 900 ? ' fired' : '') + (wait || band ? ' gen-queued' : ''), ...(pendingListening ? { disabled: true } : {}), style: wait ? `--gen-wait:${Math.round(handoff.total)}ms;--gen-at:${Math.round(wait - handoff.total)}ms` : null, onclick: () => generateNow() },
       h('span', {}, playing || paused || state.artist?.title ? 'GENERATE NEXT' : 'GENERATE A TRACK'), h('small', {}, [STYLES[style].name, handoff ? 'replaces queued track' : feelAsked() && FEELS[feelAsked()].label, STYLES[style].family === 'CLASSICAL' ? 'full piece' : songLength === 'sketch' ? 'sketch' : 'full song'].filter(Boolean).join(' · ')));
-  const showNp = (playing || !!paused || !!state.artist?.title) && !studioOpen;
+  const showNp = (playing || !!paused || !!state.artist?.title) && !studioOpen && (!dropCue || playing);
   // First visit shows only the essentials; the rest unlocks once a track has been made.
   const made = hasMade();
   if (playing) localStorage.setItem('untergrund.made', '1');
