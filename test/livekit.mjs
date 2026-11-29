@@ -409,13 +409,18 @@ assert.deepEqual(BAND_LAYER.rock.chorus.parts, ['org']);
   const take = (name, f0) => {
     const pcm = execFileSync('ffmpeg', ['-loglevel', 'error', '-i', new URL(`${name}.flac`, dir).pathname, '-f', 'f32le', '-ac', '1', 'pipe:1'], { maxBuffer: 1 << 26 });
     const x = new Float32Array(pcm.buffer, pcm.byteOffset, pcm.byteLength / 4);
+    const xw = x.map((v, i) => v * (0.5 - 0.5 * Math.cos((2 * Math.PI * i) / x.length)));
     const power = (hz) => {
       const w = 2 * Math.cos((2 * Math.PI * hz) / sr);
       let a = 0, b = 0;
-      for (let i = 0; i < x.length; i++) { const c = x[i] * (0.5 - 0.5 * Math.cos((2 * Math.PI * i) / x.length)) + w * a - b; b = a; a = c; }
+      for (let i = 0; i < x.length; i++) { const c = xw[i] + w * a - b; b = a; a = c; }
       return a * a + b * b - w * a * b;
     };
-    return { x, partial: (k) => 10 * Math.log10([-6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6].map((d) => power(k * f0 * (1 + d * 0.0025))).reduce((p, q) => p + q)) };
+    // Each partial's level is its true spectral peak within 1.5% of k * f0: a one-bin scan, then a 1/20-bin refinement around the best bin.
+    const bin = sr / x.length;
+    const scan = (from, to, step, best) => { for (let hz = from; hz <= to; hz += step) { const p = power(hz); if (p > best.p) Object.assign(best, { p, hz }); } return best; };
+    const level = {};
+    return { x, partial: (k) => level[k] ??= (() => { const c = k * f0, best = scan(c * 0.985, c * 1.015, bin, { p: 0, hz: c }); return 10 * Math.log10(scan(best.hz - bin, best.hz + bin, bin / 20, best).p); })() };
   };
   const fromNeighbours = (partial, k, near) => { const v = near.map(partial).sort((p, q) => p - q); return partial(k) - (v[1] + v[2]) / 2; };
   for (const name of ['agtr_57', 'agtrb_57']) {
@@ -433,6 +438,16 @@ assert.deepEqual(BAND_LAYER.rock.chorus.parts, ['org']);
   for (const [name, f0, k, near] of [['agtr_66', 369.99, 9, [7, 8, 10, 11]], ['agtrb_66', 369.99, 9, [7, 8, 10, 11]], ['fiddle_76', 659.26, 5, [3, 4, 6, 7]]]) {
     const { x, partial } = take(name, f0), over = fromNeighbours(partial, k, near);
     assert(over < 4 && over > -8, `${name}: harmonic ${k} ${over.toFixed(1)} dB from its neighbours`);
+    assert(x[x.length - 1] === 0, `${name}: ends at ${x[x.length - 1]}, not digital zero`);
+  }
+  // E♭4's 10th (3.13 kHz) is notched to its neighbours; its 7th to 11th all stay near theirs, and the 9th (2.81 kHz) keeps its unnotched level.
+  for (const [name, h9] of [['agtr_63', 24.773], ['agtrb_63', 27.287]]) {
+    const { x, partial } = take(name, 311.13);
+    for (let k = 7; k <= 11; k++) {
+      const over = fromNeighbours(partial, k, [k - 2, k - 1, k + 1, k + 2]);
+      assert(over < 4 && over > -8, `${name}: harmonic ${k} ${over.toFixed(1)} dB from its neighbours`);
+    }
+    assert(Math.abs(partial(9) - h9) <= 0.05, `${name}: 9th harmonic at ${partial(9).toFixed(2)} dB, not ${h9}`);
     assert(x[x.length - 1] === 0, `${name}: ends at ${x[x.length - 1]}, not digital zero`);
   }
 }
