@@ -3,7 +3,7 @@ import { createPlaybackAnalytics, RELEASE_ID } from './playback-analytics.js';
 import { assign as assignExperiment } from './experiments.js';
 import { createListens, songFingerprint, promptHash, promptText, generationSettings } from './listen.js';
 import { TRACKS, TRACK_IDS, TRACK_BY_ID, MIX_PARAMS, MASTER_PARAMS, KEYS, SCALES, PATTERN_NAMES, STEPS, formatValue, VOICE_HIDDEN } from './params.js';
-import { Engine, Sequencer, parseChain } from './engine.js';
+import { Engine, Sequencer, parseChain, setStudioStyle } from './engine.js';
 import { setChain } from './chain.js';
 import { editGridStep, gridSteps } from './scope.js';
 import { defaultState, generate, mutate, arrangement, songChain, applySongPlan, songFeel, songScale, applyOverrides, clone, save, load, sanitize, STYLES, MAJOR_STYLES, emptyPattern, emptyAcidStep, fitLyrics, refreshSong } from './state.js';
@@ -83,6 +83,7 @@ let family = localStorage.getItem('untergrund.family') || 'TECHNO';
 let style = STYLES[state.artist?.style]?.family === family ? state.artist.style
   : Object.keys(STYLES).find((id) => STYLES[id].family === family) || 'hypnotic';
 family = STYLES[style].family;
+setStudioStyle(() => style);
 let favoriteGenres = [], listenerDefault = null, listenerAccountID;
 let generatedAt = 0;
 function showCrash(err) {
@@ -1483,7 +1484,7 @@ function doGenerate() {
   const lockedParams = Object.fromEntries(TRACK_IDS.filter((id) => state.locks[id]).map((id) => [id, clone(state.params[id])]));
   autoMajor = matchStyleScale();
   const g = generate(style, seed, state.scale);
-  state.patterns[state.current] = g.pattern;
+  state.patterns[state.current] = Object.assign(g.pattern, { genre: style });
   for (const id of TRACK_IDS) if (state.locks[id]) {
     state.patterns[state.current].steps[id] = clone(before.steps[id]);
     state.patterns[state.current].len[id] = before.len[id];

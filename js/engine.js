@@ -43,7 +43,8 @@ const BASS_COLOR = {
 };
 const LIQUID_CHORD = { wave: 'sawtooth', level: 0.3, attack: 0.065, release: 0.8, cutoff: 2600, spread: 14, fm: 0, width: 0.7, sideCutoff: 150, harmonics: 4200, upper: 0.35, airBand: 4, eq: [[1130, 0.7, 3]] };
 const EUPHORIC_CHORD = { wave: 'sawtooth', level: 0.54, attack: 0.025, release: 0.85, cutoff: 2300, spread: 11, fm: 0 };
-const DEEP_CHORD = { wave: 'triangle', level: 1.35, attack: 0.007, release: 0.45, cutoff: 1700, spread: 2, fm: 0.65, width: 0.25, presence: 'keys', eq: [[320, 0.8, -5], [950, 0.8, 3]] };
+// The chords leave 2.2 kHz to the piano riff that plays over them.
+const DEEP_CHORD = { wave: 'triangle', level: 1.35, attack: 0.007, release: 0.45, cutoff: 1700, spread: 2, fm: 0.65, width: 0.25, presence: 'keys', eq: [[320, 0.8, -5], [950, 0.8, 3], [2200, 1, -4]] };
 const GENRE_PALETTES = {
   deephouse: {
     name: 'velvet',
@@ -54,7 +55,7 @@ const GENRE_PALETTES = {
       2: { ...DEEP_CHORD, level: 1.5, attack: 0.025, release: 0.6, fm: 0.28, cutoff: 1450, presence: 'pad' },
     },
     hook: { ...DEEP_CHORD, wave: 'sawtooth', harmonics: 4500, level: 0.42, attack: 0.012, release: 0.18, cutoff: 4000, spread: 6, width: 0.55, fm: 0.35, presence: false, eq: [[1200, 0.8, 1.5], [4800, 0.9, -3]], airBand: 0, breath: 0.08, breathDecay: 0.05, transpose: 24, range: [79, 91] },
-    bass: { type: 'round', wave: 'triangle', fm: 0.65, level: 1.25, sub: 0.72, subHigh: 43, body: 0.8, cutoff: 760, decay: 0.16, grit: 0.9, sustain: 0.55, length: 0.88, balance: true, lowBand: { cutoff: 120, trim: -3, duck: 18, lead: 0.015, hold: 0.08, duckCutoff: 250 } },
+    bass: { type: 'round', wave: 'triangle', fm: 0.65, level: 1.25, sub: 0.42, subHigh: 43, body: 0.8, cutoff: 760, decay: 0.16, grit: 0.9, sustain: 0.55, length: 0.88, balance: true, lowBand: { cutoff: 120, trim: -3, duck: 18, lead: 0.015, hold: 0.08, duckCutoff: 250 } },
   },
   euphoric: {
     name: 'uplift',
@@ -407,7 +408,12 @@ const REGGAETON_GUITAR_HOOK_EQ = [
   [2643.88, 33.41, -12.32], [2792, 32, -21],
   [2958.34, 18.65, -18.9], [3085.16, 75.05, -20.79],
 ];
-const DEEP_KEYS_GAIN = 2.45, DEEP_KEYS_STAB_UNDER = 0.5;
+const DEEP_KEYS_GAIN = 4.2, DEEP_KEYS_STAB_UNDER = 0.35;
+// Deep House's clap, hats and shaker carry the groove's snap and the top of the mix, so they ride above their faders.
+// The Studio's selected genre, for untagged patterns in projects with no song style; js/main.js sets it, so exports get it too.
+let studioStyle = () => undefined;
+export function setStudioStyle(fn) { studioStyle = fn; }
+const DEEP_HOUSE_DRUMS = { clap: 1 / 0.55, ch: 0.75 / 0.42, oh: 0.45 / 0.38, perc: 0.7 / 0.45, ride: 0.36 / 0.3 };
 const BAND_PLAY = {
   marimba: { gain: 1.35, len: 0.9, min: 0.15, max: 0.44, strum: 0.0015, shift: 0, lo: 48, hi: 84, lp: 7000, fade: 0.002, rel: 0.07, even: 0.35 },
   upright: { gain: 4, lo: 45, hi: 79, lp: 2800, rel: .18, even: .25 },
@@ -778,6 +784,12 @@ function metallicBuf(mul, sr) {
 
 export class Engine {
   get playbackStyle() { return rootsFor(this.state, this.playingPattern)?.style ?? this.replay808Style ?? this.state.artist?.style; }
+  // The style whose level trims apply: a Studio pattern carries its own genre, whatever song the project came from;
+  // an untagged pattern with no song style takes the Studio's selected genre.
+  get trimStyle() {
+    const p = this.playingPattern ?? this.state.patterns?.[this.state.current || 0];
+    return rootsFor(this.state, p)?.style ?? p?.genre ?? this.playbackStyle ?? studioStyle();
+  }
   get minimal() { return (jazzStyle(this.state, this.playingPattern) ?? this.playbackStyle) === 'minimal'; }
   get playbackSeed() { return this.replaySeed ?? this.state.artist?.seed; }
   get hardTechno() { return this.state.artist?.style === 'hardtechno'; }
@@ -1181,6 +1193,7 @@ export class Engine {
       this.sectionBeforeClip = beforeClip;
     }
     for (const id of TRACK_IDS) for (const k of Object.keys(this.state.params[id])) this.applyParam(id, k, true);
+    this.trimApplied = this.trimStyle;
     for (const k of Object.keys(this.state.master)) this.applyMaster(k, true);
     // Per-genre (and per-masterwork) make-up gain into the limiter so every song lands on its loudness target (js/loudness.js).
     const piece = this.state.patterns?.find((p) => p.score?.piece)?.score.piece;
@@ -1204,6 +1217,15 @@ export class Engine {
       source.connect(this.paletteWidthOut(out, cutoff));
     }
     this.paletteFxCutoff = cutoff;
+  }
+
+  // A handoff or a Studio pattern can change the style mid-play: re-apply the levels its trims scale, on that step.
+  applyStyleLevels(t) {
+    const at = this.at;
+    this.at = t;
+    for (const id of Object.keys(DEEP_HOUSE_DRUMS)) this.applyParam(id, 'level');
+    this.trimApplied = this.trimStyle;
+    this.at = at;
   }
 
   applyOutputTrim(immediate = false, time) {
@@ -1303,7 +1325,7 @@ export class Engine {
         const fade = this.jamAt != null || (!this.at && immediate) ? 0 : this.at ? HANDOFF_FADE : PARAM_FADE;
         this.ukgVowelKeys?.audibility(this.jamAt ?? (this.at || this.ctx.currentTime), fade * 5);
       }
-      const trim = tid === 'ch' && this.playbackStyle === 'euphoric' ? 10 ** (-1 / 20) : 1;
+      const style = this.trimStyle, trim = tid === 'ch' && style === 'euphoric' ? 10 ** (-1 / 20) : style === 'deephouse' ? DEEP_HOUSE_DRUMS[tid] ?? 1 : 1;
       const gain = v * trim * (tid === 'stab' && this.smoothOn > 0 ? 10 ** (this.smoothOn / 20) : 1), fade = this.hardFade;
       if (tid === 'stab' && this.dubPadBus) this.setTo(this.dubPadBus.gain, this.state.artist?.style === 'dub' ? gain : 0, immediate);
       if (this.jamAt == null || !this.hardTechno || this.hardFadeAt == null) return this.chordParam(ch.level.gain, p => this.setTo(p, gain, immediate));
@@ -6032,6 +6054,7 @@ export class Sequencer {
     const firstTick = !e.playingPattern, previousJazz = jazzStyle(s, e.playingPattern);
     e.playingPattern = pat;
     if (firstTick || (abs % 16 === 0 && previousJazz !== jazzStyle(s, pat))) e.applyOutputTrim?.(false, t);
+    if (e instanceof Engine && e.trimApplied !== e.trimStyle) e.applyStyleLevels(t);
     const bar = Math.floor(abs / 16), vary = s.master.vary || 0;
     const prevHarm = e.harm;
     e.harm = pat.prog?.length ? pat.prog[bar % pat.prog.length] : null;
