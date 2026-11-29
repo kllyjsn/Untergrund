@@ -53,6 +53,8 @@
 .mini-time { color: var(--secondary); font: 400 9px var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mini-play { width: 44px; height: 44px; margin: 0; background: var(--sleeve); }
 .mini-extras { position: absolute; left: 0; right: 0; bottom: calc(100% + 4px); max-height: min(260px, calc(100dvh - var(--nav-space, 0px) - var(--mini-height) - 24px)); overflow-y: auto; overscroll-behavior: contain; background: var(--equipment); }
+/* Native focus scrolling reveals borders, not outer ink; keep the ring inside this scrollport. */
+.miniplayer .mini-extras :focus-visible { outline-offset: -4px; }
 .miniplayer .mini-why-wrap { position: static; }
 .mini-extras .np-why { padding: 12px; border: 1px solid var(--control-edge); background: var(--equipment); }
 .mini-queued { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border: 1px solid var(--control-edge); background: var(--equipment); }
