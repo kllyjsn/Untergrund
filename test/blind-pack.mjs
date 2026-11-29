@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { baseSelection, detectStyles, hash, random, shuffle, main, seedOverrides, parseMergedPR, excerptWithFrom, checkBarWindow, selectStyles, edgeFadeFilter, baselineOverrides, planPairs, pcmDifference, assertNullMatches, selectExcerptWindow, ratingSheet, pairCodec, checkPairLoudness, encodeBlindPair, auditBlindPair } from '../scripts/blind-pack.mjs';
@@ -101,9 +101,14 @@ try {
   assert(decoded.subarray(0, source.length).equals(source));
   assert(decoded.subarray(source.length, source.length + 74880 * 8).every((byte) => byte === 0));
   assert(decoded.subarray(source.length + 74880 * 8).equals(source));
-  const stream = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_streams', '-of', 'json', flac], { encoding: 'utf8' })).streams[0];
-  assert.equal(stream.codec_name, 'flac');
-  assert.equal(Number(stream.bits_per_raw_sample), 24);
+  const encoded = readFileSync(flac);
+  assert.equal(encoded.toString('ascii', 0, 4), 'fLaC');
+  assert.equal(encoded[4] & 0x7f, 0);
+  assert.equal(encoded.readUIntBE(5, 3), 34);
+  const streamInfo = encoded.readBigUInt64BE(18);
+  assert.equal(Number(streamInfo >> 44n), 48000);
+  assert.equal(Number((streamInfo >> 41n) & 7n) + 1, 2);
+  assert.equal(Number((streamInfo >> 36n) & 31n) + 1, 24);
   assert(auditBlindPair({ pair: '01', first: 'original', second: 'revised' }, flac, { original: input, revised: input }, fadeDir, 'flac').sha256);
 } finally { rmSync(fadeDir, { recursive: true, force: true }); }
 assert.deepEqual(checkBarWindow([63, 71]), [63, 71]);
