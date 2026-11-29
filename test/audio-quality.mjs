@@ -46,7 +46,21 @@ const midiPeakLatency = await withChrome(run => run(`(async () => {
   const { Engine } = await import('/js/engine.js');
   const { song } = await import('/test/audio-quality-page.js');
   const fs = 48000, ctx = new OfflineAudioContext(2, 4096, fs);
-  const e = new Engine(ctx, song('trap', 42));
+  for (const [style, room] of [['trap', false], ['boombap', true]]) {
+    const dry = new OfflineAudioContext(2, 4096, fs);
+    const e = new Engine(dry, song(style, 42), { destination: room ? dry.destination : null });
+    await e.outputReady;
+    if (!e.finalPeakLimiter || e.finalPeakLatency !== 0) throw Error(style + ' must use zero-lookahead bypass');
+    const source = dry.createBufferSource(), start = 512;
+    source.buffer = dry.createBuffer(1, 1024, fs);
+    source.buffer.getChannelData(0)[0] = 0.5;
+    e.outputGain.gain.value = 1;
+    source.connect(e.outputGain);
+    source.start(start / fs);
+    const pcm = (await dry.startRendering()).getChannelData(0);
+    if (pcm.indexOf(0.5) !== start) throw Error(style + ' audio is late');
+  }
+  const e = new Engine(ctx, song('jazzfunk', 42));
   if (e.finalPeakLatency !== 0) throw Error('Delay reported before the worklet loads');
   await e.outputReady;
   Object.defineProperties(ctx, { baseLatency: { value: 0.01 }, outputLatency: { value: 0.01 } });
@@ -86,7 +100,7 @@ const midiPeakLatency = await withChrome(run => run(`(async () => {
   source.start(start / fs);
   const pcm = (await ctx.startRendering()).getChannelData(0);
   const frames = pcm.indexOf(0.5) - start, ms = 1000 * frames / fs;
-  if (frames !== 152) throw Error('Expected live Trap lookahead of 152 frames, got ' + frames);
+  if (frames !== 152) throw Error('Expected live Jazz-Funk lookahead of 152 frames, got ' + frames);
   if (sent[0]?.[0] !== 0xfa || sent[1]?.[0] !== 0xf8 ||
       Math.abs(sent[0][1] - (2999 + ms)) > 1e-9 || Math.abs(sent[1][1] - (3000 + ms)) > 1e-9)
     throw Error('MIDI Start and Tick precede live audio: ' + JSON.stringify({ frames, sent }));
@@ -94,7 +108,30 @@ const midiPeakLatency = await withChrome(run => run(`(async () => {
     throw Error('MIDI clock follow omitted the live lookahead');
   return true;
 })()`));
-if (midiPeakLatency) console.log('Sync latency, audible time and Studio MIDI compensate the measured Trap lookahead');
+if (midiPeakLatency) console.log('Live Trap and Room Boom Bap add zero delay; MIDI and sync account for Jazz-Funk lookahead only');
+
+const fixedRoomLatency = await withChrome(run => run(`(async () => {
+  const { Engine } = await import('/js/engine.js');
+  const { song } = await import('/test/audio-quality-page.js');
+  const ctx = new OfflineAudioContext(2, 4096, 48000), state = song('jazzfunk', 42);
+  const options = { destination: ctx.destination, fixedPeakLatency: true };
+  const add = ctx.audioWorklet.addModule.bind(ctx.audioWorklet);
+  let release;
+  const gate = new Promise(r => { release = r; });
+  ctx.audioWorklet.addModule = url => gate.then(() => add(url));
+  const warming = new Engine(ctx, state);
+  const cold = new Engine(ctx, state, options);
+  if (cold.finalPeakLatency !== 0) throw Error('A cold deck must schedule against the fallback');
+  release();
+  await warming.outputReady;
+  if (!warming.finalPeakLimiter || cold.finalPeakLimiter || cold.finalPeakLatency !== 0)
+    throw Error('Pending worklet must not change the latency of a queued deck');
+  const warm = new Engine(ctx, state, options);
+  if (!warm.finalPeakLimiter || warm.finalPeakLatency !== 152 / 48000)
+    throw Error('A fresh deck must expose the ready worklet delay before scheduling');
+  return true;
+})()`));
+if (fixedRoomLatency) console.log('Queued Room decks fix their latency before the first downbeat is scheduled');
 
 const roomLimiterRetired = await withChrome(run => run(`(async () => {
   const { Engine } = await import('/js/engine.js');

@@ -8,10 +8,9 @@ const HALF = TAPS / 2;
 class FinalPeakLimiter extends AudioWorkletProcessor {
   static get parameterDescriptors() { return [{ name: 'enable', defaultValue: 0, minValue: 0, maxValue: 1 }]; }
 
-  constructor({ processorOptions }) {
+  constructor() {
     super();
     this.port.onmessage = ({ data }) => { if (data === 'retire') this.retired = true; };
-    this.alignBypass = processorOptions.alignBypass;
     this.delay = finalPeakLookaheadFrames(sampleRate);
     const size = 2 ** Math.ceil(Math.log2(this.delay + 2 * TAPS));
     this.mask = size - 1;
@@ -46,8 +45,8 @@ class FinalPeakLimiter extends AudioWorkletProcessor {
     if (this.retired) return false;
     const { delay, mask, samples, peaks, gains } = this;
     for (let i = 0; i < output[0].length; i++) {
-      const frame = this.frame++, index = frame & mask, delayed = (frame - delay) & mask;
-      const enabled = enable.length === 1 ? enable[0] > 0.5 : enable[i] > 0.5;
+      const frame = this.frame++, index = frame & mask;
+      const mode = enable.length === 1 ? enable[0] : enable[i], enabled = mode > 0.5;
       for (let c = 0; c < samples.length; c++) samples[c][index] = (input[c] ?? input[0])?.[i] ?? 0;
       if (enabled || this.mix) {
         const gain = this.detect(frame);
@@ -62,8 +61,15 @@ class FinalPeakLimiter extends AudioWorkletProcessor {
         this.first = this.end = 0;
         this.gain = 1;
       }
-      const gain = 1 + this.mix * (this.gain - 1), read = this.alignBypass || this.mix ? delayed : index;
-      for (let c = 0; c < output.length; c++) output[c][i] = samples[c][read] * gain;
+      const lookahead = mode >= 0.5 || this.mix ? delay : 0;
+      if (!frame) this.readDelay = lookahead;
+      this.readDelay += Math.max(-0.25, Math.min(0.25, lookahead - this.readDelay));
+      const gain = 1 + this.mix * (this.gain - 1), read = frame - Math.ceil(this.readDelay);
+      const fraction = Math.ceil(this.readDelay) - this.readDelay;
+      for (let c = 0; c < output.length; c++) {
+        const s = samples[c], x = s[read & mask];
+        output[c][i] = (fraction ? x + fraction * (s[(read + 1) & mask] - x) : x) * gain;
+      }
       trace[i] = gain;
     }
     return true;

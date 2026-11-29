@@ -198,8 +198,9 @@ function schedule(lead) {
     roomPlayback ? {at:performance.now() / 1000, contextTime:now, state:roomAudioClock, lifecycleAt:roomLifecycleAt} : null);
   clockOffset = clock.offset;
   roomAudioClock = clock.state ?? null;
-  const outputOffset = clockOffset + (roomPlayback ? engine.finalPeakLatency ?? 0 : 0);
-  const switchAt = queuedRoomSwitch ? roomMediaTime(queuedRoomSwitch.startsAt / 1000 - outputOffset, roomPlayback, mediaRoute) : Infinity;
+  const outputLead = roomPlayback ? engine.finalPeakLatency ?? 0 : 0;
+  const outputOffset = clockOffset + outputLead;
+  const switchAt = queuedRoomSwitch ? roomMediaTime(queuedRoomSwitch.startsAt / 1000 - clockOffset, roomPlayback, mediaRoute) : Infinity;
   if (songOver) {
     if (switchAt < now + ahead) switchRoomSet(switchAt);
     return;
@@ -218,7 +219,7 @@ function schedule(lead) {
       engine.roomSlewProfile = null;
     }
     roomDrainUntil = correction.drainUntil;
-    if (switchAt <= roomDrainUntil + 0.03 && switchAt < now + ahead) switchRoomSet(switchAt);
+    if (switchAt <= roomDrainUntil + outputLead + 0.03 && switchAt < now + ahead) switchRoomSet(switchAt);
     return;
   }
   roomDrainUntil = null;
@@ -279,7 +280,7 @@ function schedule(lead) {
     const t = roomPlayback ? Math.max(firstTime ?? nextTime, now + 0.005) : firstTime ?? nextTime;
     firstTime = undefined;
     // Leave a nearly coincident outgoing step to the incoming downbeat.
-    if (t >= switchAt - 0.03 && switchAt < horizon) {
+    if (t + outputLead >= switchAt - 0.03 && switchAt < horizon) {
       return switchRoomSet(switchAt);
     }
     if (handoff && !handoff.out && abs >= handoff.from) { engine.handoffOut(t, Math.max(t, nextTime + (handoff.step - abs) * engine.stepDur)); handoff.out = true; }
@@ -1067,23 +1068,26 @@ function installRoomSong(next, at, replay808Style, replaySeed, mixSpin = false) 
   if (artistLive) stopArtistLive(false);
   jamQueue.length = 0;
   seq.dropNext = false;
-  engine.discardQueuedNotes(at);
+  engine.discardQueuedNotes(Math.max(ctx.currentTime, at - (engine.finalPeakLatency ?? 0)));
   autoMajor = false;
   state = next;
-  if (mixSpin && at > ctx.currentTime) {
+  const changesLookahead = engine.alignsFinalPeakFor?.(next) !== engine.alignsFinalPeak;
+  if ((mixSpin || changesLookahead) && at > ctx.currentTime) {
     engine.fadeRoomTail(at);
-    engine = new Engine(ctx, state, { vocal:vocalStem, trackQueuedNotes:true, destination:roomOutput });
+    engine = new Engine(ctx, state, { vocal:vocalStem, trackQueuedNotes:true, destination:roomOutput, fixedPeakLatency:true });
     seq = new Sequencer(engine, state);
   }
   engine.state = seq.s = state;
   engine.replay808Style = replay808Style;
   engine.replaySeed = replaySeed;
-  engine.handoffIn(at);
+  const inputAt = Math.max(ctx.currentTime, at - (engine.finalPeakLatency ?? 0));
+  engine.handoffIn(inputAt);
+  return inputAt;
 }
 
 // Saved Club sets replay from their timeline; `asGuest` (jukebox) keeps the listener's own project safe.
 function timelineHooks(asGuest, replayStats = null, switchAt = null) {
-  let replay808Style, replaySeed;
+  let replay808Style, replaySeed, inputAt = switchAt;
   return {
     load: (s, st) => {
       replaySeed = Number.isFinite(s.seed) ? s.seed : undefined;
@@ -1093,7 +1097,7 @@ function timelineHooks(asGuest, replayStats = null, switchAt = null) {
       const next = sanitize({ ...s, artist: state.artist });
       loadSets(liveSets(next, replay808Style)).catch(() => {});
       if (switchAt !== null) {
-        installRoomSong(next, switchAt, replay808Style, replaySeed);
+        inputAt = installRoomSong(next, switchAt, replay808Style, replaySeed) ?? switchAt;
         return;
       }
       if (!asGuest) return replaceState(next);
@@ -1120,7 +1124,7 @@ function timelineHooks(asGuest, replayStats = null, switchAt = null) {
       if (seq && !state.chainOn && want !== seq.cur) seq.queued = want;
       build(); if (!guest) persist();
     },
-    play: (opts) => play({ ...opts, room: !asGuest, editRoom: false, replayStats, replay808Style, replaySeed, switchAt }), isPlaying: () => playing, onEnd: () => playing && stop('complete'),
+    play: (opts) => play({ ...opts, room: !asGuest, editRoom: false, replayStats, replay808Style, replaySeed, switchAt: inputAt }), isPlaying: () => playing, onEnd: () => playing && stop('complete'),
   };
 }
 function replayToRoom(timeline, startsAt, item) {
@@ -1141,14 +1145,14 @@ function switchRoomSet(at) {
   stopTimeline();
   style = nextStyle;
   songOrigin = { src:'room' };
-  installRoomSong(roomState, t, undefined, undefined, true);
+  const inputAt = installRoomSong(roomState, t, undefined, undefined, true);
   jamQueue = next.jamEdits;
   roomStatsItem = item;
   if (editRoom && track.trackId)
     playbackSources.set(state, { surface:'public', trackId:track.trackId, fingerprint:songFingerprint(state) });
   else if (!editRoom && track.public !== false)
     playbackSources.set(state, { surface:'club', trackId:track.trackId, genre:style });
-  play({ startsAt, editRoom, switchAt });
+  play({ startsAt, editRoom, switchAt: switchAt === null ? null : inputAt ?? switchAt });
   if (mediaRoute && !editRoom) roomMediaSync.remember(item);
   if (!editRoom) roomResume = () => joinRoomSet(item);
   build(); persist();

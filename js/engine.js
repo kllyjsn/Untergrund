@@ -701,7 +701,7 @@ export class Engine {
   get minimal() { return (jazzStyle(this.state, this.playingPattern) ?? this.playbackStyle) === 'minimal'; }
   get playbackSeed() { return this.replaySeed ?? this.state.artist?.seed; }
   get hardTechno() { return this.state.artist?.style === 'hardtechno'; }
-  constructor(ctx, state, { realtime = true, vocal = null, trackQueuedNotes = false, destination = null } = {}) {
+  constructor(ctx, state, { realtime = true, vocal = null, trackQueuedNotes = false, destination = null, fixedPeakLatency = false } = {}) {
     this.ctx = ctx;
     this.state = state;
     this.realtime = realtime;
@@ -713,7 +713,7 @@ export class Engine {
     this.gatedBasses = new Map();
     this.continuousSources = [];
     this.noise = makeNoise(ctx, 2);
-    this.buildMaster(destination);
+    this.buildMaster(destination, fixedPeakLatency);
     this.buildFx();
     this.buildChannels();
     if (state.artist?.style === 'dub') this.dubPadOut();
@@ -722,7 +722,12 @@ export class Engine {
   }
 
   get stepDur() { return (60 / this.state.bpm / 4) * (this.stepScale || 1); }
-  get finalPeakLatency() { return this.finalPeakLimiter ? this.peakLookahead : 0; }
+  alignsFinalPeakFor(state) {
+    return state.artist?.style !== 'hardtechno' && (jazzStyle(state) === 'jazzfunk' ||
+      !!state.patterns?.some(p => p.jazz?.style === 'jazzfunk'));
+  }
+  get alignsFinalPeak() { return this.alignsFinalPeakFor(this.state); }
+  get finalPeakLatency() { return this.finalPeakLimiter && this.alignsFinalPeak ? this.peakLookahead : 0; }
   get syncLatency() { return (this.ctx.outputLatency || 0) + (this.ctx.baseLatency || 0) + this.finalPeakLatency; }
   get vocalStepDur() { return 60 / this.state.bpm / 4; }
   get vocalRubato() { return this.variableScoreTempo || this.stepDur !== this.vocalStepDur; }
@@ -738,7 +743,7 @@ export class Engine {
     return c;
   }
 
-  buildMaster(destination) {
+  buildMaster(destination, fixedPeakLatency) {
     const c = this.ctx;
     this.mix = this.gain(1);
     this.duck = this.gain(1);
@@ -780,10 +785,8 @@ export class Engine {
       enable.offset.value = 0;
       this.startContinuous(enable);
       this.peakEnable = enable.offset;
-      const alignBypass = this.realtime || !!destination || jazzStyle(this.state) === 'jazzfunk' ||
-        this.state.patterns?.some(p => p.jazz?.style === 'jazzfunk');
-      this.peakLookahead = alignBypass ? finalPeakLookaheadFrames(c.sampleRate) / c.sampleRate : 0;
-      this.outputReady = loadFinalPeakLimiter(c, alignBypass).then(node => {
+      this.peakLookahead = finalPeakLookaheadFrames(c.sampleRate) / c.sampleRate;
+      const attach = node => {
         if (!node) return;
         if (this.roomTailEnded) {
           node.port.postMessage('retire');
@@ -794,7 +797,10 @@ export class Engine {
         this.outputGain.disconnect(this.peakDry);
         this.outputGain.disconnect(this.peakGuardIn);
         this.outputGain.connect(node).connect(this.out);
-      });
+      };
+      const node = loadFinalPeakLimiter(c, fixedPeakLatency);
+      if (node?.then) this.outputReady = node.then(attach);
+      else { attach(node); this.outputReady = Promise.resolve(); }
     }
     // Euphoric sections lift into the clipper; other genres keep their post-clipper contrast.
     this.secGain = this.gain(1);
@@ -1134,7 +1140,7 @@ export class Engine {
     const funk = jazzStyle(this.state, this.playingPattern) === 'jazzfunk';
     const peakLimit = funk && !this.hardTechno && this.playbackStyle !== 'trap' ? 1 : 0;
     const stage = this.finalPeakLimiter ? [] : [[this.peakDry.gain, 1 - peakLimit], [this.peakWet.gain, peakLimit]];
-    if (this.peakEnable) stage.push([this.peakEnable, peakLimit]);
+    if (this.peakEnable) stage.push([this.peakEnable, peakLimit || (this.alignsFinalPeak ? 0.5 : 0)]);
     for (const [param, value] of [[this.outputGain.gain, level], ...stage]) {
       if (Number.isFinite(time)) param.setValueAtTime(value, time);
       else this.setTo(param, value, immediate);
