@@ -170,7 +170,9 @@ export function capture(state, loopBars = 16, { playbackStyle } = {}) {
   const score = s.patterns.find((p) => p.score)?.score, sc = score ? compose(score) : null;
   const barLen = sc?.barLen || 16, bars = songBars(s, loopBars), steps = bars * barLen;
   const dispatchState = playbackStyle == null ? s : { ...s, artist: projectArtist };
-  const rec = new Recorder(s), seq = new Sequencer(rec, dispatchState), at = [], dur = [], chords = [];
+  const rec = new Recorder(s);
+  rec.hardTechno = s.artist?.style === 'hardtechno';
+  const seq = new Sequencer(rec, dispatchState), at = [], dur = [], chords = [];
   for (let abs = 0, t = 0; abs < steps; abs++) {
     at.push(t);
     seq.tick(abs, t);
