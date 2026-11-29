@@ -3175,11 +3175,13 @@ document.addEventListener('focusin', ({ target }) => {
   requestAnimationFrame(() => {
     if (document.activeElement !== target || !target.matches(':focus-visible')) return;
     const nav = document.querySelector('.tabbar');
-    if (!nav?.getClientRects().length || nav.contains(target) || target.closest('[role="dialog"]')) return;
+    const player = document.querySelector('.miniplayer:not([hidden])');
+    if (!nav?.getClientRects().length || nav.contains(target) || player?.contains(target) || target.closest('[role="dialog"]')) return;
     const rect = target.getBoundingClientRect();
     const sections = document.querySelector('.studio-tabs')?.getBoundingClientRect();
     const top = sections?.height && sections.top <= 0 ? sections.bottom + 8 : 8;
-    const bottom = nav.getBoundingClientRect().top - 8;
+    const playerBox = player?.getBoundingClientRect();
+    const bottom = Math.min(nav.getBoundingClientRect().top, playerBox?.height ? playerBox.top : Infinity) - 8;
     const shift = rect.bottom > bottom ? rect.bottom - bottom : rect.top < top ? rect.top - top : 0;
     if (shift) window.scrollBy({ top: shift, behavior: 'instant' });
   });
