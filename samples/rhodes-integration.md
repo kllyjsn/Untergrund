@@ -2,7 +2,7 @@
 
 The 18-note tim.kahn CC BY 4.0 set replaces FM electric piano only in `neosoul`, `rnb`, `lofihiphop` and `jazzfunk`. Minimal's felt keys and other styles retain their previous voices. Both `keys` and `jazzKeys` enter the recorded player; Jazz-Funk's existing `stab` dispatch reaches `keys`. Cold/unavailable recordings fall through to the existing FM implementation without recursion. The existing per-song recording lock is retained.
 
-Chords have deterministic 2–8 ms hammer offsets, velocity-dependent low-pass/high-shelf tone and natural recorded decay while held. Neo Soul, R&B and Lo-Fi retain a 30 ms release time constant (40 dB attenuation in 138 ms) and shallow 1.1 Hz stereo motion. Jazz-Funk is dry: its recorded comp holds for half the decay setting, with an 80 ms minimum before ENV scaling, then damps with a 12 ms time constant (40 dB in 55 ms). Its comp EQ is a −15 dB low shelf at 300 Hz followed by peaking filters at 250 Hz/−8 dB/Q1.5, 400 Hz/−16 dB/Q2.2, 800 Hz/−8 dB/Q0.8 and 250 Hz/+6 dB/Q5, before the existing channel strip. Source level is `v * 1.2 * 10 ** (15 / 20)` per square-root voice count. A 10 ms fade reaches 0.6 gain, stays there through one-quarter of the hold, reaches unity at half the hold, then tapers to 0.8 at the unchanged damper onset. Single lines, upper velocity tone and other instruments are unchanged. Existing comp trims remain in place.
+Chords have deterministic 2–8 ms hammer offsets, velocity-dependent low-pass/high-shelf tone and natural recorded decay while held. Neo Soul, R&B and Lo-Fi retain a 30 ms release time constant (40 dB attenuation in 138 ms) and shallow 1.1 Hz stereo motion. Jazz-Funk is dry: its recorded comp holds for `decay * 0.5` (90 ms at decay 0.18), with an 80 ms minimum before ENV scaling, then damps with a 12 ms release time constant (40 dB in 55 ms). Comp chords can therefore end about 150 ms before the next hit, as in seed 1 around 9.3–9.45 s: an intended staccato rest, not a dropout. Its comp EQ is a −15 dB low shelf at 300 Hz followed by peaking filters at 250 Hz/−8 dB/Q1.5, 400 Hz/−16 dB/Q2.2, 800 Hz/−8 dB/Q0.8 and 250 Hz/+6 dB/Q5, before the existing channel strip. Source level is `v * 1.2 * 10 ** (15 / 20)` per square-root voice count. A 10 ms fade reaches 0.6 gain, stays there through one-quarter of the hold, reaches unity at half the hold, then tapers to 0.8 at the unchanged damper onset. Single lines, upper velocity tone and other instruments are unchanged. Existing comp trims remain in place.
 
 ENV scales the recorded hold exponentially; DETUNE adds a small alternating pitch offset; TINE adjusts the velocity shelf and low-pass. Controls are centered on their generated palette values, so untouched controls retain the default sound. `node test/rhodes-controls.mjs --base /path/to/879973a-worktree --unchanged neosoul,rnb,lofihiphop` checks that each knob changes recorded PCM in all four styles and that the other three styles still null against the merged integration.
 
@@ -28,7 +28,22 @@ Maximum corrected stretch is 3.9485 semitones for chords and R&B lines, 3.9937 f
 
 ## Loudness
 
-Jazz-Funk adds 1 dB through its existing post-clipper `JAZZ_MIX` output trim, changing `output` from −0.65 to +0.35 dB. It applies equally to recorded, FM and unloaded routes; there is no recording-availability gate or first-note trim refresh. The gain targets approximately −14 LUFS for full recorded arrangements on seeds 11/42/77/1234. FM keeps its different source balance and receives the same master gain, not independent normalization. True-peak compliance is pending a separate mastering fix; this preparation must not ship before that fix is integrated and rechecked. No loudness targets, reference baselines or tolerances change.
+`JAZZ_MIX.jazzfunk.output` is −0.15 dB, +1 dB over the old −1.15 dB, on every route: recorded, FM and unloaded. There is no recording-availability gate or first-note trim refresh. The −14.0 LUFS target is unchanged; full recorded arrangements on seeds 11/42/77/1234 measure about −14.4 to −14.7 LUFS at −1.23 dBTP on the worklet path. FM keeps its different source balance and receives the same master gain, not independent normalization. No loudness targets, reference baselines or tolerances change.
+
+With #437, the no-AudioWorklet fallback keeps 0.47 dB of true-peak margin below −1 dBTP (worst measured seed 42, −1.47 dBTP). Jazz-Funk must add no more than this +1 dB.
+
+The 800 Hz balance varies by seed against pre-#429 main (`0dd8809`): per-note upper-voice folding moves second harmonics into or out of the band. The tail and voicing are retained. Full-mix, loudness-matched third-octave deltas below use bars 0–8 plus four-second tails at 48 kHz stereo.
+
+| Seed | 630 Hz | 800 Hz | 1000 Hz |
+| ---: | ---: | ---: | ---: |
+| 1 | −0.264 dB | −0.229 dB | +0.042 dB |
+| 2 | −0.191 dB | −0.471 dB | +0.057 dB |
+| 3 | −0.376 dB | −0.298 dB | −0.052 dB |
+| 17 | −0.083 dB | +0.684 dB | +0.094 dB |
+| 11 | +0.148 dB | −0.453 dB | +0.113 dB |
+| 42 | −0.608 dB | −1.474 dB | −0.057 dB |
+| 77 | +0.193 dB | −0.894 dB | +0.075 dB |
+| 1234 | −0.317 dB | +1.542 dB | −0.057 dB |
 
 `node test/rhodes-render.mjs --levels` measures eight bars of the same generated comp, hooks and licks disabled, tapping the stab channel after its existing strip and fader, before master processing. RMS excludes the final one-second tail. The table below records the initial integration, before the Jazz-Funk shelf and higher-register Lo-Fi/FM fallback revision; it is not a measurement of the revised player.
 
