@@ -1,5 +1,12 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
 import { withChrome } from './chrome.mjs';
+import { defaultState, clone } from '../js/state.js';
+import { parseChain } from '../js/engine.js';
+import { resumeStep } from '../js/media-session.js';
+import { trackTiming } from '../js/track-timing.js';
+import { reanchor } from '../js/handoff.js';
 
 // Music's queued-attack repro, isolated from pre-existing FX tails: a real kick
 // scheduled after Pause must never start. The legacy negative control proves
@@ -57,3 +64,61 @@ const pcm = await withChrome(async (run) => {
 });
 if (pcm) console.log('Pause queued-attack PCM PASS', JSON.stringify(pcm));
 else console.log('Pause queued-attack PCM SKIP: Chrome is unavailable');
+
+// Run the real adoption/rollback/Pause functions with a controlled clock. A
+// nonzero transport origin and a tempo change distinguish the outgoing bar
+// from the incoming bar1; advancing the Library cursor is reversible until heard.
+const main = readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
+const extract = (name) => main.match(new RegExp(`function ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n\\}`))[0];
+for (const before of [true, false]) {
+  const state = defaultState();
+  Object.assign(state, { bpm: 120, artist: { title: 'Outgoing', style: 'acid', seed: 42 }, oldOnly: true });
+  const incoming = clone(state);
+  Object.assign(incoming, { bpm: 90, artist: { title: 'Incoming', style: 'deephouse', seed: 127 }, newOnly: true });
+  delete incoming.oldOnly;
+  const queue = { i: 3, pendingI: 4 }, clock = { timing: trackTiming(state) }, origin = { src: 'library', id: 'old' };
+  const source = { trackId: 'old' }, playbackSources = new WeakMap([[state, source]]), calls = [], noop = () => {};
+  const engine = { stepDur: .125, syncLatency: .02, editableHits: [], recLock: new Map(), replay808Style: 'acid', replaySeed: 42,
+    handoffIn() { this.stepDur = 15 / state.bpm; }, discardQueuedNotes: () => calls.push('discard'),
+    applyAll: (opts) => { assert.equal(state.artist.title, 'Outgoing'); assert.equal(opts.cancelScheduled, true); calls.push('restore'); }, panic: noop };
+  const env = {
+    clone, parseChain, resumeStep, trackTiming, reanchor, state, engine, playbackSources, queue,
+    ctx: { currentTime: 9.9 }, seq: { origin: 160 }, abs: 224, nextTime: 10,
+    listeningClock: clock, songOrigin: origin, autoMajor: true, transportOrigin: 123, pendingListening: null,
+    playing: true, paused: null, tuning: null, songOver: false, artistLive: null, roomResume: null, roomPlayback: false, roomEditor: false,
+    trackingReplay: false, playbackStats: { end: noop }, listens: { end: noop, hold: noop }, listenPos: noop, pushUndo: noop,
+    uiQueue: [], lastPlayedPat: null, lastPlayedPos: null, ui: {}, clearTimeout: () => calls.push('clear-timer'),
+    waitForListeningHandoff: noop, document: { body: { classList: { add: noop } } },
+    build: () => calls.push('build'), persist: () => calls.push('persist'), renderHome: noop, syncNowPlaying: noop,
+    play: (opts) => calls.push(opts),
+  };
+  env.handoff = { plan: { next: incoming, origin: { src: 'library', id: 'new' }, finish: () => { queue.i = 4; delete queue.pendingI; } } };
+  env.stop = () => { env.pendingListening = null; env.playing = false; engine.panic(); };
+  runInNewContext(extract('landSong') + '\n' + extract('rollbackListeningHandoff') + '\n' + extract('pause') + '\nglobalThis.api = {landSong,pause};', env);
+  env.api.landSong(10)();
+  assert.equal(state.artist.title, 'Incoming', 'the scheduler has adopted the waiting song');
+  assert.equal(env.pendingListening.previous.artist.title, 'Outgoing', 'the audible identity has not yet switched');
+  assert.equal(queue.i, 4);
+  env.abs = 225; env.nextTime = 10 + engine.stepDur;
+  env.ctx.currentTime = before ? 9.918 : 10.03;
+  env.api.pause();
+  assert.equal(state.artist.title, before ? 'Outgoing' : 'Incoming');
+  assert.equal(env.paused.step, before ? 48 : 0, 'Pause captures the sounding song and bar, not the scheduler-selected next song');
+  assert.equal(queue.i, before ? 3 : 4);
+  assert.equal(env.pendingListening, null);
+  if (before) {
+    assert.equal(state.newOnly, undefined, 'rollback removes incoming-only state');
+    assert.equal(state.oldOnly, true);
+    assert.equal(env.songOrigin, origin);
+    assert.equal(playbackSources.get(state), source);
+    assert.equal(env.listeningClock, clock);
+    assert.equal(env.transportOrigin, 123);
+    assert(calls.indexOf('discard') < calls.indexOf('restore'), 'cancel attacks before restoring params');
+    assert(calls.includes('persist'), 'the active saved project returns to the outgoing song');
+  }
+  env.paused.resume();
+  const start = calls.find((value) => typeof value === 'object');
+  assert.equal(start.step, before ? 48 : 0);
+  if (before) { assert.equal(start.replay808Style, 'acid'); assert.equal(start.replaySeed, 42); }
+}
+console.log('Pause committed-handoff rollback PASS');

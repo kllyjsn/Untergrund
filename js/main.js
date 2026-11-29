@@ -105,6 +105,30 @@ function finishListeningHandoff(audible = true) {
   if (audible) { renderHome(); miniAt = 0; }
   syncNowPlaying();
 }
+function rollbackListeningHandoff() {
+  const p = pendingListening, now = ctx.currentTime;
+  if (!p || now >= p.at) return null;
+  // Scheduling has adopted the new song, but the listener is still hearing the
+  // old one. Cancel its queued attacks before restoring the audible selection.
+  engine.discardQueuedNotes(now);
+  const old = p.previousTransport;
+  const step = resumeStep({ next: old.abs, origin: old.origin, ahead: p.rawAt - now + (engine.syncLatency || 0),
+    stepSec: old.stepSec, barLen: trackTiming(p.previous).barLen });
+  clearTimeout(p.timer);
+  pendingListening = null;
+  for (const k of Object.keys(state)) if (!(k in p.previous)) delete state[k];
+  Object.assign(state, p.previous);
+  songOrigin = old.songOrigin; autoMajor = old.autoMajor; transportOrigin = old.transportOrigin;
+  listeningClock = old.clock;
+  playbackSources.delete(state);
+  if (old.source) playbackSources.set(state, old.source);
+  if (queue && queue === old.queue) queue.i = old.queueI;
+  // handoffIn scheduled the incoming params on the downbeat. Revert those too,
+  // not just the title/state; otherwise they would fire while the old song rests.
+  engine.playingPattern = state.patterns[old.cur ?? state.current];
+  engine.applyAll({ cancelScheduled: true });
+  return { step, replay808Style: old.replay808Style, replaySeed: old.replaySeed };
+}
 function waitForListeningHandoff(p) {
   if (pendingListening !== p) return;
   const wait = (p.at - ctx.currentTime) * 1000;
@@ -533,6 +557,9 @@ function queueSong(plan) {
 function landSong(t) {
   const { plan } = handoff;
   const previous = clone(state);
+  const previousTransport = { abs, origin: seq.origin, cur: seq.cur, stepSec: engine.stepDur, clock: listeningClock,
+    songOrigin, autoMajor, transportOrigin, source: playbackSources.get(state), queue, queueI: queue?.i,
+    replay808Style: engine.replay808Style, replaySeed: engine.replaySeed };
   handoff = null;
   const fromBpm = state.bpm;
   if (!trackingReplay) playbackStats.end('skip');
@@ -555,7 +582,7 @@ function landSong(t) {
   uiQueue.length = 0;
   lastPlayedPat = null;
   lastPlayedPos = null;
-  const view = pendingListening = { previous, plan, rawAt: t, at: t + (engine.syncLatency || 0), timer: 0 };
+  const view = pendingListening = { previous, previousTransport, plan, rawAt: t, at: t + (engine.syncLatency || 0), timer: 0 };
   // Keep the existing save/persist callback atomic with scheduler adoption. Only
   // the listening identity and its start signal wait for the audible downbeat.
   return () => { plan.finish(true); waitForListeningHandoff(view); };
@@ -671,8 +698,8 @@ function cancelRoomPrime(discard = true) {
 }
 
 function stop(playbackOutcome = 'stop') {
-  // A committed switch cannot be cancelled; retain its generated/saved state if
-  // Stop arrives in the few milliseconds before its visual clock catches up.
+  // Plain Stop retains the generated/saved selection. Pause first rolls back an
+  // inaudible committed switch so it can resume the song the listener heard.
   finishListeningHandoff(false);
   listeningOutcome = playbackOutcome;
   heardStep = playbackOutcome === 'complete' ? Math.max(0, (listeningClock?.timing.steps || 1) - 1) : 0;
@@ -785,7 +812,8 @@ function clearPaused() {
 }
 function pause(reason = 'remote') {
   if (!playing && !tuning) return;
-  const step = playing ? resumeStep({ next: abs, origin: seq.origin, ahead: nextTime - ctx.currentTime + (engine.syncLatency || 0), stepSec: engine.stepDur, ended: songOver, barLen: trackTiming(state).barLen }) : 0;
+  const rollback = pendingListening ? rollbackListeningHandoff() : null;
+  const step = rollback?.step ?? (playing ? resumeStep({ next: abs, origin: seq.origin, ahead: nextTime - ctx.currentTime + (engine.syncLatency || 0), stepSec: engine.stepDur, ended: songOver, barLen: trackTiming(state).barLen }) : 0);
   const live = artistLive && { ...artistLive, bar: -1 };
   const rejoin = roomResume;
   const room = roomPlayback;
@@ -793,12 +821,12 @@ function pause(reason = 'remote') {
   listens.hold(listenPos());
   stop();
   paused = { step, reason, live, at: Date.now(), resume: rejoin || (() => {
-    play({ step, room, editRoom });
+    play({ step, room, editRoom, ...rollback });
     // Artist Live carries on with the same performer and seed.
     if (live && !artistLive && (playing || tuning)) { artistLive = live; state.chainOn = true; document.body.classList.add('artist-live'); build(); syncNowPlaying(); }
   }) };
   document.body.classList.add('paused');
-  renderHome();
+  if (rollback) { build(); persist(); } else renderHome();
   if (ui.npCells?.length) updateNowPlaying({ abs: step });
   syncNowPlaying();
 }
