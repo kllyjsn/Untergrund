@@ -6022,10 +6022,10 @@ export class Sequencer {
     if (abs % 16 === 0) e.vocal(t, pos, 0, roomGridTime, false, vocalSettling);
     const pat = patternAt(s.patterns[this.cur], pos);
     if (!pat.score) e.stepScale = n ? feelTempo(s, this.chainArr, pos, abs % 16, e.playbackStyle ?? s.artist?.style) : 1;
-    const firstTick = !e.playingPattern, previousJazz = jazzStyle(s, e.playingPattern), previousTrim = e.trimStyle;
+    const firstTick = !e.playingPattern, previousJazz = jazzStyle(s, e.playingPattern), previousTrim = e instanceof Engine ? e.trimStyle : null;
     e.playingPattern = pat;
     if (firstTick || (abs % 16 === 0 && previousJazz !== jazzStyle(s, pat))) e.applyOutputTrim?.(false, t);
-    if (previousTrim !== e.trimStyle) e.applyStyleLevels?.(t);
+    if (e instanceof Engine && (firstTick || previousTrim !== e.trimStyle)) e.applyStyleLevels(t);
     const bar = Math.floor(abs / 16), vary = s.master.vary || 0;
     const prevHarm = e.harm;
     e.harm = pat.prog?.length ? pat.prog[bar % pat.prog.length] : null;
