@@ -445,7 +445,7 @@ assert.deepEqual(BAND_LAYER.rock.chorus.parts, ['org']);
     const over = fromNeighbours(take(name, 369.99).partial, k, [k - 2, k - 1, k + 1, k + 2]);
     assert(over < 10, `${name}: harmonic ${k} ${over.toFixed(1)} dB over its neighbours`);
   }
-  // E♭4's 10th (3.13 kHz) is notched to its neighbours; its 7th to 11th all stay near theirs, and the 9th (2.81 kHz) keeps its unnotched level.
+  // E♭4's 10th (3.13 kHz) and 13th (4.08 kHz) are notched to their neighbours; its 7th to 11th all stay near theirs, and the 9th (2.81 kHz) keeps its unnotched level.
   for (const [name, h9] of [['agtr_63', 24.773], ['agtrb_63', 27.287]]) {
     const { x, partial } = take(name, 311.13);
     for (let k = 7; k <= 11; k++) {
@@ -453,6 +453,8 @@ assert.deepEqual(BAND_LAYER.rock.chorus.parts, ['org']);
       assert(over < 4 && over > -8, `${name}: harmonic ${k} ${over.toFixed(1)} dB from its neighbours`);
     }
     assert(Math.abs(partial(9) - h9) <= 0.05, `${name}: 9th harmonic at ${partial(9).toFixed(2)} dB, not ${h9}`);
+    const h13 = fromNeighbours(partial, 13, [11, 12, 14, 15]);
+    assert(h13 < 6, `${name}: harmonic 13 ${h13.toFixed(1)} dB over its neighbours`);
     assert(x[x.length - 1] === 0, `${name}: ends at ${x[x.length - 1]}, not digital zero`);
   }
 }
