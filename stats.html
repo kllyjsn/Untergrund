@@ -50,7 +50,7 @@
     .pb-filters { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
     .pb-filters select { color: var(--text); background: var(--panel); padding: 5px; border: 1px solid var(--line); border-radius: 4px; }
     #playback a { color: var(--text); }
-    #playback summary { cursor: pointer; padding: 6px 0; }
+    #playback summary, #taste summary { cursor: pointer; padding: 6px 0; }
     .err { border-bottom: 1px solid var(--line); padding: 10px 0; }
     .err b { color: var(--red); font-size: 12px; letter-spacing: .06em; }
     .err .meta { color: var(--dim); font-size: 12px; }
@@ -107,6 +107,7 @@
       if (!res.ok) return gate(`Stats are unavailable right now (${res.status}).`);
       render(json);
       loadPlayback();
+      loadTaste();
       loadFindings();
     }
 
@@ -134,6 +135,39 @@
       } catch {
         if (query.get('surface') === (surface || null)) box.innerHTML = '<p class="empty">Playback stats are temporarily unavailable.</p>';
       }
+    }
+
+    async function loadTaste() {
+      const box = root.querySelector('#taste-content');
+      if (!box) return;
+      const query = new URLSearchParams({ taste: '1', days });
+      box.innerHTML = '<p class="empty">Loading taste report…</p>';
+      try {
+        const res = await fetch('/api/events?' + query, { headers: { 'x-stats-token': token }, cache: 'no-store' });
+        if (!res.ok) throw new Error();
+        const report = await res.json();
+        const rates = ['love', 'replay', 'complete', 'skip', 'down'];
+        const cell = (s) => `<td>${esc(s ?? '—')}</td>`;
+        const signed = (v) => v == null ? '—' : `${v > 0 ? '+' : ''}${v}`;
+        const row = (label, a, b, delta) => `<tr><th scope="row">${label}</th>${[a, b, delta].map(cell).join('')}</tr>`;
+        const table = (heads, rows) => `<div class="table"><table><thead><tr>${heads.map((s) => `<th scope="col">${s}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>`;
+        const mix = (arr) => arr.map(({ value, count }) => `${value} (${fmt(count)})`).join(', ') || '—';
+        const comparison = (g) => {
+          const { liked: a, skipped: b, delta: d } = g;
+          const nums = [['bpm', 'Median BPM'], ['swing', 'Median swing'], ['sections', 'Median sections'], ['bars', 'Median bars']];
+          const mixes = [['key', 'Keys'], ['scale', 'Scales'], ['src', 'Sources'], ['feel', 'Feelings'], ['reasons', 'Down reasons']];
+          return table(['Metric', 'Liked', 'Skipped', 'Liked − skipped'], row('Listens', fmt(a.count), fmt(b.count), signed(d.count))
+            + nums.map(([k, label]) => row(label, a.medians[k], b.medians[k], signed(d.medians[k]))).join('')
+            + mixes.map(([k, label]) => row(label, mix(a.mix[k]), mix(b.mix[k]), d.mix[k].map(({ value, pp }) => `${value} ${signed(pp)} pp`).join(', ') || '—')).join(''));
+        };
+        box.innerHTML = report.genres.length
+          ? `<p class="empty">${esc(report.coverage.from)} to ${esc(report.coverage.to)} (UTC)${report.coverage.capped.length ? ' · Some days hit the event log limit.' : ''}</p>`
+            + table(['Genre', 'Listens', 'Loved', 'Replayed', 'Completed', 'Skipped', 'Downed'], report.genres.map((g) =>
+              `<tr><th scope="row">${esc(g.style)}</th>${cell(fmt(g.listens))}${rates.map((k) => cell(g.rates[k] ? pct(g.rates[k]) : '0%')).join('')}</tr>`).join(''))
+            + report.genres.map((g) => `<details><summary>${esc(g.style)} · ${fmt(g.liked.count)} liked / ${fmt(g.skipped.count)} skipped</summary>
+              <p>${esc(g.hint || `Need at least ${report.minListens} listens in each group to suggest a direction.`)}</p>${comparison(g)}</details>`).join('')
+          : '<p class="empty">No genre listens in this range.</p>';
+      } catch { box.innerHTML = '<p class="empty">Taste report is temporarily unavailable.</p>'; }
     }
 
     // The improvement engine: ranked findings and proposed experiments (never applied automatically).
@@ -223,6 +257,9 @@
             `<option value="${id}" ${id === surface ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
           <div id="playback-content" aria-live="polite"></div>
           <p class="empty">Each audible play attempt counts once. Listen times use 5s buckets; skip and stop points show position in the song or set.</p></section>
+        <section id="taste"><h2>TASTE · LIKED vs SKIPPED BY GENRE</h2>
+          <div id="taste-content" aria-live="polite"></div>
+          <p class="empty">Liked means loved, replayed, or completed and kept. Skipped means ended early or downed. A listen can be in both groups.</p></section>
         <div class="grid2"><section><h2>FUNNEL · UNIQUE SESSIONS</h2>${funnel}</section>
           <section><h2>DAILY SESSIONS</h2>${chart(s.daily)}</section></div>
         <div class="grid2" style="margin-top:14px"><section><h2>TOP GENRES · SONGS MADE</h2>${genres.length ? genres.map(([k, v]) => `<div class="genre"><span>${esc(k.slice(9).toUpperCase())}</span><span class="num">${fmt(v)}</span></div>`).join('') : '<div class="empty">No songs made yet.</div>'}</section>

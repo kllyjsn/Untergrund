@@ -1,6 +1,8 @@
 // Anonymous product analytics + error reporting, sent in batches to /api/events.
 // No PII: only event names, a whitelisted handful of short props, and a random per-tab session id.
 // Disabled entirely under Do Not Track / Global Privacy Control and for automated browsers.
+import { generationSettings } from './listen.js';
+
 const ENDPOINT = '/api/events';
 const FIRST_SEEN = 'untergrund.firstSeen', LAST_DAY = 'untergrund.lastVisitDay', SESSION = 'untergrund.sid', LISTENER = 'untergrund.lid';
 const ID = /^[a-z0-9]{8,32}$/;
@@ -86,7 +88,9 @@ export function createAnalytics({ win = globalThis, now = () => Date.now(), flus
   }
   function signal(kind, rec = {}) {
     const l = { lid: listener(), co: cohort(), dev: device() };
-    for (const [k, v] of Object.entries(rec || {})) if (['string', 'number', 'boolean'].includes(typeof v)) l[k] = typeof v === 'string' ? v.slice(0, LONG[k] || 40) : v;
+    for (const [k, v] of Object.entries(rec || {})) if (k !== 'gen' && ['string', 'number', 'boolean'].includes(typeof v)) l[k] = typeof v === 'string' ? v.slice(0, LONG[k] || 40) : v;
+    const gen = kind === 'start' && generationSettings(rec?.gen);
+    if (gen) l.gen = gen;
     return push({ n: 'listen', p: { kind: String(kind), genre: String(rec?.style || '').slice(0, 32) }, l, t: now() }, URGENT.has(kind));
   }
 
