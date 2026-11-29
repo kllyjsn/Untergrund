@@ -270,6 +270,17 @@ recording's measured pitch (`python3 test/sampletune.py`) is corrected in `js/li
 | `ebass_52.flac` | `darkblack/reg/darkblack_e4_mf_rr1.wav` | 52 |
 | `ebass_55.flac` | `darkblack/reg/darkblack_g4_mf_rr1.wav` | 55 |
 
+## VSCO-2 CE expanded jazz winds
+
+- Source: https://github.com/sgossner/VSCO-2-CE @ `440300901dfe9275fd84e0b7763af1f8443ae62e`.
+- Recorded by Sam Gossner & Simon Dalzell; sample cutting by Elan Hickler/Soundemote. **CC0-1.0**, full text in [`../JAZZ-WINDS-LICENSE.txt`](../JAZZ-WINDS-LICENSE.txt).
+- `jtv1_*` / `jtv2_*`: sustain-vibrato trumpet, all 11 roots at two velocities.
+- `jts11_*`, `jts12_*`, `jts21_*`, `jts22_*`, `jts31_*`, `jts32_*`: staccato trumpet, 11 roots, three dynamics and two round robins.
+- `jhm1_*`, `jhm3_*`: Harmon-mute trumpet, eight roots and two source dynamics.
+- `jfl_*` / `jflb_*`: sustain-vibrato / expressive-vibrato flute, all ten roots.
+- Modified by Untergrund: mono 48 kHz / 24-bit FLAC; onset trim, maximum 3.2 s sustains or 1 s staccato, 80 ms edge fade, peak normalization and measured playback tuning. No denoising, synthesis or baked EQ.
+- Per-file original names, pinned URLs, SHA256 hashes, processing and tuning: [`../jazz-winds-provenance.json`](../jazz-winds-provenance.json). Narrow runtime EQ measurements: [`../jazz-winds-resonances.json`](../jazz-winds-resonances.json).
+
 ## Saxophones: Karoryfer Weresax alto and MTG tenor (the recorded `reed` hook in Pop, Neo-Soul, Reggaeton, Breaks, Trap, Boom Bap and Afrobeats)
 
 - Alto source: https://github.com/sfzinstruments/karoryfer.weresax @ `a4d756b21d2a573aca0d840cce7e71ba5effd4c6`
@@ -376,6 +387,16 @@ principal pitch read from each drum's 1 : 1.5 : 2 partial series.
 | `harp_47.flac` … `harp_91.flac` (9) | VSCO-2-CE | `Strings/Harp/KSHarp_{B1,F2,C3,E3,B3,F4,A4,C5,G5}_mf.wav` |
 | `timp_42.flac`, `timp_47.flac`, `timp_50.flac`, `timp_52.flac`, `timp_55.flac` | VSCO-2-CE | `Percussion/Timpani/Timpani{1,2,3,4,5}_Hit_v3_rr1_Sum.wav` |
 | `timproll_47.flac`, `timproll_52.flac` | VSCO-2-CE | `Percussion/Timpani/Rolls/Timpani{2,4}_Roll_v3_rr1_Sum.wav` |
+
+## COUNTRY lead guitar and harmonica
+
+Reproducible with `scripts/fetch-band.py` (first 3.0 s of each note, same trim and fade as the other band samples).
+Both sources name notes in scientific pitch (C4 = MIDI 60).
+
+| Files | Source | Commit | Samples used |
+| --- | --- | --- | --- |
+| `tele_52.flac` … `tele_85.flac` (13) | [freepats/electric-guitar-FSBS-clean](https://github.com/freepats/electric-guitar-FSBS-clean) (FreePats, a Fender electric, clean, bridge pickup), CC0 1.0 Universal | `192cf0d9bf2c4ba6ead8e3524ba3f78818e4fe91` | `samples/bridge/{E3_s3,G3_s4,B3_s5,C#4_s5,E4_s6,G4_s6,B4_s6,C5_s6,D5_s6,F5_s6,G#5_s6,A#5_s6,C#6_s6}_01.flac` |
+| `hca_48.flac` … `hca_84.flac` (10) | [sgossner/VCSL](https://github.com/sgossner/VCSL) (Versilian Community Sample Library, Hohner Special 20 in C), CC0 1.0 Universal | `c1ea7bcc3c7309650ab0da9d15c9cd1fbc4a4c7e` | `Aerophones/Free Aerophones/Harmonica-Hohner-Special20-C/Sustains/Vib/Hohner-Special20_Vib_{C3,E3,G3,C4,E4,G4,C5,E5,G5,C6}.wav` |
 
 ## Tonewheel organ and analog synth bass (Freesound, CC0)
 

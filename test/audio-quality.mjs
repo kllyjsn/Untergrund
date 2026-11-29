@@ -677,6 +677,41 @@ for (const pcm of [tone(800, 0.04), tone(800, 2, 1e-6), new Float32Array(sec(2))
 
 console.log('audio quality metrics: synthetic checks passed');
 
+const vowelAutomation = await withChrome(run => run(`(async () => {
+  const { song } = await import('/test/audio-quality-page.js');
+  const { renderBars } = await import('/js/render.js');
+  const { VowelDuck } = await import('/js/vowel-duck.js');
+  const schedule = VowelDuck.prototype.schedule, watched = new WeakSet(), calls = new Map();
+  const methods = ['setValueAtTime', 'linearRampToValueAtTime', 'cancelScheduledValues'];
+  const original = Object.fromEntries(methods.map(k => [k, AudioParam.prototype[k]]));
+  let writes = 0, started = false;
+  try {
+    for (const k of methods) AudioParam.prototype[k] = function (...args) {
+      if (watched.has(this)) writes++;
+      return original[k].apply(this, args);
+    };
+    VowelDuck.prototype.schedule = function (...args) {
+      if (started) throw Error('Vowel automation was deferred until after rendering started');
+      for (const f of this.filters) watched.add(f.gain);
+      calls.set(this, (calls.get(this) || 0) + 1);
+      return schedule.apply(this, args);
+    };
+    await renderBars(song('ukg', 1), 64, { tail: 0, onContext(ctx) {
+      ctx.startRendering = async () => {
+        started = true;
+        if (!calls.size || [...calls.values()].some(n => n !== 1)) throw Error('Expected one merged timeline per organ bus: ' + [...calls.values()]);
+        return ctx.createBuffer(2, 128, 48000);
+      };
+    }});
+    if (writes >= 10000) throw Error('Excessive vowel automation writes: ' + writes);
+    return { buses: calls.size, schedules: [...calls.values()], writes };
+  } finally {
+    VowelDuck.prototype.schedule = schedule;
+    for (const k of methods) AudioParam.prototype[k] = original[k];
+  }
+})()`));
+if (vowelAutomation) console.log('UKG 64-bar offline vowel automation: ' + JSON.stringify(vowelAutomation));
+
 const drill = await withChrome(async (run) => {
   const paletteControls = await run(`(async () => {
     const { song } = await import('/test/audio-quality-page.js');

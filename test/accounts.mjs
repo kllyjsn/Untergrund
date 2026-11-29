@@ -7,9 +7,11 @@ import { createServer } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { memoryKv } from '../api/_lib/kv.js';
 import { memoryStore } from '../api/_lib/crate.js';
+import { withChrome } from './chrome.mjs';
 import { handleAccount, handleError, normalizeHandle, signSession, verifySession, sessionCookie, parseCookies, attachPublished, attachTrack, COOKIE } from '../api/_lib/accounts.js';
 import { defaultState } from '../js/state.js';
 import { emailID, GOOGLE_CALLBACK } from '../api/_lib/listener-auth.js';
+import { libraryScripts } from '../api/_lib/library.js';
 
 // ---------- handles ----------
 assert.equal(normalizeHandle('  @Nova_Berlin '), 'nova_berlin');
@@ -41,7 +43,7 @@ assert.equal(parseCookies(`a=1; ${COOKIE}=${tok}`)[COOKIE], tok);
 console.log('session signing passed');
 
 // ---------- API with in-memory KV ----------
-const kv = memoryKv(), crate = memoryStore();
+const kv = memoryKv({ scripts: libraryScripts }), crate = memoryStore();
 const ctx = { kv, crate, secret: SECRET, secure: false };
 const jar = () => { let c = ''; return { get cookie() { return c; }, take(r) { if (r.cookie) c = r.cookie.split(';')[0]; return r; } }; };
 const call = (j, method, body = null, query = {}, client = 'ip1') => handleAccount({ method, body, query, cookie: j.cookie, client }, ctx).then((r) => j.take(r));
@@ -133,6 +135,11 @@ assert.equal(r.json.access_token, 'tok', 'browser still gets tokens for publishi
 assert.equal(r.json.account.handle, 'alice');
 assert.equal(r.json.account.anon, false);
 assert.equal(r.json.account.avatar, 'https://i1.sndcdn.com/avatars-1-large.jpg');
+const dana = jar();
+const handlelessSignIn = await scCall(dana, 100, 'alice');
+assert.equal(handlelessSignIn.json.account.handle, null, 'SoundCloud sign-in succeeds even if the handle is taken');
+assert.equal(handlelessSignIn.json.account.anon, false);
+const handleless = (await call(dana, 'GET')).json;
 // 2) a new device makes anonymous saves, then signs in to the same SoundCloud user: it merges into alice
 const phone = jar();
 await call(phone, 'POST', { action: 'device' }, {}, 'ip-phone');
@@ -157,6 +164,49 @@ const carol = jar();
 r = await scCall(carol, 99, 'Carol-Beats');
 assert.equal(r.json.account.handle, 'carol-beats');
 globalThis.fetch = realFetch;
+
+const checkHandlelessPanel = (listenerAccount) => withChrome(async (run) => {
+  const readPanel = await run(`(async () => {
+    let account = ${JSON.stringify(handleless.account)};
+    window.fetch = async (url, options) => {
+      if (url === '/api/sc-config') return Response.json({ enabled: true });
+      if (options?.body) {
+        if (JSON.parse(options.body).action !== 'signout') throw new Error('Unexpected account action');
+        account = null;
+      }
+      return Response.json({ enabled: true, account });
+    };
+    const { accountPanel, getAccount } = await import('/js/account.js');
+    const mount = () => accountPanel({ getProfile: () => ({}), toast: () => {} });
+    const waitFor = async (panel, selector) => {
+      for (let i = 0; i < 50; i++) {
+        const node = panel.querySelector(selector);
+        if (node) return node;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      throw new Error('Missing ' + selector);
+    };
+    const panel = mount();
+    const signout = await waitFor(panel, '.acct-out');
+    const signedIn = { text: panel.textContent, signIn: !!panel.querySelector('.acct-sc'), claim: !!panel.querySelector('.acct-go'), signOut: signout.textContent };
+    signout.click();
+    const signedOut = (await waitFor(panel, '.acct-sc')).textContent;
+    account = ${JSON.stringify(listenerAccount)};
+    await getAccount(true);
+    const populated = mount();
+    await waitFor(populated, '.acct-out');
+    return { signedIn, signedOut, populated: populated.querySelector('.acct-details').textContent,
+      populatedSignIn: !!populated.querySelector('.acct-sc') };
+  })()`);
+  assert.match(readPanel.signedIn.text, /YOUR ACCOUNT.*Profile.*DJ alice.*Email.*No email.*Preferences.*No listening preferences/);
+  assert.equal(readPanel.signedIn.signIn, false);
+  assert.equal(readPanel.signedIn.signOut, 'SIGN OUT');
+  assert.equal(readPanel.signedIn.claim, true, 'claiming a public link stays optional');
+  assert.equal(readPanel.signedOut, 'SIGN IN WITH SOUNDCLOUD');
+  assert.equal(readPanel.populated, 'ProfileSub SignalEmaillistener@example.comPreferencesDefault genre: ACID · Favorites: ACID, HYPNOTIC');
+  assert.equal(readPanel.populatedSignIn, false);
+  return true;
+});
 console.log('SoundCloud sign-in and migration passed');
 
 // ---------- listener credentials and preferences ----------
@@ -166,6 +216,12 @@ const request = (j, action, fields = {}, opts = {}) => {
   const { context = local, client = 'listener', method = 'POST', cookie = j.cookie, query = {} } = opts;
   return handleAccount({ method, body: { action, ...fields }, query, cookie, client, host, origin: `http://${host}` }, context)
     .then((response) => j.take(response));
+};
+const library = (j, account, draft, track) => request(j, null, draft, {
+  method: draft ? 'POST' : 'GET', query: { library: account.id, ...(track && { id: track }) },
+});
+const privateDraft = {
+  action: 'upsert', id: 'listener-draft', title: 'Listener draft', baseRevision: 0, revision: Date.now(), state: defaultState(),
 };
 const listener = jar(), tablet = jar();
 const email = 'listener@example.com', password = 'Some strong phrase 16';
@@ -190,8 +246,18 @@ assert.equal((await request(listener, 'preferences', { ...prefs, favoriteGenres:
 assert.equal((await request(listener, 'preferences', prefs)).status, 200);
 const login = await signIn(tablet);
 assert.equal(login.json.account.id, id);
+assert.equal(login.json.account.handle, null);
+assert.equal((await library(tablet, login.json.account, privateDraft)).status, 200);
+assert.equal((await library(listener, login.json.account)).json.items[0].id, privateDraft.id);
+assert.equal((await library(listener, login.json.account, null, privateDraft.id)).json.state.bpm, privateDraft.state.bpm);
 assert.deepEqual(login.json.account.listener, { ...prefs, favoriteGenres: ['acid', 'hypnotic'] });
 assert(!JSON.stringify(login.json).includes(password));
+const { account: unclaimedListener } = (await request(tablet, null, {}, { method: 'GET' })).json;
+assert.equal(unclaimedListener.handle, null);
+assert.equal(unclaimedListener.email, email);
+assert.deepEqual(unclaimedListener.listener, login.json.account.listener);
+const panelChecked = await checkHandlelessPanel(unclaimedListener);
+console.log(panelChecked ? 'Handleless account panel passed: API email and preferences, optional claim and sign-out' : 'Handleless account panel skipped, Chrome not installed');
 const publicHandle = await request(listener, 'claim', { handle: 'sub-signal' });
 assert.equal(publicHandle.status, 200);
 const publicProfile = (await request(jar(), null, {}, { method: 'GET', query: { handle: 'sub-signal' } })).json.artist;
@@ -283,6 +349,12 @@ const separate = (await request(unlinked, null, {}, { method: 'GET' })).json.acc
 assert.notEqual(separate.id, id, 'a matching email claim never automatically links accounts');
 assert.deepEqual(separate.providers, ['google']);
 assert.equal(separate.email, undefined);
+assert.equal(separate.handle, null);
+assert.equal((await library(unlinked, login.json.account)).status, 409);
+assert.deepEqual((await library(unlinked, separate)).json.items, []);
+const googleDraft = { ...privateDraft, title: 'Google-only draft', state: { ...privateDraft.state, bpm: 146 } };
+assert.equal((await library(unlinked, separate, googleDraft)).status, 200);
+assert.equal((await library(unlinked, separate, null, googleDraft.id)).json.state.bpm, 146);
 subject = 'google-123';
 const linked = await googleFlow(listener, true);
 assert.equal(linked.result.redirect, '/?account=google_ok');
@@ -292,6 +364,9 @@ assert.equal((await googleFlow(googleDevice, false)).result.redirect, '/?account
 const googleAccount = (await request(googleDevice, null, {}, { method: 'GET' })).json.account;
 assert.equal(googleAccount.id, id, 'Google and email sign in to the same explicitly linked account');
 assert.deepEqual(googleAccount.providers, ['email', 'google']);
+assert.equal((await library(googleDevice, googleAccount)).json.items[0].title, privateDraft.title);
+assert.equal((await library(googleDevice, googleAccount, null, privateDraft.id)).json.state.bpm, privateDraft.state.bpm);
+console.log('Listener Library passed: email login, Google-only login, account isolation and linked sessions');
 assert.equal((await googleFlow(jar(), false, { returnTo: '/pricing' })).result.redirect, '/pricing?account=google_ok');
 assert.equal((await googleFlow(jar(), false, { returnTo: 'https://outside.example' })).result.redirect, '/?account=google_ok');
 const other = jar();
