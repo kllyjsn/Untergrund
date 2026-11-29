@@ -64,6 +64,7 @@ addEventListener('pointerup', (e) => { if (e.pointerType !== 'mouse' || !e.butto
 addEventListener('blur', () => { for (const k of [...heldPads.keys()]) ui.perf?.[k]?.up(); });
 let playing = false, abs = 0, nextTime = 0, lastPlayedPat = null;
 let lastPlayedPos = null;
+let selectedGridSection = null;
 let transportOrigin = 0, roomJoinTimer = 0, clockOffset = null;
 let roomAudioClock = null;
 let roomLifecycleAt = -Infinity;
@@ -1451,13 +1452,17 @@ function artistTick(step) {
   engine.setMaster('dj', filter);
 }
 
-function selectPattern(i) {
+function selectPattern(i, pos = null) {
+  const pattern = state.patterns[i];
+  const scoped = pattern.at?.some((t) => t.grid);
+  selectedGridSection = pos != null && scoped ? { pattern, chain: state.chain, entries: state.chainEntries, pos } : null;
   if (playing && !state.chainOn) {
     seq.queued = i === seq.cur ? null : i;
     if (seq.queued === null) { state.current = i; build(); }
     renderPatterns();
     return;
   }
+  if (pos != null && !scoped && state.current === i) return;
   state.current = i;
   build(); persist();
 }
@@ -1733,6 +1738,7 @@ function setSong(on) {
   document.querySelector('.chain-toggle')?.classList.toggle('on', on);
   if (seq) seq.chainPos = Math.ceil(abs / 16);
   timeline.refresh();
+  if (pat().at?.some((t) => t.grid)) renderAllRows();
   persist();
 }
 const timeline = songTimeline({
@@ -2621,7 +2627,12 @@ function stepKeys(e) {
   setStepFocus(ids[r], c);
 }
 
-const gridPosition = () => playing && state.chainOn && lastPlayedPat === state.current ? lastPlayedPos : null;
+function gridPosition() {
+  if (!state.chainOn) return null;
+  if (playing) return lastPlayedPat === state.current ? lastPlayedPos : null;
+  const section = selectedGridSection;
+  return section?.pattern === pat() && section.chain === state.chain && section.entries === state.chainEntries ? section.pos : null;
+}
 
 function stepTarget(id, i, e) {
   const cur = gridSteps(pat(), id, state.chainOn, gridPosition())[i];

@@ -1,11 +1,40 @@
 import assert from 'node:assert/strict';
-import { STYLES, songChain, sanitize, defaultState, applySongPlan } from '../js/state.js';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { STYLES, songChain, sanitize, defaultState, applySongPlan, freshSong } from '../js/state.js';
+import { gridSteps, editGridStep, patternAt } from '../js/scope.js';
 import { encodeSong, decodeSong } from '../js/share-code.js';
 import {
   toSections, toChain, toChainEntries, totalBars, starts, locate, sectionNames, cleanLabels, move, resize, duplicate, remove,
   setPattern, append, dropIndex, loopSkip, MAX_BARS,
 } from '../js/timeline.js';
 import { cleanChainEntries, identifyChainEntries, editChainEntries, setChain } from '../js/chain.js';
+
+{
+  const state = freshSong('neosoul', 960733779), sections = () => toSections(state.chain);
+  const main = readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
+  const ui = readFileSync(new URL('../js/timeline-ui.js', import.meta.url), 'utf8');
+  const declarations = ['selectPattern', 'gridPosition'].map(name => main.match(new RegExp(`function ${name}\\([\\s\\S]*?\\n}`))[0]);
+  declarations.push(ui.match(/function tap\(i\) \{[\s\S]*?\n  }/)[0]);
+  const o = { playing: () => false, current: () => state.current };
+  const ctx = { state, o, sections, starts, sel: 0, playing: false, render() {}, build() {}, persist() {},
+    selectedGridSection: null, pat: () => state.patterns[state.current] };
+  runInNewContext(declarations.join('\n'), ctx);
+  o.select = ctx.selectPattern;
+  const pickup = sections().findIndex(s => s.p === 3), later = sections().findIndex((s, i) => i > pickup && s.p === 3);
+  ctx.tap(pickup);
+  const p = ctx.pat(), step = 14;
+  assert.equal(ctx.gridPosition(), starts(sections())[pickup]);
+  const original = gridSteps(p, 'snare', true, ctx.gridPosition())[step];
+  ctx.tap(later);
+  assert.equal(ctx.gridPosition(), starts(sections())[later], 'the stopped grid follows the selected block even if its letter is unchanged');
+  assert.notEqual(gridSteps(p, 'snare', true, ctx.gridPosition())[step], original);
+  editGridStep(p, 'snare', step, 0, ctx.gridPosition());
+  assert.equal(gridSteps(p, 'snare', true, ctx.gridPosition())[step], 0);
+  assert.equal(patternAt(p, starts(sections())[pickup]).steps.snare[step], original);
+  ctx.selectPattern(3);
+  assert.equal(ctx.gridPosition(), null);
+}
 
 {
   const entries = [{ p: 6, sec: 0, id: 0 }, { p: 6, sec: 0, id: 1 }, { p: 6, sec: 1, id: 2 }, { p: 6, sec: 1, id: 3 }];

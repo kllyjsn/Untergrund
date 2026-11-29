@@ -80,7 +80,7 @@ export function songTimeline(o) {
       if (loopAt != null) loopAt = i;
       if (!o.state().chainOn) o.setSong(true);
       o.jump(starts(s)[i]);
-    } else if (o.current() !== s[i].p) o.select(s[i].p);
+    } else o.select(s[i].p, starts(s)[i]);
     render();
   }
 
