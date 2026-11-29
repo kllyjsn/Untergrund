@@ -52,7 +52,7 @@ async function renderQueued(style, seed, legacy) {
 }
 // A band-to-club adoption also queues a JS reverb-buffer swap. Rolling back
 // before that timer fires must retain the audible room and its channel EQ.
-async function renderStripRollback(reverse) {
+async function renderStripRollback(reverse, fired) {
   const { Engine } = await import('/js/engine.js');
   const { defaultState, generate, applyOverrides, arrangement } = await import('/js/state.js');
   const make = (style) => {
@@ -76,15 +76,20 @@ async function renderStripRollback(reverse) {
     engine.state = incoming; engine.playingPattern = incoming.patterns[0]; engine.at = boundary;
     engine.applyAll(); engine.at = 0;
     const incomingMode = engine.stripMode;
+    if (fired) for (const timer of timers.values()) { timer.fired = true; timer.fn(); }
+    const installedIncoming = engine.roomConv.buffer !== room && engine.bandConv.buffer !== band;
     engine.state = old; engine.playingPattern = old.patterns[0];
     engine.applyAll({ cancelScheduled: true });
     globalThis.setTimeout = originalSet; globalThis.clearTimeout = originalClear;
     // Drain the controlled JS timers, including any rejected swap left alive.
     // The offline render above independently checks future AudioParam events.
-    for (const timer of timers.values()) if (!timer.cancelled) timer.fn();
+    for (const timer of timers.values()) if (!timer.cancelled && !timer.fired) timer.fn();
+    const samePcm = (a, b) => a.length === b.length && a.numberOfChannels === b.numberOfChannels
+      && Array.from({ length: a.numberOfChannels }, (_, ch) => ch).every(ch => a.getChannelData(ch).every((v, i) => v === b.getChannelData(ch)[i]));
     return { oldMode, incomingMode, mode: engine.stripMode, queued: timers.size,
       cancelled: [...timers.values()].filter(t => t.cancelled).length,
       sameRoom: engine.roomConv.buffer === room, sameBand: engine.bandConv.buffer === band,
+      installedIncoming, restoredRoom: samePcm(engine.roomConv.buffer, room), restoredBand: samePcm(engine.bandConv.buffer, band),
       oldGain, gain: gain.value };
   } finally {
     globalThis.setTimeout = originalSet; globalThis.clearTimeout = originalClear;
@@ -106,12 +111,14 @@ const pcm = await withChrome(async (run) => {
     assert(paused.peakDb < legacy.peakDb - 35, style + ': no post-Pause kick attack');
     results.push({ style, legacyDb: legacy.peakDb, pausedDb: paused.peakDb });
   }
-  for (const reverse of [false, true]) {
-    const r = await run(`(${renderStripRollback.toString()})(${reverse})`);
+  for (const reverse of [false, true]) for (const fired of [false, true]) {
+    const r = await run(`(${renderStripRollback.toString()})(${reverse},${fired})`);
     assert.notEqual(!!r.oldMode, !!r.incomingMode, 'the fixture crosses band/club strip modes');
     assert.equal(r.queued, 1, 'handoff queues the reverb swap');
-    assert.equal(r.cancelled, 1, 'rollback cancels the rejected reverb timer');
-    assert(r.sameRoom && r.sameBand, 'the audible impulse responses and tails are retained');
+    assert.equal(r.cancelled, fired ? 0 : 1, 'rollback cancels the rejected reverb timer if it has not fired');
+    assert.equal(r.installedIncoming, fired, 'the second case has actually installed the incoming reverb before rollback');
+    if (!fired) assert(r.sameRoom && r.sameBand, 'the audible impulse responses and tails are retained');
+    assert(r.restoredRoom && r.restoredBand, 'rollback restores the outgoing IR PCM even after the rejected swap fires');
     assert.equal(r.mode, r.oldMode);
     assert(Math.abs(r.gain - r.oldGain) < 1e-6, 'rollback restores the audible strip EQ: ' + JSON.stringify(r));
   }
