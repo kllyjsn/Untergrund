@@ -50,12 +50,17 @@ export function setTake(base, pos, eff, { grid = false } = {}) {
   if (!base.at.length) delete base.at;
 }
 
-export function gridSteps(pat, id, chainOn) {
-  return (chainOn && pat.at?.find((t) => t.grid && t.steps?.[id])?.steps[id]) || pat.steps[id];
+const gridTakeAt = (pat, pos) => pat.at?.findLast((t) => t.b[0] <= pos && pos <= t.b[1]);
+
+export function gridSteps(pat, id, chainOn, pos) {
+  if (!chainOn) return pat.steps[id];
+  const take = pos == null ? pat.at?.find((t) => t.grid && t.steps?.[id]) : gridTakeAt(pat, pos);
+  return (take?.grid && take.steps?.[id]) || pat.steps[id];
 }
 
-export function editGridStep(pat, id, i, target) {
-  const rows = [pat.steps[id], ...(pat.at || []).filter((t) => t.grid && t.steps?.[id]).map((t) => t.steps[id])];
+export function editGridStep(pat, id, i, target, pos) {
+  const takes = pos == null || gridTakeAt(pat, pos)?.grid ? pat.at || [] : [];
+  const rows = [pat.steps[id], ...takes.filter((t) => t.grid && t.steps?.[id]).map((t) => t.steps[id])];
   for (const row of rows) {
     if (id !== 'acid') row[i] = target;
     else {
