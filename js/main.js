@@ -3210,6 +3210,24 @@ window.__untergrund = { get state() { return state; }, get engine() { return eng
 document.addEventListener('click', (e) => {
   for (const m of document.querySelectorAll('details.menu[open]')) if (!m.contains(e.target)) m.open = false;
 });
+// Native Tab scrolling can leave a focused control beneath fixed phone chrome.
+document.addEventListener('focusin', ({ target }) => {
+  if (!(target instanceof HTMLElement) || !matchMedia('(max-width: 760px)').matches) return;
+  // Let the browser's own focus scrolling finish before correcting occlusion.
+  requestAnimationFrame(() => {
+    if (document.activeElement !== target || !target.matches(':focus-visible')) return;
+    const nav = document.querySelector('.tabbar');
+    const player = document.querySelector('.miniplayer:not([hidden])');
+    if (!nav?.getClientRects().length || nav.contains(target) || player?.contains(target) || target.closest('[role="dialog"]')) return;
+    const rect = target.getBoundingClientRect();
+    const sections = document.querySelector('.studio-tabs')?.getBoundingClientRect();
+    const top = sections?.height && sections.top <= 0 ? sections.bottom + 8 : 8;
+    const playerBox = player?.getBoundingClientRect();
+    const bottom = Math.min(nav.getBoundingClientRect().top, playerBox?.height ? playerBox.top : Infinity) - 8;
+    const shift = rect.bottom > bottom ? rect.bottom - bottom : rect.top < top ? rect.top - top : 0;
+    if (shift) window.scrollBy({ top: shift, behavior: 'instant' });
+  });
+}, true);
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
   for (const m of document.querySelectorAll('details.menu[open]')) { m.open = false; if (m.contains(document.activeElement)) m.querySelector('summary')?.focus(); }

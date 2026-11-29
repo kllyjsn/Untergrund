@@ -11,6 +11,13 @@ p.acct-dim { margin: 0; }
 .acct-prefix { padding-left: 14px; color: var(--dim); font: 500 14px var(--mono); white-space: nowrap; }
 .acct-input.inp { flex: 1; min-width: 60px; border: 0; background: transparent; height: 44px; padding: 0 6px 0 1px; color: #fff; font: 600 14px var(--mono); outline: none; }
 .acct-go.btn { height: 44px; border-radius: 0; padding: 0 20px; }
+@media (max-width: 319px) {
+  .acct-panel { padding: 12px; }
+  .acct-claim { display: grid; grid-template-columns: minmax(0,1fr); }
+  .acct-prefix { padding: 8px 12px 0; white-space: normal; overflow-wrap: anywhere; }
+  .acct-input.inp { width: 100%; min-width: 0; padding-inline: 12px; }
+  .acct-go.btn { grid-column: 1 / -1; padding-inline: 8px; }
+}
 .acct-hint { margin-top: 8px; color: var(--dim); font: 500 12px var(--sans); min-height: 16px; }
 .acct-hint.ok { color: var(--green); }
 .acct-hint.bad { color: #ff7a7a; }
