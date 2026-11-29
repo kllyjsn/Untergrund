@@ -71,6 +71,7 @@ export async function render(s, fromBar, toBar, { sampleRate = 48000, tail = 8, 
   const len = Math.ceil((START + span * sd + tail) * sampleRate), ctx = new OfflineAudioContext(channels, len, sampleRate);
   onContext?.(ctx);
   const engine = new Engine(ctx, snap, { realtime: false });
+  await engine.outputReady;
   onEngine?.(engine);
   const seq = new Sequencer(engine, snap), chain = snap.chainOn ? parseChain(snap.chain) : [];
   if (fromBar && chain.length > 1) { seq.chainPos = fromBar; seq.cur = chain[(fromBar - 1) % chain.length]; }

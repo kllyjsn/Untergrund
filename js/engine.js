@@ -14,7 +14,8 @@ import { bossaGrip, bossaLine, bossaPocket, bossaRhythm, BOSSA_KICK, BOSSA_HAT, 
 import { leadPreset, dbGain, STAB_TRIM_DB, HOOK_TRIM_DB, HOOK_LOW_DB, STAB_SHELF_HZ, TECHNO_HOOK_SPACE } from './lead.js';
 import { lowEnd } from './lowend.js';
 import { HIPHOP, stringStopSections } from './hiphop.js';
-import { midiHz, makeNoise, makeIR, driveCurve, clipCurve, satCurve, SAT_HEADROOM } from './dsp.js';
+import { midiHz, makeNoise, makeIR, driveCurve, clipCurve, satCurve, SAT_HEADROOM, peakGuardCurve } from './dsp.js';
+import { finalPeakLookaheadFrames, loadFinalPeakLimiter } from './peak-limiter.js';
 import { biquad, filter as filterVocal, processedStem } from './vocal-chain.js';
 import { makeupGain } from './loudness.js';
 import { harmRoot, chordIv, stabNotes, hookSnap, voiceLead } from './harmony.js';
@@ -191,6 +192,7 @@ const SAMPLE_FADE = 1;
 const WAKE_FLUSH = 0.024;
 const WAKE_FADE = 0.002;
 const ANALOG_BASS_GAIN = 4.4;
+const UKG_ORGAN_SHELVES = Array.from({ length: 4 }, () => [1600, -6]);
 const ANALOG_TONE = { ukg: { close: 2.2, open: 3, env: 8 }, gfunk: { close: 0.4, open: 0.7, env: 1, hp: 35, hpStages: 4, hpQ: -3.01, lp: 1000, gain: { 1: 3.35, 7: 3.4 }, organGain: 1.27, release: 0.03, organRelease: 0.018 } };
 // Chord voices that sustain fill a breakdown on their own, so a smooth style only lifts the ones that decay.
 const HELD_CHORDS = new Set(['pad', 'organ', 'strings', 'cello']);
@@ -229,7 +231,7 @@ const ANALOG_LOOPS = new WeakMap();
 const ANALOG_LEVEL = {
   hypnotic: { 2: 0.695 }, ambient: { 2: 0.661 }, peak: { 2: 0.625, 4: 0.82 },
   hardtechno: { 2: 0.485 }, trance: { 2: 0.51, 4: 0.662 }, industrial: { 4: 0.823 },
-  electro: { 4: 0.892 }, electrohiphop: { 4: 0.957 },
+  electro: { 4: 0.892 }, electrohiphop: { 4: 0.88 },
 };
 const DUB_PAD_LEVEL = { 0: 1.55, 2: 1.28, 3: 1.96, 5: 1.26 };
 function analogLoop(ctx, buf) {
@@ -702,7 +704,7 @@ export class Engine {
   get minimal() { return (jazzStyle(this.state, this.playingPattern) ?? this.playbackStyle) === 'minimal'; }
   get playbackSeed() { return this.replaySeed ?? this.state.artist?.seed; }
   get hardTechno() { return this.state.artist?.style === 'hardtechno'; }
-  constructor(ctx, state, { realtime = true, vocal = null, trackQueuedNotes = false, destination = null } = {}) {
+  constructor(ctx, state, { realtime = true, vocal = null, trackQueuedNotes = false, destination = null, fixedPeakLatency = false } = {}) {
     this.ctx = ctx;
     this.state = state;
     this.realtime = realtime;
@@ -714,7 +716,7 @@ export class Engine {
     this.gatedBasses = new Map();
     this.continuousSources = [];
     this.noise = makeNoise(ctx, 2);
-    this.buildMaster(destination);
+    this.buildMaster(destination, fixedPeakLatency);
     this.buildFx();
     this.buildChannels();
     if (state.artist?.style === 'dub') this.dubPadOut();
@@ -723,6 +725,13 @@ export class Engine {
   }
 
   get stepDur() { return (60 / this.state.bpm / 4) * (this.stepScale || 1); }
+  alignsFinalPeakFor(state) {
+    return state.artist?.style !== 'hardtechno' && (jazzStyle(state) === 'jazzfunk' ||
+      !!state.patterns?.some(p => p.jazz?.style === 'jazzfunk'));
+  }
+  get alignsFinalPeak() { return this.alignsFinalPeakFor(this.state); }
+  get finalPeakLatency() { return this.finalPeakLimiter && this.alignsFinalPeak ? this.peakLookahead : 0; }
+  get syncLatency() { return (this.ctx.outputLatency || 0) + (this.ctx.baseLatency || 0) + this.finalPeakLatency; }
   get vocalStepDur() { return 60 / this.state.bpm / 4; }
   get vocalRubato() { return this.variableScoreTempo || this.stepDur !== this.vocalStepDur; }
 
@@ -737,7 +746,7 @@ export class Engine {
     return c;
   }
 
-  buildMaster(destination) {
+  buildMaster(destination, fixedPeakLatency) {
     const c = this.ctx;
     this.mix = this.gain(1);
     this.duck = this.gain(1);
@@ -766,7 +775,36 @@ export class Engine {
     this.limTrim = this.gain(LIM_TRIM / CLIP_HEADROOM);
     this.secPreGain = this.gain(1);
     this.clip = c.createWaveShaper(); this.clip.curve = clipCurve(CLIP_HEADROOM); this.clip.oversample = '4x';
-    this.out = this.gain(OUT_TRIM);
+    this.outputGain = this.gain(OUT_TRIM);
+    this.out = this.gain();
+    this.peakDry = this.gain();
+    this.peakWet = this.gain(0);
+    this.peakGuardIn = this.gain(0.5);
+    const peakGuard = c.createWaveShaper(); peakGuard.curve = peakGuardCurve(); peakGuard.oversample = '4x';
+    this.outputGain.connect(this.peakDry).connect(this.out);
+    this.outputGain.connect(this.peakGuardIn).connect(peakGuard).connect(this.peakWet).connect(this.out);
+    const enable = c.audioWorklet && c.createConstantSource ? c.createConstantSource() : null;
+    if (enable) {
+      enable.offset.value = 0;
+      this.startContinuous(enable);
+      this.peakEnable = enable.offset;
+      this.peakLookahead = finalPeakLookaheadFrames(c.sampleRate) / c.sampleRate;
+      const attach = node => {
+        if (!node) return;
+        if (this.roomTailEnded) {
+          node.port.postMessage('retire');
+          return;
+        }
+        this.finalPeakLimiter = node;
+        enable.connect(node.parameters.get('enable'));
+        this.outputGain.disconnect(this.peakDry);
+        this.outputGain.disconnect(this.peakGuardIn);
+        this.outputGain.connect(node).connect(this.out);
+      };
+      const node = loadFinalPeakLimiter(c, fixedPeakLatency);
+      if (node?.then) this.outputReady = node.then(attach);
+      else { attach(node); this.outputReady = Promise.resolve(); }
+    }
     // Euphoric sections lift into the clipper; other genres keep their post-clipper contrast.
     this.secGain = this.gain(1);
     // While the neural singer sings, the band dips under it (bandDuck) so the sung mix stays on the loudness target.
@@ -781,8 +819,8 @@ export class Engine {
       .connect(this.warm).connect(this.master).connect(this.limIn).connect(this.limiter).connect(this.limTrim).connect(this.secPreGain).connect(this.clip).connect(this.secGain).connect(this.singTrim).connect(this.festivalGate);
     if (this.queuedNotes) {
       this.wakeGain = this.gain();
-      this.festivalGate.connect(this.wakeGain).connect(this.out);
-    } else this.festivalGate.connect(this.out);
+      this.festivalGate.connect(this.wakeGain).connect(this.outputGain);
+    } else this.festivalGate.connect(this.outputGain);
     if (destination) {
       this.tailGain = this.gain();
       this.out.connect(this.tailGain).connect(destination);
@@ -1101,9 +1139,15 @@ export class Engine {
     const trim = this.minimal ? 0.32 : this.playbackStyle === 'trap' ? TRAP_OUTPUT_DB[voice] ?? 0 : jazzStyle(this.state, this.playingPattern) === 'bossa' ? voice === 7 ? mix.pianoOutput : voice === 8 ? mix.guitarOutput : mix.output : mix?.output ?? STYLE_OUTPUT_DB[this.playbackStyle] ?? 0;
     this.rhodesOutput = jazzStyle(this.state, this.playingPattern) === 'jazzfunk' && !this.state.params.stab.rhodesFM && !!this.rec('rhodes', false);
     const level = this.hardTechno ? 0.89 : OUT_TRIM * dbGain(trim + (this.rhodesOutput ? 0.5 : 0));
-    if (Number.isFinite(time)) this.out.gain.setValueAtTime(level, time);
-    else this.setTo(this.out.gain, level, immediate);
-    const clipTrim = this.playbackStyle === 'neosoul' ? dbGain(-2.5) : jazzStyle(this.state, this.playingPattern) === 'jazzfunk' ? dbGain(-1.5) : 1;
+    const funk = jazzStyle(this.state, this.playingPattern) === 'jazzfunk';
+    const peakLimit = funk && !this.hardTechno && this.playbackStyle !== 'trap' ? 1 : 0;
+    const stage = this.finalPeakLimiter ? [] : [[this.peakDry.gain, 1 - peakLimit], [this.peakWet.gain, peakLimit]];
+    if (this.peakEnable) stage.push([this.peakEnable, peakLimit || (this.alignsFinalPeak ? 0.5 : 0)]);
+    for (const [param, value] of [[this.outputGain.gain, level], ...stage]) {
+      if (Number.isFinite(time)) param.setValueAtTime(value, time);
+      else this.setTo(param, value, immediate);
+    }
+    const clipTrim = this.playbackStyle === 'neosoul' ? dbGain(-2.5) : funk ? dbGain(-1.5) : 1;
     const clipLevel = clipTrim * (this.hardTechno ? 1 : LIM_TRIM) / CLIP_HEADROOM;
     if (Number.isFinite(time)) this.limTrim.gain.setValueAtTime(clipLevel, time);
     else this.setTo(this.limTrim.gain, clipLevel, immediate);
@@ -1258,7 +1302,7 @@ export class Engine {
   // ---------- helpers ----------
   audibleTime(now) {
     const t = this.ctx.getOutputTimestamp?.()?.contextTime;
-    return t > 0 && t <= now ? t : now - ((this.ctx.baseLatency || 0) + (this.ctx.outputLatency || 0));
+    return t > 0 && t <= now ? t - this.finalPeakLatency : now - this.syncLatency;
   }
 
   startSource(src, t, ...args) {
@@ -1295,6 +1339,14 @@ export class Engine {
     endSignal.offset.value = 0;
     endSignal.connect(this.tailGain);
     endSignal.onended = () => {
+      this.roomTailEnded = true;
+      const limiter = this.finalPeakLimiter;
+      if (limiter) {
+        this.outputGain.disconnect(limiter);
+        limiter.disconnect();
+        limiter.port.postMessage('retire');
+        this.finalPeakLimiter = null;
+      }
       this.tailGain.disconnect();
       this.out.disconnect();
     };
@@ -3109,7 +3161,12 @@ export class Engine {
     const atk = pad ? 0.04 + p.env * 0.9 : 0.025;
     const hold = pad ? Math.max(this.stepDur * 4, p.decay * 1.2) : Math.max(0.08, p.decay * 0.8);
     const end = pad ? atk + hold + p.decay * 2 + 0.2 : hold + 0.4;
-    const amp = this.gain(0), level = ANALOG_LEVEL[this.playbackStyle][voice];
+    const amp = this.gain(0);
+    let level = ANALOG_LEVEL[this.playbackStyle][voice];
+    if (!pad && this.playbackStyle === 'electrohiphop') {
+      const register = root + iv.reduce((sum, n) => sum + n, 0) / iv.length;
+      level *= dbGain((60 - register) / 6);
+    }
     amp.gain.setValueAtTime(0, t);
     amp.gain.linearRampToValueAtTime(v * level / Math.sqrt(iv.length), t + atk);
     if (pad) amp.gain.setTargetAtTime(0, t + atk + hold, Math.max(0.1, p.decay * 0.6));
@@ -3118,8 +3175,15 @@ export class Engine {
       amp.gain.setTargetAtTime(0, t + hold, 0.06);
     }
     amp.gain.setValueAtTime(0, t + end);
-    const hp = this.filter('highpass', hard ? 300 : 150, 0.5);
-    amp.connect(hp).connect(pad ? out : this.analogBrassOut(out));
+    const body = !pad && (this.playbackStyle === 'peak' || this.playbackStyle === 'industrial');
+    const hp = this.filter('highpass', hard ? 300 : body ? 70 : 150, 0.5);
+    let tail = hp;
+    if (body) {
+      tail = hp.connect(this.filter('lowshelf', 125, 0.7));
+      tail.gain.value = this.playbackStyle === 'peak' ? 1 : 2.5;
+    }
+    amp.connect(hp);
+    tail.connect(pad ? out : this.analogBrassOut(out));
     const pans = this.sidePans([-0.6, 0, 0.6], amp);
     const sides = pad ? [-1, 0, 1] : [-1, 1], spread = pad ? (4 + p.detune) * (hard ? 3 : 1) : p.detune * 0.5;
     iv.forEach((n, k) => {
@@ -3456,6 +3520,9 @@ export class Engine {
   // notes are darker, the way hammers and plectrums behave. Released through a damper, not a gate.
   recordedNote(set, t, level, m, dur, out, tone = 0, kind = null, vel = 1, finger = false, fx = {}) {
     if (this.playbackStyle === 'rnb' && kind === 'jazz') level *= dbGain(-10);
+    const hook = this.playingPattern?.hook;
+    const ukgHook = kind === 'org' && this.playbackStyle === 'ukg' && this.playingPattern?.hm && (hook?.v === 'vocal' || (hook?.v === 'chop' && !getChops()))
+      && (hook.s?.some(Boolean) || hook.m?.n?.length) && !hasUserSample();
     const R = BAND_PLAY[kind], F = finger && R?.finger;
     if (R) { while (m > R.hi + 0.5) m -= 12; while (m < R.lo - 0.5) m += 12; }
     if (out === this.ch.stab.input) out = this.ch.stab.band;
@@ -3475,7 +3542,7 @@ export class Engine {
     }
     return this.playBuf(buf, t, level * touch, out, Math.pow(2, (m - c) / 12), dur, {
       hp: kind === 'org' && this.playbackStyle === 'gfunk' ? 110 : 0, hpQ: -3.01,
-      shelves: [[3000, tone]], peaks: [...(R?.peak ? [R.peak] : []), ...(kind === 'org' && this.playbackStyle === 'gfunk' ? [[2200, 1.2, -3], [3300, 0.8, -6]] : []), ...(kind === 'str' ? HIPHOP[this.state.artist?.style]?.strEq ?? [] : []), ...(jazzStyle(this.state, this.playingPattern) === 'bossa' && (kind === 'jazz' || kind === 'nylon') ? jazzNotches(kind, c, Math.pow(2, (m - c) / 12)) : [])], stop: kind === 'str' ? HIPHOP[this.state.artist?.style]?.strStop : null, lp: R ? R.lp * (F ? F[1] : 1) * (0.4 + 0.6 * hv) : 0, ...(kind === 'upright' ? { lpStages: 2, lpQ: -6.0206 } : {}), lpFrom: F ? F[0] : R?.soft ?? 0, fade: R?.fade ?? 0, release: R ? R.rel : 0.05, vib: R?.vib || 0,
+      shelves: [[3000, tone], ...(ukgHook ? UKG_ORGAN_SHELVES : [])], peaks: [...(R?.peak ? [R.peak] : []), ...(kind === 'org' && this.playbackStyle === 'gfunk' ? [[2200, 1.2, -3], [3300, 0.8, -6]] : []), ...(kind === 'str' ? HIPHOP[this.state.artist?.style]?.strEq ?? [] : []), ...(jazzStyle(this.state, this.playingPattern) === 'bossa' && (kind === 'jazz' || kind === 'nylon') ? jazzNotches(kind, c, Math.pow(2, (m - c) / 12)) : [])], stop: kind === 'str' ? HIPHOP[this.state.artist?.style]?.strStop : null, lp: R ? R.lp * (F ? F[1] : 1) * (0.4 + 0.6 * hv) : 0, ...(kind === 'upright' ? { lpStages: 2, lpQ: -6.0206 } : {}), lpFrom: F ? F[0] : R?.soft ?? 0, fade: R?.fade ?? 0, release: R ? R.rel : 0.05, vib: R?.vib || 0,
       ...fx,
     });
   }
