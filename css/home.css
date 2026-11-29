@@ -49,7 +49,8 @@ body:not(.studio-open) .generate-actions:not(.np-actions) > .btn:hover { backgro
   .gen-wrap > .generate-primary { padding: 14px 16px; }
   .gen-wrap > .generate-primary span { font-size: 22px; }
   .gen-wrap > .generate-primary small { white-space: normal; overflow-wrap: anywhere; }
-  .gen-wrap > .hum-cta { position: static; transform: none; flex: 1 1 100%; width: 100%; max-width: 100%; min-height: 44px; padding: 0 12px; justify-content: center; gap: var(--space-2); }
+  .gen-wrap > .hum-cta { position: static; transform: none; flex: 1 1 100%; width: 100%; max-width: 100%; min-height: 44px; padding: 0 12px; justify-content: center; gap: var(--space-2); border: 1px solid var(--hair2); background: var(--equipment); color: var(--text); }
+  .gen-wrap > .hum-cta:hover, .gen-wrap > .hum-cta:focus-visible { border: 1px solid var(--signal); background: var(--raised); color: var(--text); }
   .gen-wrap > .hum-cta span { margin-left: 0; white-space: normal; opacity: 1; }
 }
 /* Quiet links at the foot of the home; never compete with GENERATE. */
