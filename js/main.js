@@ -2326,7 +2326,7 @@ function buildGenerateHome() {
   const hum = !made || STYLES[style].family === 'CLASSICAL' ? null : humButton(humApi);
   // Secondary like the length picker: first run keeps GENERATE the only choice.
   const feels = made && STYLES[style].family !== 'CLASSICAL' ? feelPicker() : null;
-  const left = showNp ? [dropCue && !playing ? dropPeek() : null, buildNowPlaying(primary, feels)] : [
+  const left = showNp ? [dropCue && !playing ? dropPeek() : null, ...buildNowPlaying(primary, feels)] : [
     h('div', { class: 'generate-copy' },
       h('h1', {}, 'Press Generate. Hear a finished track.'),
       h('p', {}, made ? 'Change it in words, refine it in Studio, or play it live in the Club.' : 'One tap writes, arranges and plays a whole song. Pick a sound first, or describe the song you want.'),

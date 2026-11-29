@@ -237,4 +237,50 @@ function fakeSession({ throwOn = [] } = {}) {
   assert.equal(plays, 1);
 }
 
+// The real home renderer must preserve the player/actions array through h()'s
+// single flatten. In particular an explicit Daily Drop cannot hide Resume/Stop.
+{
+  class DomNode {
+    children = []; style = {}; attrs = {};
+    constructor(tag, text = '') { this.tag = tag; this.text = text; }
+    append(...nodes) { this.children.push(...nodes); }
+    setAttribute(key, value) { this.attrs[key] = value; }
+    addEventListener() {}
+    contains(node) { return this === node || this.children.some((child) => child.contains(node)); }
+  }
+  const main = readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
+  const render = main.match(/function buildGenerateHome\(\) \{[\s\S]*?\n\}/)[0];
+  const h = readFileSync(new URL('../js/ui.js', import.meta.url), 'utf8').match(/export function h\([\s\S]*?\n\}/)[0].replace('export ', '');
+  for (const fixture of [
+    { playing: true, paused: null, title: 'Playing', cue: false, player: true, drop: false },
+    { playing: false, paused: { step: 16 }, title: 'Generated instead', cue: true, player: true, drop: true },
+    { playing: false, paused: null, title: 'Saved idle', cue: true, player: true, drop: true },
+    { playing: false, paused: null, title: '', cue: true, player: false, drop: true },
+    { playing: false, paused: null, title: '', cue: false, player: false, drop: false },
+  ]) {
+    const player = new DomNode('player'), stop = new DomNode('stop'), actions = new DomNode('next'), drop = new DomNode('drop');
+    player.append(stop);
+    const state = { artist: { title: fixture.title, style: 'hypnotic' } }, noop = () => {};
+    const scope = {
+      Node: DomNode, document: { createElement: (tag) => new DomNode(tag), createTextNode: (value) => new DomNode('text', String(value)) },
+      state, ui: {}, playing: fixture.playing, paused: fixture.paused, dropCue: fixture.cue, studioOpen: false,
+      STYLES: { hypnotic: { name: 'Hypnotic', family: 'TECHNO' } }, family: 'TECHNO', style: 'hypnotic',
+      favoriteGenres: [], selectFamily: noop, surprise: noop, styleCard: () => new DomNode('genre'),
+      tuning: null, handoff: null, pendingListening: null, generatedAt: 0, performance: { now: () => 1000 },
+      songLength: 'full', feelAsked: () => null, generateNow: noop,
+      audibleState: () => state, hasMade: () => !!fixture.title || fixture.playing, pat: () => ({}),
+      localStorage: { setItem: noop }, madeShown: true, unlockAt: 0,
+      humApi: {}, humButton: () => null, feelPicker: () => null, lengthPicker: () => null, toggleStudio: noop,
+      buildNowPlaying: () => [player, actions], dropPeek: () => drop,
+      cloudLibrary: { recent: () => [] }, followingRow: () => null, flagshipShelf: () => null,
+      hue: () => 0, playFlagship: noop, renderHome: noop, liveStrip: () => null, describeBox: () => null,
+    };
+    runInNewContext(h + '\n' + render + '\nglobalThis.home = buildGenerateHome();', scope);
+    assert.equal(scope.home.contains(player), fixture.player, `${fixture.title || 'first visit'}: player remains a DOM node`);
+    assert.equal(scope.home.contains(stop), fixture.player, 'Stop is not stringified or hidden by an explicit cue');
+    assert.equal(scope.home.contains(actions), fixture.player, 'Generate Next is not stringified');
+    assert.equal(scope.home.contains(drop), fixture.drop, 'the explicit Drop is available without replacing the player');
+  }
+}
+
 console.log('media-session ok');
