@@ -277,16 +277,16 @@ const feeds = (source, dest) => source === dest || dest.inputs.some((input) => f
 {
   const state = { ...defaultState(), ...generate('jazzfunk', 1) }, ctx = new FakeContext(2, 48000, 48000);
   const e = { state, ctx, playbackStyle: 'jazzfunk', playingPattern: state.pattern,
-    out: ctx.createGain(), limTrim: ctx.createGain(), rec: () => { throw new Error('master gain must not inspect recordings'); },
+    outputGain: ctx.createGain(), peakDry: ctx.createGain(), peakWet: ctx.createGain(), limTrim: ctx.createGain(), rec: () => { throw new Error('master gain must not inspect recordings'); },
     setTo: (param, value) => { param.value = value; } };
-  const expected = .78 * 10 ** (.35 / 20);
+  const expected = .78 * 10 ** (.5 / 20);
   for (const ready of [undefined, false, true]) for (const fm of [false, true]) {
     e.recLock = ready == null ? new Map() : new Map([['rhodes', ready]]);
     state.params.stab.rhodesFM = fm;
     Engine.prototype.applyOutputTrim.call(e, true);
-    assert(Math.abs(e.out.gain.value - expected) < 1e-12, 'Jazz-Funk makeup is identical for recorded, FM and unloaded routes');
+    assert(Math.abs(e.outputGain.gain.value - expected) < 1e-12, 'Jazz-Funk makeup is identical for recorded, FM and unloaded routes');
     Engine.prototype.applyOutputTrim.call(e, false, 2);
-    assert.deepEqual(e.out.gain.events.at(-1), { k: 's', t: 2, v: expected }, 'scheduled trims retain the route-independent gain');
+    assert.deepEqual(e.outputGain.gain.events.at(-1), { k: 's', t: 2, v: expected }, 'scheduled trims retain the route-independent gain');
   }
 }
 {

@@ -698,6 +698,16 @@ for (const [action, currentTime, playing, expected] of [
   close(initialNotes[0].time, 10.1);
   assert.equal(initial.transportOrigin, 10100, 'the first unqueued room estimate snaps its audio deadline, never the shared broadcast origin');
   {
+    const hits = [], finalPeakLatency = 152 / 48000;
+    const live = {...initial, abs:0, nextTime:10.06, roomAudioClock:null, uiQueue:[],
+      engine:{...initial.engine, finalPeakLatency},
+      seq:{...initial.seq, tick:(step, t) => { hits.push(t); return {}; }}};
+    runInNewContext(`${schedulerSource}\nschedule()`, live);
+    close(hits[0] + finalPeakLatency, 10.1);
+    assert.equal(live.transportOrigin, 10100, 'the limiter lead changes only the local audible deadline');
+    console.log('Room sync compensates the final peak lookahead without moving the shared downbeat');
+  }
+  {
     const notes = [], cold = {...initial, abs:0, nextTime:13, transportOrigin:13000,
       ctx:{currentTime:11.6}, Date:{now:() => 12100}, clockOffset:0,
       roomAudioClock:{at:12, contextTime:11.5, pending:{since:9, values:[.5, .5, .5]}},
@@ -953,6 +963,7 @@ function roomJoin(change = () => {}, options = {}) {
   assert.equal(sandbox.state.artist.seed, 7);
   assert.equal(sandbox.queuedRoomSwitch.roomState.artist.seed, 11);
   assert.equal(sandbox.queuedRoomSwitch.startsAt, startsAt);
+  const queued = sandbox.queuedRoomSwitch;
   const scheduled = [];
   Object.assign(sandbox, {
     stopTimeline() {},
@@ -965,6 +976,31 @@ function roomJoin(change = () => {}, options = {}) {
   assert.equal(scheduled[1].switchAt, 12, 'incoming downbeat uses the same audio boundary');
   assert.equal(scheduled[1].startsAt, startsAt, 'incoming grid uses the published origin');
   assert.equal(sandbox.state.artist.seed, 11);
+  scheduled.length = 0;
+  sandbox.queuedRoomSwitch = queued;
+  sandbox.installRoomSong = (next, at) => { scheduled.push(at); return at - 152 / 48000; };
+  runInNewContext(`${switchSource}\nswitchRoomSet(12)`, sandbox);
+  assert.equal(scheduled[0], 12, 'the audible switch is not advanced by the outgoing deck');
+  close(scheduled[1].switchAt + 152 / 48000, 12);
+}
+{
+  const lead = 152 / 48000, calls = [], trap = { style: 'trap' }, jazz = { style: 'jazzfunk' };
+  class Deck {
+    constructor(ctx, state, options) { this.state = state; assert.equal(options.fixedPeakLatency, true); }
+    get finalPeakLatency() { return this.state.style === 'jazzfunk' ? lead : 0; }
+    discardQueuedNotes(at) { calls.push(['discard', at]); }
+    fadeRoomTail(at) { calls.push(['tail', at]); }
+    handoffIn(at) { calls.push(['input', at]); }
+  }
+  const sandbox = { playbackStats: {end() {}}, trackingReplay: false, listens: {end() {}}, listenPos() {},
+    artistLive: false, jamQueue: [], seq: {}, autoMajor: false, state: trap, ctx: {currentTime: 9},
+    roomOutput: {}, vocalStem() {}, Engine: Deck, Sequencer: class {}, trap, jazz };
+  sandbox.engine = new Deck(sandbox.ctx, trap, {fixedPeakLatency: true});
+  const install = main.slice(main.indexOf('function installRoomSong('), main.indexOf('\n// Saved Club sets'));
+  runInNewContext(`${install}\ninstallRoomSong(jazz, 10, null, null, true); installRoomSong(trap, 11, null, null, true);`, sandbox);
+  assert.deepEqual(calls, [['discard', 10], ['tail', 10], ['input', 10 - lead],
+    ['discard', 11 - lead], ['tail', 11], ['input', 11]]);
+  console.log('Queued Room switches schedule each deck against its own latency and keep the audible downbeat');
 }
 {
   const startsAt = origin + 12000;
