@@ -42,13 +42,18 @@ const WIND_TONES = {
     tpt: { body: [[1800, 1.2, 3.83], [2050, 4, -15.02], [2300, 1.4, 2.18], [2800, 4, 5.13], [3600, 1.4, -4.13]], shelves: [[2600, -10.71], [5000, -15.58]] },
     airflute: { body: [[2050, 4, 1.35], [2300, 1.4, -.53], [2800, 4, 1.16], [3600, 1.4, 3.25]], shelves: [[2600, -1.39], [5000, -3.8]] },
   },
-  jazzfunk: { tpt: { body: [[2300, 1.4, -.4], [2800, 2, -2.17], [3600, 1.4, -.17], [1800, 1.2, 1.13], [2300, 1.4, .15], [3600, 1.4, .02]], shelves: [[2600, -16.28], [5000, -7.38]], fade: .004, offset: .02, attackGain: 1 } },
+  jazzfunk: { tpt: { body: [[2300, 1.4, -.4], [2800, 2, -2.17], [3600, 1.4, -.17], [1800, 1.2, 1.13], [2300, 1.4, .15], [3600, 1.4, .02]], shelves: [[2600, -16.28], [5000, -7.38]], fade: .006, offset: .02, attackGain: null } },
 };
 const JAZZFUNK_SUSTAIN_BODY = [[1000, .7, 2.28], [1800, 1, .39], [2800, 3, .13]];
+const JAZZFUNK_BODY = [[1750, 3, -2.199], [2050, 5, -9.269], [2225, 5, 28], [2450, 5, -11.999], [2800, 3, -1.807], [3600, 2, -.738]];
+const JAZZFUNK_SUSTAIN_PRESENCE = [[1000, .7, -2], [2050, 3, 5.429], [2250, 5, 12.737]];
+const JAZZFUNK_OFFSETS = { jts21: { 70: 0 }, jts32: { 70: .01 }, jtv1: { 74: .01 + .005 }, jtv2: { 77: 0 } };
 export const windTone = (style, voice, short = false, bank, root) => {
   const voices = Object.hasOwn(WIND_TONES, style) ? WIND_TONES[style] : null;
   const tone = voices && Object.hasOwn(voices, voice) ? voices[voice] : null;
-  return tone ? { ...tone, body: [...tone.body, ...(style === 'jazzfunk' && bank === 'jtv2' && Number.isFinite(root) && Math.round(root) === 77 ? JAZZFUNK_SUSTAIN_BODY : [])], fade: tone.fade ?? (voice === 'airflute' ? .012 : .028) } : null;
+  if (!tone) return null;
+  const funk = style === 'jazzfunk' && voice === 'tpt', sustain = funk && bank === 'jtv2' && Number.isFinite(root) && Math.round(root) === 77;
+  return { ...tone, body: [...tone.body, ...(sustain ? JAZZFUNK_SUSTAIN_BODY : []), ...(funk ? JAZZFUNK_BODY : []), ...(sustain ? JAZZFUNK_SUSTAIN_PRESENCE : [])], ...(funk ? { offset: (Number.isFinite(root) ? JAZZFUNK_OFFSETS[bank]?.[Math.round(root)] : undefined) ?? tone.offset } : {}), fade: tone.fade ?? (voice === 'airflute' ? .012 : .028) };
 };
 
 export function recordedJazzWind(e, t, v, midi, duration, voice, strong, { take = 0, harm = false, style }, mix) {
@@ -76,7 +81,7 @@ export function recordedJazzWind(e, t, v, midi, duration, voice, strong, { take 
     ...(tone?.offset != null ? { offset: tone.offset } : {}),
     peaks: bossa ? bossaFluteNotches(center, rate) : windNotches(bank, center, rate, style),
     fade: tone?.fade ?? (short ? .004 : flute ? .008 : .015),
-    attackGain: tone?.attackGain ?? (strong ? 1.02 : .94),
+    attackGain: tone && Object.hasOwn(tone, 'attackGain') ? tone.attackGain : (strong ? 1.02 : .94),
     release: short ? .07 : .055, ringOut: !short,
   });
   return true;

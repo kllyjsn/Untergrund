@@ -100,9 +100,9 @@ for (const velocity of [0, .3, .6, .9]) for (const duration of [.15, .8]) for (c
   const actual = probe('tpt', velocity, duration, take, undefined, 'jazzfunk').calls[0];
   assert.equal(actual[2], reference[2] * 10 ** (2 / 20), 'Jazz-Funk alone lifts every recorded trumpet layer and articulation by 2 dB');
   assert.deepEqual(withoutTone(actual), withoutTone(reference), 'style voicing preserves bank, take, tuning, source notches, release and tail');
-  assert.equal(actual[6].attackGain, 1);
-  assert.equal(actual[6].offset, .02);
-  assert.equal(actual[6].fade, .004);
+  assert.equal(actual[6].attackGain, null);
+  assert.equal(actual[6].offset, actual[0].bank === 'jtv1' ? .015 : .02);
+  assert.equal(actual[6].fade, .006);
   for (const style of ['modal', undefined]) {
     const other = probe('tpt', velocity, duration, take, undefined, style).calls[0];
     assert.equal(other[2], reference[2], 'other styles retain their gain');
@@ -123,29 +123,45 @@ const tones = {
 };
 for (const [key, expected] of Object.entries(tones)) for (const short of [false, true]) {
   const style = key === 'flute' ? 'bossa' : key, voice = key === 'flute' ? 'airflute' : 'tpt';
-  const body = expected.body, envelope = style === 'jazzfunk' ? { fade: .004, offset: .02, attackGain: 1 } : { fade: voice === 'airflute' ? .012 : .028 };
+  const body = [...expected.body, ...(style === 'jazzfunk' ? [[1750, 3, -2.199], [2050, 5, -9.269], [2225, 5, 28], [2450, 5, -11.999], [2800, 3, -1.807], [3600, 2, -.738]] : [])], envelope = style === 'jazzfunk' ? { fade: .006, offset: .02, attackGain: null } : { fade: voice === 'airflute' ? .012 : .028 };
   assert.deepEqual(windTone(style, voice, short), { body, shelves: expected.shelves, ...envelope });
   const { calls, eq } = probe(voice, .6, short ? .15 : .8, 0, undefined, style);
   assert.deepEqual(eq, [...(key === 'flute' ? [[2950, .8, 6.2], [780, 1.2, -2.5]] : []), ...body], 'the cached wind bus receives only its style/articulation body stages');
   assert.deepEqual(calls[0][6].shelves, expected.shelves);
   assert.equal(calls[0][6].fade, envelope.fade);
-  assert.equal(calls[0][6].offset, envelope.offset);
-  assert.equal(calls[0][6].attackGain, envelope.attackGain ?? 1.02);
+  assert.equal(calls[0][6].offset, style === 'jazzfunk' && !short ? .015 : envelope.offset);
+  assert.equal(calls[0][6].attackGain, style === 'jazzfunk' ? null : 1.02);
 }
 for (const style of [undefined, null, '', 'trap', 'country', 'constructor', '__proto__']) for (const voice of ['tpt', 'airflute', 'harmon', 'reed']) assert.equal(windTone(style, voice), null);
 for (const style of ['swing', 'modal', 'jazzfunk']) assert.equal(windTone(style, 'airflute'), null);
 for (const style of ['swing', 'modal', 'bossa', 'jazzfunk']) for (const voice of ['harmon', 'reed', 'constructor', '__proto__']) assert.equal(windTone(style, voice), null);
 const sustainBody = [[1000, .7, 2.28], [1800, 1, .39], [2800, 3, .13]];
+const funkBody = [[1750, 3, -2.199], [2050, 5, -9.269], [2225, 5, 28], [2450, 5, -11.999], [2800, 3, -1.807], [3600, 2, -.738]];
+const sustainPresence = [[1000, .7, -2], [2050, 3, 5.429], [2250, 5, 12.737]];
+const funkDefaultBody = [...tones.jazzfunk.body, ...funkBody];
 for (const midi of [76, 77, 78]) {
   const { calls, eq } = probe('tpt', .9, .7, 0, undefined, 'jazzfunk', midi);
   assert.equal(calls[0][0].bank, 'jtv2'); assert.equal(calls[0][0].midi, 77);
-  assert.deepEqual(eq, [...windTone('jazzfunk', 'tpt').body, ...sustainBody], 'only the identified hard sustain receives the fitted body restoration');
+  assert.deepEqual(eq, [...tones.jazzfunk.body, ...sustainBody, ...funkBody, ...sustainPresence], 'the identified sustain preserves the native fitted filter order');
   assert.equal(calls[0][6].release, .055);
 }
-assert.deepEqual(windTone('jazzfunk', 'tpt', false, 'jtv2', 77.0005).body, [...tones.jazzfunk.body, ...sustainBody]);
-assert.deepEqual(windTone('jazzfunk', 'tpt', true, 'jtv2', 77).body, [...tones.jazzfunk.body, ...sustainBody]);
+assert.deepEqual(windTone('jazzfunk', 'tpt', false, 'jtv2', 77.0005).body, [...tones.jazzfunk.body, ...sustainBody, ...funkBody, ...sustainPresence]);
+assert.deepEqual(windTone('jazzfunk', 'tpt', true, 'jtv2', 77).body, [...tones.jazzfunk.body, ...sustainBody, ...funkBody, ...sustainPresence]);
 for (const bank of ['jtv1', 'jts21', 'jts31', undefined]) assert.deepEqual(windTone('jazzfunk', 'tpt', false, bank, 77), windTone('jazzfunk', 'tpt'));
 for (const root of [74, 81, NaN, Infinity, undefined, null]) assert.deepEqual(windTone('jazzfunk', 'tpt', false, 'jtv2', root), windTone('jazzfunk', 'tpt'));
+for (const [bank, root, velocity, duration, take, offset] of [
+  ['jts21', 70, .6, .15, 0, 0], ['jts22', 70, .6, .15, 1, .02],
+  ['jts32', 70, .9, .15, 1, .01], ['jts31', 70, .9, .15, 0, .02],
+  ['jtv1', 74, .4, .8, 0, .015], ['jtv1', 70, .4, .8, 0, .02],
+  ['jtv2', 77, .9, .8, 0, 0], ['jtv2', 74, .9, .8, 0, .02],
+]) for (const midi of [root, root + 1]) {
+  const { calls, eq } = probe('tpt', velocity, duration, take, undefined, 'jazzfunk', midi);
+  assert.equal(calls[0][0].bank, bank); assert.equal(calls[0][0].midi, root);
+  assert.equal(calls[0][6].offset, offset, 'offset and first-take trim follow the measured source, not played MIDI');
+  assert.equal(calls[0][6].fade, .006); assert.equal(calls[0][6].attackGain, null);
+  assert.deepEqual(eq, bank === 'jtv2' && root === 77 ? [...tones.jazzfunk.body, ...sustainBody, ...funkBody, ...sustainPresence] : funkDefaultBody);
+  for (const style of ['swing', 'modal', 'bossa']) assert.equal(probe('tpt', velocity, duration, take, undefined, style, midi).calls[0][6].offset, undefined);
+}
 for (const style of ['swing', 'modal', 'bossa']) assert.deepEqual(windTone(style, 'tpt', false, 'jtv2', 77), windTone(style, 'tpt'));
 const takeCuts = { 60: [2611, 60, -18], 65: [2812, 60, -12], 77: [2795, 60, -12] };
 const stemCuts = {
@@ -244,6 +260,15 @@ assert(!probe('tpt', .5, .8, 0, 'jtv2').result, 'an incomplete bank returns to e
   const played = Engine.prototype.playBuf.call(e, ctx.createBuffer(1, 14400, 48000), 1, .4, ctx.destination, 2 ** (2 / 12), .184, fx);
   const release = played.g.gain.events.find((x) => x.k === 'g' && x.v === 0);
   assert(Math.abs(release.t - 1.184) < 1e-9, 'a tuned short recording must hold its written gate, not damp after 20 ms');
+}
+for (const [velocity, duration, midi] of [[.6, .15, 70], [.4, .8, 74], [.9, .8, 77]]) {
+  const fx = probe('tpt', velocity, duration, 0, undefined, 'jazzfunk', midi).calls[0][6];
+  const ctx = new OfflineAudioContext(2, 48000, 48000), offsets = [];
+  const e = { ctx, gain(v) { const g = ctx.createGain(); g.gain.value = v; return g; }, startSource(s, t, offset) { offsets.push(offset); s.start(t, offset); } };
+  const played = Engine.prototype.playBuf.call(e, ctx.createBuffer(1, 96000, 48000), 1, .4, ctx.destination, 1, .4, fx);
+  assert.deepEqual(offsets, [fx.offset]);
+  assert(played.g.gain.events.some(x => x.k === 'l' && x.t === 1.006 && x.v === .4), 'zero-offset takes also retain the plain 6 ms ramp');
+  assert(!played.g.gain.events.some(x => x.t === 1.03 || x.t === 1.06), 'the extra onset-gain stage stays bypassed');
 }
 for (const duration of [.15, .5, .85, 1.2]) {
   const { result, calls, eq } = probe('airflute', .6, duration, 1, 'jflb', 'bossa');
