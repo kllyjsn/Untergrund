@@ -182,9 +182,11 @@ const altoRingNotches = (m, dur, drift = 0, held = {}) => {
 // Trap's string chords double voices at octaves and fifths, whose 2.4-3.3 kHz harmonics land on one another in
 // fixed lines, so each note dips only its octave and fifth harmonics (k = 2^n or 3 * 2^n) there.
 const TRAP_STR_RING = { db: -9, q: 24 };
-// A voice doubled an octave away in the chord also lands its 5 * 2^n harmonics on its double's.
-const trapStrNotches = (m, chord) => {
-  const doubled = chord?.some((n) => Math.round(n) !== Math.round(m) && (Math.round(n) - Math.round(m)) % 12 === 0);
+// A voice doubled an octave away in the chord, as played (folded into the instrument's range), also lands its
+// 5 * 2^n harmonics on its double's.
+const trapStrNotches = (m, chord, { lo, hi }) => {
+  const fold = (n) => { while (n > hi + 0.5) n -= 12; while (n < lo - 0.5) n += 12; return Math.round(n); };
+  const doubled = chord?.some((n) => fold(n) !== Math.round(m) && (fold(n) - Math.round(m)) % 12 === 0);
   return ringNotches(440 * 2 ** ((m - 69) / 12), TRAP_STR_RING.db, { ...ALTO_RING, ...TRAP_STR_RING, odd: doubled ? [1, 3, 5] : [1, 3] });
 };
 const SAX_TRIM = { pop: -2.4, neosoul: -5.7, boombap: 3.5, trap: 1.1, afrobeats: 6.5, reggaeton: 4.5, breaks: 7.1 };
@@ -3479,6 +3481,7 @@ export class Engine {
         if (h) { damp(h, end); Object.assign(h, { m, at: on, end, chick: true }); (this.gripHeld ||= []).push(h); }
       });
     }
+    this.strChord = null;
     if (hand?.play === 'chop') this.scratch(kind, base, t, v, grip.slice(-3), gap, outs, pk);
   }
 
@@ -3672,7 +3675,7 @@ export class Engine {
     }
     return this.playBuf(buf, t, level * touch, out, Math.pow(2, (m - c) / 12), dur, {
       hp: kind === 'org' && this.playbackStyle === 'gfunk' ? 110 : 0, hpQ: -3.01,
-      shelves: [[3000, tone]], peaks: [...(R?.peak ? [R.peak] : []), ...(kind === 'org' && this.playbackStyle === 'gfunk' ? [[2200, 1.2, -3], [3300, 0.8, -6]] : []), ...(kind === 'str' ? HIPHOP[this.state.artist?.style]?.strEq ?? [] : []), ...(kind === 'str' && this.playbackStyle === 'trap' ? trapStrNotches(m, this.strChord) : []), ...(jazzStyle(this.state, this.playingPattern) === 'bossa' && (kind === 'jazz' || kind === 'nylon') ? jazzNotches(kind, c, Math.pow(2, (m - c) / 12)) : [])], stop: kind === 'str' ? HIPHOP[this.state.artist?.style]?.strStop : null, lp: R ? R.lp * (F ? F[1] : 1) * (0.4 + 0.6 * hv) : 0, ...(kind === 'upright' ? { lpStages: 2, lpQ: -6.0206 } : {}), lpFrom: F ? F[0] : R?.soft ?? 0, fade: R?.fade ?? 0, release: R ? R.rel : 0.05, vib: R?.vib || 0, bend,
+      shelves: [[3000, tone]], peaks: [...(R?.peak ? [R.peak] : []), ...(kind === 'org' && this.playbackStyle === 'gfunk' ? [[2200, 1.2, -3], [3300, 0.8, -6]] : []), ...(kind === 'str' ? HIPHOP[this.state.artist?.style]?.strEq ?? [] : []), ...(kind === 'str' && this.playbackStyle === 'trap' ? trapStrNotches(m, this.strChord, R) : []), ...(jazzStyle(this.state, this.playingPattern) === 'bossa' && (kind === 'jazz' || kind === 'nylon') ? jazzNotches(kind, c, Math.pow(2, (m - c) / 12)) : [])], stop: kind === 'str' ? HIPHOP[this.state.artist?.style]?.strStop : null, lp: R ? R.lp * (F ? F[1] : 1) * (0.4 + 0.6 * hv) : 0, ...(kind === 'upright' ? { lpStages: 2, lpQ: -6.0206 } : {}), lpFrom: F ? F[0] : R?.soft ?? 0, fade: R?.fade ?? 0, release: R ? R.rel : 0.05, vib: R?.vib || 0, bend,
       ...fx,
     });
   }
