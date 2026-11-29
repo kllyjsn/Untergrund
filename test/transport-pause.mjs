@@ -30,6 +30,8 @@ async function renderQueued(style, seed, legacy) {
   // automation, not merely assign the old AudioParam.value underneath it.
   engine.at = .35; state.master.volume = .1; engine.applyAll(); engine.at = 0;
   state.master.volume = .6;
+  const strip = engine.ch.kick.strip[1].gain, oldStrip = strip.value;
+  strip.setValueAtTime(oldStrip - 5, .35);
   const queued = engine.queuedNotes.length;
   const suspension = ctx.suspend(.2), rendering = ctx.startRendering();
   await suspension;
@@ -45,7 +47,48 @@ async function renderQueued(style, seed, legacy) {
     const data = audio.getChannelData(ch);
     for (let i = .24 * rate; i < .65 * rate; i++) peak = Math.max(peak, Math.abs(data[i]));
   }
-  return { queued, remaining, level: engine.master.gain.value, peakDb: 20 * Math.log10(Math.max(peak, 1e-12)) };
+  return { queued, remaining, level: engine.master.gain.value, oldStrip, strip: strip.value, peakDb: 20 * Math.log10(Math.max(peak, 1e-12)) };
+}
+// A band-to-club adoption also queues a JS reverb-buffer swap. Rolling back
+// before that timer fires must retain the audible room and its channel EQ.
+async function renderStripRollback(reverse) {
+  const { Engine } = await import('/js/engine.js');
+  const { defaultState, generate, applyOverrides, arrangement } = await import('/js/state.js');
+  const make = (style) => {
+    const s = defaultState(), g = generate(style, 42);
+    applyOverrides(s, g); s.patterns = arrangement(g.pattern, 42); s.artist = { style, seed: 42 };
+    return s;
+  };
+  const old = make(reverse ? 'acid' : 'neosoul'), incoming = make(reverse ? 'neosoul' : 'acid');
+  const ctx = new AudioContext();
+  await ctx.resume();
+  const engine = new Engine(ctx, old, { trackQueuedNotes: true });
+  await engine.outputReady;
+  const room = engine.roomConv.buffer, band = engine.bandConv.buffer;
+  const gain = engine.ch.kick.strip[1].gain, oldGain = gain.value, oldMode = engine.stripMode;
+  const originalSet = globalThis.setTimeout, originalClear = globalThis.clearTimeout;
+  const timers = new Map(); let id = 1000000;
+  globalThis.setTimeout = (fn) => { timers.set(++id, { fn, cancelled: false }); return id; };
+  globalThis.clearTimeout = (key) => { if (timers.has(key)) timers.get(key).cancelled = true; else originalClear(key); };
+  const boundary = ctx.currentTime + .25;
+  try {
+    engine.state = incoming; engine.playingPattern = incoming.patterns[0]; engine.at = boundary;
+    engine.applyAll(); engine.at = 0;
+    const incomingMode = engine.stripMode;
+    engine.state = old; engine.playingPattern = old.patterns[0];
+    engine.applyAll({ cancelScheduled: true });
+    globalThis.setTimeout = originalSet; globalThis.clearTimeout = originalClear;
+    // Drain the controlled JS timers, including any rejected swap left alive.
+    // The offline render above independently checks future AudioParam events.
+    for (const timer of timers.values()) if (!timer.cancelled) timer.fn();
+    return { oldMode, incomingMode, mode: engine.stripMode, queued: timers.size,
+      cancelled: [...timers.values()].filter(t => t.cancelled).length,
+      sameRoom: engine.roomConv.buffer === room, sameBand: engine.bandConv.buffer === band,
+      oldGain, gain: gain.value };
+  } finally {
+    globalThis.setTimeout = originalSet; globalThis.clearTimeout = originalClear;
+    await ctx.close();
+  }
 }
 const pcm = await withChrome(async (run) => {
   const results = [];
@@ -57,9 +100,21 @@ const pcm = await withChrome(async (run) => {
     assert.equal(paused.remaining, 0, style + ': Pause discards the scheduled source registry');
     assert(Math.abs(legacy.level - .1) < 1e-6, style + ': control really applies the scheduled incoming automation');
     assert(Math.abs(paused.level - .6) < 1e-6, style + ': rollback cancels the incoming mix automation');
+    assert(Math.abs(legacy.strip - (legacy.oldStrip - 5)) < 1e-6, style + ': control applies the queued strip EQ');
+    assert(Math.abs(paused.strip - paused.oldStrip) < 1e-6, style + ': rollback cancels queued strip EQ even when its mode is unchanged');
     assert(paused.peakDb < legacy.peakDb - 35, style + ': no post-Pause kick attack');
     results.push({ style, legacyDb: legacy.peakDb, pausedDb: paused.peakDb });
   }
+  for (const reverse of [false, true]) {
+    const r = await run(`(${renderStripRollback.toString()})(${reverse})`);
+    assert.notEqual(!!r.oldMode, !!r.incomingMode, 'the fixture crosses band/club strip modes');
+    assert.equal(r.queued, 1, 'handoff queues the reverb swap');
+    assert.equal(r.cancelled, 1, 'rollback cancels the rejected reverb timer');
+    assert(r.sameRoom && r.sameBand, 'the audible impulse responses and tails are retained');
+    assert.equal(r.mode, r.oldMode);
+    assert(Math.abs(r.gain - r.oldGain) < 1e-6, 'rollback restores the audible strip EQ: ' + JSON.stringify(r));
+  }
+  console.log('Pause band/club reverb rollback PASS');
   return results;
 });
 if (pcm) console.log('Pause queued-attack PCM PASS', JSON.stringify(pcm));
