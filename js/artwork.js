@@ -5,7 +5,20 @@ import { TRACKS, KEYS, SCALES } from './params.js';
 export const stepValues = (pat, id) => (id === 'acid' ? pat.steps.acid.map((s) => (s.on ? (s.a ? 2 : 1) : 0)) : pat.steps[id]);
 export const hits = (pat) => Object.keys(pat.steps).reduce((n, id) => n + stepValues(pat, id).filter(Boolean).length, 0);
 
-export function drawArtwork(state, { title = 'UNTERGRUND', style = '', seed = 1, size = 1200 } = {}) {
+// Presentation identity travels with the music, not its URL, surface or playhead.
+// Effective lengths and TRACKS order also make legacy/sanitized snapshots agree.
+const sleeveData = (state) => JSON.stringify([state.bpm, state.key, state.scale,
+  state.patterns.map((p) => TRACKS.map(({ id }) => {
+    const steps = stepValues(p, id);
+    return [p.len[id] || steps.length, steps];
+  }))]);
+export function artworkSeed(state) {
+  const seed = Number(state.artist?.seed);
+  return artSeed(Number.isFinite(seed) && seed > 0 ? `song:${seed}` : sleeveData(state));
+}
+export const artworkKey = (state) => `${artworkSeed(state)}:${artSeed(sleeveData(state))}`;
+
+export function drawArtwork(state, { title = 'UNTERGRUND', style = '', seed = artworkSeed(state), size = 1200 } = {}) {
   const c = document.createElement('canvas');
   c.width = c.height = size;
   const g = c.getContext('2d');
@@ -19,7 +32,7 @@ export function drawArtwork(state, { title = 'UNTERGRUND', style = '', seed = 1,
   g.fillStyle = grad; g.fillRect(0, 0, size, size);
 
   // Concentric step rings: one ring per track, one segment per active step.
-  const pat = state.patterns.reduce((best, p) => (hits(p) > hits(best) ? p : best), state.patterns[state.current]);
+  const pat = state.patterns.reduce((best, p) => (hits(p) > hits(best) ? p : best), state.patterns[0]);
   const cx = size / 2, cy = size * 0.44;
   const rot = r() * Math.PI * 2;
   TRACKS.forEach((t, i) => {

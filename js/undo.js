@@ -6,10 +6,20 @@ export function createHistory(limit = LIMIT) {
   const cap = (list) => { while (list.length > limit) list.shift(); };
   return {
     // A new edit: remember the state before it and forget anything that could be redone.
-    push(snap, label = '') {
-      past.push({ snap, label });
+    push(snap, label = '', reversible = false) {
+      const before = reversible && { past: [...past], future: [...future] };
+      const entry = { snap, label };
+      past.push(entry);
       cap(past);
       future.length = 0;
+      // A scheduled edit can be rejected before it is heard. Rewind only its
+      // own untouched entry, including a capped-out snapshot and prior redo.
+      if (before) return () => {
+        if (past[past.length - 1] !== entry) return false;
+        past.splice(0, past.length, ...before.past);
+        future.splice(0, future.length, ...before.future);
+        return true;
+      };
     },
     // Returns the entry to restore, or null; `current` is kept so redo can come back to it.
     undo(current) {

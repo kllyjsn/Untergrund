@@ -1102,6 +1102,7 @@ export class Engine {
 
   // ---------- params ----------
   setTo(param, v, immediate) {
+    if (this.cancelScheduledParams) param.cancelScheduledValues(this.ctx.currentTime);
     // this.at: a song handoff schedules the whole mix change onto its downbeat
     if (this.jamAt != null) {
       // Hold whatever automation is running (a section fade) up to the boundary so the outgoing bar plays out.
@@ -1193,29 +1194,33 @@ export class Engine {
     this.applyAll();
   }
 
-  applyAll() {
-    const beforeClip = this.playbackStyle === 'euphoric';
-    if (this.sectionBeforeClip !== beforeClip) {
-      const inactive = (beforeClip ? this.secGain : this.secPreGain).gain;
-      inactive.cancelScheduledValues(this.at || this.ctx.currentTime);
-      this.setTo(inactive, 1, true);
-      this.sectionBeforeClip = beforeClip;
-    }
-    for (const id of TRACK_IDS) for (const k of Object.keys(this.state.params[id])) this.applyParam(id, k, true);
-    this.trimApplied = this.trimStyle;
-    for (const k of Object.keys(this.state.master)) this.applyMaster(k, true);
-    // Per-genre (and per-masterwork) make-up gain into the limiter so every song lands on its loudness target (js/loudness.js).
-    const piece = this.state.patterns?.find((p) => p.score?.piece)?.score.piece;
-    this.setTo(this.limIn.gain, 0.5 * makeupGain(this.state.artist?.style, piece), true);
-    this.setTo(this.glue.threshold, this.hardTechno ? -8 : -14, true);
-    this.setTo(this.glue.ratio, this.hardTechno ? 1.3 : 2.5, true);
-    this.setTo(this.glue.attack, this.hardTechno ? 0.035 : 0.015, true);
-    this.setTo(this.limiter.threshold, this.hardTechno ? -3 : -6, true);
-    this.setTo(this.limiter.knee, this.hardTechno ? 1 : 3, true);
-    this.applyOutputTrim(true);
-    this.applyTone();
-    this.applyPaletteWidth();
-    this.applyStrips();
+  applyAll({ cancelScheduled = false } = {}) {
+    const previous = this.cancelScheduledParams;
+    this.cancelScheduledParams = cancelScheduled;
+    try {
+      const beforeClip = this.playbackStyle === 'euphoric';
+      if (this.sectionBeforeClip !== beforeClip) {
+        const inactive = (beforeClip ? this.secGain : this.secPreGain).gain;
+        inactive.cancelScheduledValues(this.at || this.ctx.currentTime);
+        this.setTo(inactive, 1, true);
+        this.sectionBeforeClip = beforeClip;
+      }
+      for (const id of TRACK_IDS) for (const k of Object.keys(this.state.params[id])) this.applyParam(id, k, true);
+      this.trimApplied = this.trimStyle;
+      for (const k of Object.keys(this.state.master)) this.applyMaster(k, true);
+      // Per-genre (and per-masterwork) make-up gain into the limiter so every song lands on its loudness target (js/loudness.js).
+      const piece = this.state.patterns?.find((p) => p.score?.piece)?.score.piece;
+      this.setTo(this.limIn.gain, 0.5 * makeupGain(this.state.artist?.style, piece), true);
+      this.setTo(this.glue.threshold, this.hardTechno ? -8 : -14, true);
+      this.setTo(this.glue.ratio, this.hardTechno ? 1.3 : 2.5, true);
+      this.setTo(this.glue.attack, this.hardTechno ? 0.035 : 0.015, true);
+      this.setTo(this.limiter.threshold, this.hardTechno ? -3 : -6, true);
+      this.setTo(this.limiter.knee, this.hardTechno ? 1 : 3, true);
+      this.applyOutputTrim(true);
+      this.applyTone();
+      this.applyPaletteWidth();
+      this.applyStrips();
+    } finally { this.cancelScheduledParams = previous; }
   }
 
   applyPaletteWidth() {
@@ -1276,18 +1281,33 @@ export class Engine {
   // growl over mud, the chord instruments are carved out of 200-500 Hz and given presence.
   // Club styles keep flat strips: their voices are synthesized to sit already.
   applyStrips() {
+    if (this.cancelScheduledParams) {
+      for (const timer of this.stripSwapTimers || []) clearTimeout(timer);
+      this.stripSwapTimers?.clear();
+    }
     const pk = pocketOf(this.state.master), mode = pk?.band ? pk.name : this.soulBand() ? 'SOUL' : null;
-    if (mode === this.stripMode) return;
+    if (mode === this.stripMode && !this.cancelScheduledParams) return;
     // A band plays in a live room: the band and drum spaces get early reflections and a shorter, drier tail.
     // During a handoff (this.at set) the change lands on the incoming song's downbeat, not when it is queued.
     const c = this.ctx, at = this.at > c.currentTime ? this.at : 0;
-    const set = (prm, v) => (at ? prm.setValueAtTime(v, at) : (prm.value = v));
-    if (!!mode !== !!this.stripMode) {
+    const set = (prm, v) => {
+      if (this.cancelScheduledParams) prm.cancelScheduledValues(c.currentTime);
+      if (at) prm.setValueAtTime(v, at); else prm.value = v;
+    };
+    // stripMode follows the scheduler; stripIRBand follows the buffers actually
+    // installed. A rollback must not replace the still-correct IR and its tail.
+    const previousRoom = this.cancelScheduledParams ? this.stripIRBand : this.stripMode;
+    if (!!mode !== !!previousRoom) {
       const swap = () => {
         this.bandConv.buffer = makeIR(c, ...IR[mode ? 'liveBand' : 'band']);
         this.roomConv.buffer = makeIR(c, ...IR[mode ? 'liveRoom' : 'room']);
+        this.stripIRBand = !!mode;
       };
-      if (at && !(typeof OfflineAudioContext !== 'undefined' && c instanceof OfflineAudioContext)) setTimeout(swap, (at - c.currentTime) * 1000); else swap();
+      if (at && !(typeof OfflineAudioContext !== 'undefined' && c instanceof OfflineAudioContext)) {
+        this.stripSwapTimers ||= new Set();
+        const timer = setTimeout(() => { this.stripSwapTimers.delete(timer); swap(); }, (at - c.currentTime) * 1000);
+        this.stripSwapTimers.add(timer);
+      } else swap();
     }
     this.stripMode = mode;
     for (const id of TRACK_IDS) {
@@ -1399,6 +1419,9 @@ export class Engine {
   }
 
   applyDelayTime(immediate = false) {
+    if (this.cancelScheduledParams) {
+      for (const p of [this.dL.delayTime, this.dR.delayTime, this.dubEcho?.delay.delayTime]) p?.cancelScheduledValues(this.ctx.currentTime);
+    }
     const steps = DELAY_TIMES[Math.round(this.state.master.dlyTime)].steps;
     const t = Math.min(3.9, steps * this.stepDur);
     if (this.dubEcho) this.setTo(this.dubEcho.delay.delayTime, t, immediate);
@@ -5768,7 +5791,10 @@ export class Engine {
   panic() {
     const now = this.ctx.currentTime;
     this.voxPrev = undefined;
-    this.vocalStop(now);
+    // A scheduler can already be 120 ms ahead when Pause/Stop is pressed.
+    // Release sounding voices, but prevent not-yet-started attacks as well.
+    if (this.queuedNotes) this.discardQueuedNotes(now);
+    else this.vocalStop(now);
     this.handoffCancel();
     this.breakOpen(now);
     this.breath(now, true);

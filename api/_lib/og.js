@@ -87,7 +87,7 @@ export function ogImage(state, seed = 1, text = null) {
   const accent = ACCENTS[Math.floor(r() * 3)];
   const gx = W * (0.3 + r() * 0.4), gy = H * 0.45;
   const patterns = Array.isArray(state?.patterns) && state.patterns.length ? state.patterns : [{ steps: {}, len: {} }];
-  const pat = patterns.reduce((best, p) => (hits(p) > hits(best) ? p : best), patterns[state.current] || patterns[0]);
+  const pat = patterns.reduce((best, p) => (hits(p) > hits(best) ? p : best), patterns[0]);
   const rot = r() * Math.PI * 2, TAU = Math.PI * 2;
   const S = 800, cx = text ? W - 330 : W / 2, cy = H / 2, lw = S * 0.02, dot = S * 0.05;
   const rings = TRACKS.map((t, i) => {

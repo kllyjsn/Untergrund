@@ -91,7 +91,7 @@ function transport(mediaRoute, room = true, roomItem = item, bpm = 120) {
     seq: { origin: 0, cur: 0, chainPos: 1, songBars: 4, startAt: noop,
       tick: (abs, t, gridTime) => { hits.push({ abs, t, gridTime }); return 0; } },
     document: { hidden: false, body: { classList: { add: noop } }, querySelectorAll: () => [] },
-    clearPaused: noop, stopPreview: noop, closePractice: noop, ensureAudio: noop,
+    clearPaused: noop, stopPreview: noop, closePractice: noop, ensureAudio: noop, markListeningClock: noop, finishListeningHandoff: noop, queue: null,
     recordPlayback: noop, pat: () => ({}), timer: { postMessage: noop },
     midiClockStart: noop, midiClockStep: noop, syncNowPlaying: noop, beginListen: noop, listenPos: noop,
     playStarted: noop, renderHome: noop, style: 'test',
@@ -193,15 +193,16 @@ for (const action of ['stop', 'replaceState', 'start']) for (const mode of ['pri
   else if (action === 'replaceState') end.replaceState({ bpm: 100 });
   else end.stop();
   const primed = mode === 'primed' || mode === 'jam';
-  assert.equal(discarded, primed ? 1 : 0, `${action}: no new discard outside an active primed queue`);
+  const cancels = primed || action !== 'start';
+  assert.equal(discarded, cancels ? 1 : 0, `${action}: Stop discards once even outside a primed room; seek behavior stays unchanged`);
   for (const note of sources) {
-    assert.equal(note.stopped, primed && note.t > s.ctx.currentTime ? s.ctx.currentTime : Infinity,
-      `${action}: only future primed sources are stopped; desktop/unprimed paths retain legacy behavior`);
-    if (primed && note.t > s.ctx.currentTime)
+    assert.equal(note.stopped, cancels && note.t >= s.ctx.currentTime ? s.ctx.currentTime : Infinity,
+      `${action}: stopped transports cannot start future notes; sounding tails are retained`);
+    if (cancels && note.t > s.ctx.currentTime)
       assert(note.stopped < note.t, 'Web Audio stop before scheduled start prevents any future onset');
   }
 }
-console.log('Room prime cancellation PASS: real Engine queue discard prevents future starts on stop, set replacement and restart, including jam rooms; desktop and expired-prime paths unchanged.');
+console.log('Room prime cancellation PASS: real Engine cancels future starts once on Stop/replacement in every route; restart still cancels primed rooms.');
 const jamSource = main.slice(main.indexOf('function refreshJamPrime('), main.indexOf('\n// GENERATE while'));
 for (const mediaRoute of [null, route]) for (const kind of ['snapshot', 'late', 'future', 'beyond', 'expired', 'draining']) {
   const { s, hits, vocals } = transport(mediaRoute, true, { ...item, state: { patterns: [{}] } });
