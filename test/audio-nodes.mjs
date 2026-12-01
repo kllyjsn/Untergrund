@@ -132,6 +132,20 @@ const { Engine, Sequencer, parseChain, scoreKinds, vocalReanchorStep, vocalCross
     }
   }
   {
+    // A turnaround strum that lands the next chord on beat 4 sits TURN_TRIM_DB under the same strum on its own chord.
+    const { TURN_TRIM_DB } = await import('../js/engine.js');
+    const level = (turn) => {
+      const c = country(), lv = [];
+      c.e.recordedNote = (set, at, gain) => { lv.push(gain); return null; };
+      c.e.stabGap = () => 4; c.e.step = 12; c.e.turn = turn;
+      c.e.recorded('agtr', 'keys', 1, 0.8, [0, 4, 7], 48, c.s.params.stab, c.e.ch.stab.input);
+      return lv;
+    };
+    const on = level(false), early = level(true);
+    assert(on.length && on.length === early.length, 'the turnaround strum plays the same strings');
+    assert(early.every((g, i) => Math.abs(g / on[i] - 10 ** (TURN_TRIM_DB / 20)) < 1e-9), 'the turnaround strum is trimmed by TURN_TRIM_DB');
+  }
+  {
     // A phrase-end lick rings up to FILL_RING, or until the sung line comes back.
     const sd = 60 / 105 / 4, busy = Array(16).fill(false), sung = { busy };
     assert.equal(Sequencer.prototype.lickRoom(sung, 8, sd), FILL_RING, 'a lick rings out in an open rest');

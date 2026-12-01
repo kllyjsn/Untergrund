@@ -314,6 +314,8 @@ export function guitarHand(kind, pocket, chorus) {
 
 // A single-note fill on the chord guitar rings this long at most (seconds).
 export const FILL_RING = 0.9;
+// A country strum that lands the next section's chord a beat early sits this much under the backbeat (dB).
+export const TURN_TRIM_DB = -3;
 // The verse Fender's low-mid body (peaking EQ: Hz, Q, dB).
 export const TELE_VERSE_BODY = [420, 0.9, 5];
 // The country acoustic's EQ: narrow notches where the high samples' ringing partials pile up near 5.5 and 7.1 kHz, too
@@ -3493,6 +3495,7 @@ export class Engine {
     // other hit is a quick strum of the top strings, damped by the fretting hand. A sparse part (intro, breakdown)
     // strums the whole chord and lets it ring to the next hit instead.
     const sparse = gap >= 6, boom = hand?.play === 'boom' && chord && this.step % 8 === 0 && !sparse;
+    const turn = hand?.play === 'boom' && chord && this.turn ? dbGain(TURN_TRIM_DB) : 1;
     if (boom) notes = [this.step % 16 ? grip.find((m) => (m - grip[0]) % 12 === 7) ?? grip[1] : grip[0]];
     else if (hand?.play === 'boom' && chord && !sparse) notes = grip.slice(up ? -3 : -4);
     const ring = hand?.play === 'chop' ? Math.min(dur, this.stepDur * Math.min(2, gap || 2) * 0.8)
@@ -3524,7 +3527,7 @@ export class Engine {
         const lvl = ((palm ? 0.8 : 1) * lift * v * R.gain * accent * (1 - 0.15 * even + 0.3 * even * hash(t + k + d * 5, 23))) / Math.sqrt(grip.length);
         // A single-note fill rings briefly and is stopped by the next chord like any other string.
         const len = R.grip && !chord ? Math.min(ring, FILL_RING, this.fillEnd ? Math.max(0.05, this.fillEnd - at) : Infinity) : ring;
-        const h = this.recordedNote(set, at, lvl * (boom ? 1.6 : 1), m + R.shift + cents, len, o, d ? 0 : tone, kind, v);
+        const h = this.recordedNote(set, at, lvl * (boom ? 1.6 : 1) * turn, m + R.shift + cents, len, o, d ? 0 : tone, kind, v);
         if (h && hand?.play === 'boom' && !boom) damp(h, at + len);
         if (R.grip && h) { h.m = m; h.at = at; h.end = at + len; (this.gripHeld ||= []).push(h); }
         if (pedal && h) { h.end ??= at + len; pedal.push(h); }
@@ -6125,6 +6128,7 @@ export class Sequencer {
     const bar = Math.floor(abs / 16), vary = s.master.vary || 0;
     const prevHarm = e.harm;
     e.harm = pat.prog?.length ? pat.prog[bar % pat.prog.length] : null;
+    e.turn = false;
     e.step = abs;
     e.stabPat = pat.steps.stab; e.stabLen = pat.len.stab || 16;
     e.wide = pat.sec === 'chorus';
@@ -6148,7 +6152,9 @@ export class Sequencer {
     if (s.ending && n >= 16 && pos === n - 1 && !pat.score) return this.ending(pat, abs % 16, tt, sd, kl);
     // Turnaround: the last beat of a section anticipates the next section's first chord.
     const nx = n && pos + 1 < n && this.chainArr[pos + 1] !== this.cur ? patternAt(s.patterns[this.chainArr[pos + 1]], pos + 1) : null;
+    const own = e.harm;
     if (nx && abs % 16 >= 12 && pat.prog?.length && nx.prog?.length) e.harm = nx.prog[(bar + 1) % nx.prog.length];
+    e.turn = !!(own && e.harm && (own.r !== e.harm.r || own.c !== e.harm.c));
     if (kl && e.harm) e.harm = { r: e.harm.r + kl, c: e.harm.c };
     if (e.gripHeld?.length && prevHarm && e.harm && (prevHarm.r !== e.harm.r || prevHarm.c !== e.harm.c)) e.dropChicks(t - sd / 2);
     const pk = pocketOf(s.master);
