@@ -1198,12 +1198,13 @@ export class Engine {
     const previous = this.cancelScheduledParams;
     this.cancelScheduledParams = cancelScheduled;
     try {
-      const beforeClip = SECTION_BEFORE_CLIP.has(this.playbackStyle);
-      if (this.sectionBeforeClip !== beforeClip) {
-        const inactive = (beforeClip ? this.secGain : this.secPreGain).gain;
-        inactive.cancelScheduledValues(this.at || this.ctx.currentTime);
-        this.setTo(inactive, 1, true);
-        this.sectionBeforeClip = beforeClip;
+      const stage = sectionStage(this.playbackStyle);
+      if (this.secStage !== stage) {
+        for (const { gain } of this.unusedSectionGains(stage)) {
+          gain.cancelScheduledValues(this.at || this.ctx.currentTime);
+          this.setTo(gain, 1, true);
+        }
+        this.secStage = stage;
       }
       for (const id of TRACK_IDS) for (const k of Object.keys(this.state.params[id])) this.applyParam(id, k, true);
       this.trimApplied = this.trimStyle;
@@ -5400,23 +5401,31 @@ export class Engine {
   }
 
   sectionGain(t, db, ramp = 0) {
-    const beforeClip = SECTION_BEFORE_CLIP.has(this.playbackStyle);
+    const stage = sectionStage(this.playbackStyle);
     // A handoff can reach here before applyAll sees the new style: clear the stage the outgoing style used.
-    if (this.sectionBeforeClip != null && this.sectionBeforeClip !== beforeClip) {
-      const other = (beforeClip ? this.secGain : this.secPreGain).gain;
-      other.cancelScheduledValues(t); other.setValueAtTime(1, t);
-      this.sectionBeforeClip = beforeClip;
+    if (this.secStage != null && this.secStage !== stage) {
+      for (const { gain } of this.unusedSectionGains(stage)) { gain.cancelScheduledValues(t); gain.setValueAtTime(1, t); }
+      this.secStage = stage;
     }
-    const g = (beforeClip ? this.secPreGain : this.secGain).gain, v = 10 ** (db / 20);
-    g.cancelScheduledValues(t);
-    if (ramp) {
-      const [from, dur, hold = 0] = ramp, start = 10 ** (from / 20);
-      g.setValueAtTime(start, t);
-      if (hold) g.setValueAtTime(start, t + hold);
-      // Keep the Deep House build endpoint ahead of the next bar's cancellation.
-      const margin = this.playbackStyle === 'deephouse' ? 1 / this.ctx.sampleRate : 0;
-      if (dur) g.linearRampToValueAtTime(v, t + hold + Math.max(0, dur - margin));
-    } else g.setTargetAtTime(v, t, 0.012);
+    const pre = (d) => (stage === 'post' ? 0 : stage === 'split' ? Math.max(0, d) : d);
+    const set = (g, part) => {
+      const v = 10 ** (part(db) / 20);
+      g.cancelScheduledValues(t);
+      if (ramp) {
+        const [from, dur, hold = 0] = ramp, start = 10 ** (part(from) / 20);
+        g.setValueAtTime(start, t);
+        if (hold) g.setValueAtTime(start, t + hold);
+        // Keep the Deep House build endpoint ahead of the next bar's cancellation.
+        const margin = this.playbackStyle === 'deephouse' ? 1 / this.ctx.sampleRate : 0;
+        if (dur) g.linearRampToValueAtTime(v, t + hold + Math.max(0, dur - margin));
+      } else g.setTargetAtTime(v, t, 0.012);
+    };
+    if (stage !== 'post') set(this.secPreGain.gain, pre);
+    if (stage !== 'pre') set(this.secGain.gain, (d) => d - pre(d));
+  }
+
+  unusedSectionGains(stage) {
+    return stage === 'pre' ? [this.secGain] : stage === 'post' ? [this.secPreGain] : [];
   }
 
   hardFilter(t, targets) {
@@ -5925,6 +5934,10 @@ const SMOOTH = new Set(['minimal']);
 const STYLE_SECTION_DB = { pop: { verse: -0.9 }, rnb: { chorus: 0.25 }, deephouse: { chorus: 0.25 }, country: { verse: -0.8 } };
 // Styles whose section levels go into the clipper rather than after it, so a lifted section (Deep House's final chorus) cannot push peaks past the clip.
 const SECTION_BEFORE_CLIP = new Set(['euphoric', 'deephouse']);
+// Deep House lifts go into the clipper, but its cuts stay after it, where a duck lands at once
+// instead of waiting for the clipper to stop holding the peaks.
+const SECTION_CUT_AFTER_CLIP = new Set(['deephouse']);
+const sectionStage = (style) => (!SECTION_BEFORE_CLIP.has(style) ? 'post' : SECTION_CUT_AFTER_CLIP.has(style) ? 'split' : 'pre');
 const DEEP_HOUSE_DB = { intro: -5.5, verse: -4.4, bridge: -4.5, chorus: -0.95, final: 0.25, buildFrom: -4.1, buildTo: -2.2 };
 
 // A song's feeling (js/feel.js) shapes how it is performed; a song without one plays exactly as written.
@@ -6156,10 +6169,10 @@ export class Sequencer {
   }
 
   level(t, db, ramp) {
-    const beforeClip = SECTION_BEFORE_CLIP.has(this.e.playbackStyle);
-    if (db === this.secDb && !ramp && beforeClip === this.secBeforeClip) return;
+    const stage = sectionStage(this.e.playbackStyle);
+    if (db === this.secDb && !ramp && stage === this.secStage) return;
     this.secDb = db;
-    this.secBeforeClip = beforeClip;
+    this.secStage = stage;
     this.e.sectionGain(t, db, ramp);
   }
 
