@@ -4440,7 +4440,7 @@ export class Engine {
         // G♯'s at 2.51 kHz, C♯5's 4th at 2.24 kHz and D♯5's 5th and 6th at 3.16 and 3.81 kHz.
         const body = this.filter('peaking', 750, 0.9), f = this.filter('peaking', 3000, 0.8), gs = this.filter('peaking', 2512, 20);
         const cs = this.filter('peaking', 2240, 20), ds5 = this.filter('peaking', 3158, 20), ds6 = this.filter('peaking', 3811, 20);
-        body.gain.value = -9; f.gain.value = 7; gs.gain.value = -18; cs.gain.value = -20; ds5.gain.value = -12; ds6.gain.value = -8;
+        body.gain.value = -9; f.gain.value = 8.5; gs.gain.value = -18; cs.gain.value = -20; ds5.gain.value = -12; ds6.gain.value = -8;
         body.connect(f).connect(gs).connect(cs).connect(ds5).connect(ds6).connect(out); pres.set(out, body);
       }
       if (set) {
