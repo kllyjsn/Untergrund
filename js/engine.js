@@ -411,7 +411,7 @@ const REGGAETON_GUITAR_HOOK_EQ = [
   [2643.88, 33.41, -12.32], [2792, 32, -21],
   [2958.34, 18.65, -18.9], [3085.16, 75.05, -20.79],
 ];
-const DEEP_KEYS_GAIN = 4.2, DEEP_KEYS_STAB_UNDER = 0.35, DEEP_KEYS_CLAP_CARVE = -16, DEEP_KEYS_CLAP_AIR = 1.4, DEEP_KEYS_FELT = 1.41, DEEP_KEYS_FELT_SOFT = 0.59;
+const DEEP_KEYS_GAIN = 4.2, DEEP_KEYS_STAB_UNDER = 0.35, DEEP_KEYS_CLAP_CARVE = -16, DEEP_KEYS_CLAP_AIR = 1.3, DEEP_KEYS_FELT = 1.0, DEEP_KEYS_FELT_SOFT = 0.3;
 const LOFI_TAPEKEYS_ONSET = 0.18, LOFI_TAPEKEYS_CLAP_CARVE = -12;
 // Deep House's clap, hats and shaker carry the groove's snap and the top of the mix, so they ride above their faders.
 // The Studio's selected genre, for untagged patterns in projects with no song style; js/main.js sets it, so exports get it too.
@@ -1575,10 +1575,10 @@ export class Engine {
     }
   }
 
-  noiseSrc(t, dur, at = (t * 7.31) % 1.5) {
+  noiseSrc(t, dur) {
     const s = this.ctx.createBufferSource();
     s.buffer = this.noise;
-    this.startSource(s, t, at);
+    this.startSource(s, t, (t * 7.31) % 1.5);
     s.stop(t + dur);
     return s;
   }
@@ -2145,12 +2145,12 @@ export class Engine {
   clap(t, v, underHook = false) {
     if (this.playbackStyle === 'bailefunk') return this.funkDrum('clap', t, v);
     const p = this.state.params.clap, out = this.ch.clap.input;
-    // Deep House claps, including a Studio Deep House pattern's, come off one sampled hit: every backbeat has the same flam and noise grain.
+    // Deep House claps, including a Studio Deep House pattern's, come off one sampled hit: every backbeat has the same flam. The noise grain still varies, so its spectrum never stacks into a line.
     const sampled = this.trimStyle === 'deephouse', jit = (x, k) => sampled ? 0.5 : hash(x, k);
     const sp = (0.6 + p.spread * 0.9) * (0.88 + jit(t * 997, 5) * 0.24);
     const offs = [0, 0.0105 * sp * (0.9 + jit(t * 991, 6) * 0.2), 0.021 * sp, 0.031 * sp * (0.94 + jit(t * 983, 7) * 0.12)];
     const last = offs[offs.length - 1];
-    const n = this.noiseSrc(t, last + p.decay + 0.1, sampled ? 0.37 : undefined);
+    const n = this.noiseSrc(t, last + p.decay + 0.1);
     const bp = this.filter('bandpass', p.tone, 1.05);
     const hp = this.filter('highpass', 420);
     const body = this.filter('bandpass', Math.max(700, p.tone * 0.5), 0.9), bg = this.gain(0.6);
