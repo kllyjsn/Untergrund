@@ -2513,19 +2513,6 @@ export class Engine {
     stereo.connect(this.hardVoiceOut(out, -4, true));
     let drift;
     if (hook) {
-      const attack = c.createOscillator(), hit = this.gain(0), attackEnd = t + 0.036;
-      attack.frequency.setValueAtTime(f * Math.max(1, Math.round(3650 / f)), t);
-      attack.frequency.exponentialRampToValueAtTime(f * Math.max(1, Math.round(2150 / f)), attackEnd);
-      hit.gain.setValueAtTime(0, t);
-      hit.gain.linearRampToValueAtTime(v * 1.6, t + 0.006);
-      hit.gain.linearRampToValueAtTime(0, attackEnd);
-      attack.connect(hit);
-      hit.connect(stereo, 0, 0);
-      hit.connect(stereo, 0, 1);
-      this.startSource(attack, t);
-      attack.stop(attackEnd);
-      this.retire(attack, hit);
-
       const lfo = c.createOscillator();
       lfo.frequency.setValueAtTime(6.7, t);
       lfo.frequency.linearRampToValueAtTime(12.3, t + len);
@@ -2554,10 +2541,16 @@ export class Engine {
       osc.connect(motion).connect(drive).connect(this.filter('lowpass', 5200, 0.6))
         .connect(this.filter('lowpass', 5200, 0.6)).connect(this.filter('highpass', 350, 0.7))
         .connect(this.filter('highpass', 350, 0.7)).connect(amp);
+      if (hook && !side) {
+        const edge = this.filter('bandpass', 2900, 1.25);
+        osc.connect(edge).connect(this.gain(3.5)).connect(amp);
+      }
       const peak = v * 0.17 * (side ? 0.25 / Math.SQRT2 : 1);
+      const rise = Math.min(0.08, len * 0.2);
       amp.gain.setValueAtTime(0, t);
-      amp.gain.linearRampToValueAtTime(peak, t + Math.min(0.08, len * 0.2));
-      amp.gain.setTargetAtTime(peak * 0.55, t + Math.min(0.08, len * 0.2), 0.12);
+      if (hook) amp.gain.linearRampToValueAtTime(peak * 0.8, t + Math.min(0.009, rise * 0.5));
+      amp.gain.linearRampToValueAtTime(peak, t + rise);
+      amp.gain.setTargetAtTime(peak * 0.55, t + rise, 0.12);
       amp.gain.setTargetAtTime(0, t + len, 0.18);
       amp.connect(stereo, 0, 0);
       if (side) { const invert = this.gain(-1); amp.connect(invert).connect(stereo, 0, 1); }

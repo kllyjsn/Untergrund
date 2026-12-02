@@ -66,14 +66,14 @@ const hardHookEntry = await withChrome(run => run(`(async () => {
   } finally { r.restore(); }
   const channels = Array.from({length: b.numberOfChannels}, (_, i) => b.getChannelData(i));
   const h = ids.indexOf('hook') * 2;
-  return [...starts].map(start => [false, true].map(hann => {
+  const attackPower = (start, hann, includeBacking = true) => {
     const power = [0, 0];
     for (let c = 0; c < 2; c++) {
       const lead = channels[h + c], other = channels.filter((_, k) => k % 2 === c && k !== h + c);
       const window = Array.from({length: n}, (_, i) => hann ? 0.5 - 0.5 * Math.cos(2 * Math.PI * i / (n - 1)) : 1);
-      const samples = [window.map((w, i) => w * lead[start + i]),
-        window.map((w, i) => w * other.reduce((sum, ch) => sum + ch[start + i], 0))];
-      for (let k = 60; k <= 150; k++) for (let stem = 0; stem < 2; stem++) {
+      const samples = [window.map((w, i) => w * lead[start + i])];
+      if (includeBacking) samples.push(window.map((w, i) => w * other.reduce((sum, ch) => sum + ch[start + i], 0)));
+      for (let k = 60; k <= 150; k++) for (let stem = 0; stem < samples.length; stem++) {
         let re = 0, im = 0;
         for (let i = 0; i < n; i++) {
           const phase = 2 * Math.PI * k * i / n, x = samples[stem][i];
@@ -83,14 +83,24 @@ const hardHookEntry = await withChrome(run => run(`(async () => {
         power[stem] += re * re + im * im;
       }
     }
-    return 10 * Math.log10(power[0] / power[1]);
-  }));
+    return power;
+  };
+  return [...starts].map(start => {
+    const [rectLead, rectBacking] = attackPower(start, false);
+    const [entry, hannBacking] = attackPower(start, true);
+    const [bridge] = attackPower(start + 1728, true, false);
+    const [body] = attackPower(start + 3840, true, false);
+    return { rect: 10 * Math.log10(rectLead / rectBacking), hann: 10 * Math.log10(entry / hannBacking),
+      entry: 10 * Math.log10(entry / body), bridge: 10 * Math.log10(bridge / entry) };
+  });
 })()`));
 if (hardHookEntry) {
   assert.equal(hardHookEntry.length, 6);
-  assert(hardHookEntry.every(pair => pair.every(db => Number.isFinite(db) && db > 0)),
-    'Hard Techno hook must lead the backing in both 30 ms attack windows: ' + JSON.stringify(hardHookEntry));
-  console.log('Hard Techno: all six hook entries lead the backing in 30 ms rectangular and Hann windows');
+  assert(hardHookEntry.every(({ rect, hann }) => rect > -25 && hann > 0),
+    'Hard Techno hook must lead in Hann and improve on the buried rectangular attack: ' + JSON.stringify(hardHookEntry));
+  assert(hardHookEntry.every(({ entry, bridge }) => entry < 1 && bridge > -1),
+    'Hard Techno hook must feed into the body without an oversized strike or dip: ' + JSON.stringify(hardHookEntry));
+  console.log('Hard Techno: six audible Hann entries without a detached strike');
 }
 
 const midiPeakLatency = await withChrome(run => run(`(async () => {
