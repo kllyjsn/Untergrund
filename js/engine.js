@@ -5368,7 +5368,7 @@ export class Engine {
   sectionGain(t, db, ramp = 0) {
     const beforeClip = SECTION_BEFORE_CLIP.has(this.playbackStyle);
     // A handoff can reach here before applyAll sees the new style: clear the stage the outgoing style used.
-    if (this.sectionBeforeClip !== beforeClip) {
+    if (this.sectionBeforeClip != null && this.sectionBeforeClip !== beforeClip) {
       const other = (beforeClip ? this.secGain : this.secPreGain).gain;
       other.cancelScheduledValues(t); other.setValueAtTime(1, t);
       this.sectionBeforeClip = beforeClip;
