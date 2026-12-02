@@ -5,8 +5,11 @@ function schedulerTapOffset(capture, origin, since = -Infinity, resumed = false)
   if (!Number.isFinite(origin)) throw new Error('Missing server transport origin');
   if (capture.errors?.length) throw new Error(capture.errors.join('; '));
   const skew = capture.clockSkew ?? 0;
+  const shifts = [capture.forcedWholeStep, capture.forcedVocalSlew]
+    .filter(f => Number.isFinite(f?.at) && Number.isFinite(f?.deltaMs));
+  const expectedOrigin = at => origin + shifts.reduce((sum, f) => sum + (at >= f.at ? f.deltaMs : 0), 0);
   const mappings = capture.scheduler?.filter(s => Number.isFinite(s.clockOffset) &&
-    Math.abs(s.transportOrigin - skew - origin) <= 50);
+    Math.abs(s.transportOrigin - skew - expectedOrigin(s.at)) <= 50);
   const firstKick = capture.sources?.find(s => s.tag === 'kick' && s.at >= Math.max(since, mappings?.[0]?.at));
   const anchor = firstKick ? mappings.filter(s => s.at <= firstKick.at).at(-1) :
     mappings?.filter(s => s.at <= since).at(-1) ?? mappings?.[0];

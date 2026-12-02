@@ -80,7 +80,7 @@ console.log('Club sync desktop viewport passed: explicit Mac window; Linux launc
 
 const renderingLine = source.split('\n').find(line => line.includes('const rendering ='));
 for (const spec of [{}, { joinDelay: 10000 }, { hostSkew: 2000 }, { freezeMs: 800 }]) {
-  const rendering = runInNewContext(`${renderingLine}; rendering`, { spec, prejoin: false, handoffMix: false });
+  const rendering = runInNewContext(`${renderingLine}; rendering`, { spec, prejoin: false, handoffMix: false, auditStyle: undefined });
   assert.equal(rendering.limitPaint, true);
   assert.equal(rendering.hideStage, true);
 }
@@ -120,3 +120,18 @@ assert.deepEqual(JSON.parse(JSON.stringify(context.__clubAudio.sources[0].stops)
 assert.throws(() => runInNewContext('osc.stop(-1)', context), /negative stop/);
 assert.equal(context.__clubAudio.sources[0].stops.length, 2);
 console.log('Club sync source stops passed: native arguments/return/errors preserved; repeated, default and untracked stops');
+
+const scenariosStart = source.indexOf('const SCENARIOS = [');
+const scenariosEnd = source.indexOf('];', scenariosStart) + 2;
+const captureGuardStart = source.indexOf("assert.ok(!options['output-capture']");
+const captureGuardEnd = source.indexOf("assert.ok(/^\\d+$/.test", captureGuardStart);
+const checkCaptureGuard = (selectedScenarios, extra = {}) => runInNewContext(
+  `${source.slice(scenariosStart, scenariosEnd)}\n${source.slice(captureGuardStart, captureGuardEnd)}`,
+  { assert, process: { platform: 'linux' }, selectedScenarios, options: { 'output-capture': 'listener-first', ...extra } },
+);
+for (const names of [['cold-invite-first-downbeat'], ['short-wake-mix'], ['background-wake-mix'], ['short-wake'], ['background-wake'], ['downbeat-wake'], ['short-wake-mix', 'background-wake-mix', 'downbeat-wake']]) {
+  checkCaptureGuard(names);
+}
+checkCaptureGuard(['short-wake-mix'], { 'whole-step-test': true });
+assert.throws(() => checkCaptureGuard(['late-join']), /Output capture requires/);
+console.log('Club sync output-capture guard passed: cold-downbeat, wake, and whole-step scenarios allowed; non-wake dry scenarios rejected');
