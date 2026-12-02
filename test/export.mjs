@@ -120,6 +120,18 @@ for (const [style, seed] of [['neosoul', 42], ['deephouse', 7], ['hypnotic', 3]]
   console.log(`${style} ${seed}: ${r.tracks.map((t) => `${t.name} ${t.notes}`).join(', ')}`);
 }
 
+{
+  const s = song('hardtechno', 42);
+  const delayed = parseMidi(songMidi(s).bytes).tracks;
+  const undelayed = parseMidi(songMidi(s, { playbackStyle: 'peak' }).bytes).tracks;
+  const notes = (tracks, name) => tracks.find((t) => t.name === name).notes;
+  const hook = notes(delayed, 'Hook'), reference = notes(undelayed, 'Hook');
+  assert.equal(hook.length, reference.length);
+  assert(hook.every((n, i) => Math.abs(n.tick - reference[i].tick - 0.6 * PPQ / 4) <= 2),
+    'Hard Techno MIDI hook keeps the sequencer delay');
+  assert.deepEqual(notes(delayed, 'Kick'), notes(undelayed, 'Kick'), 'Hard Techno hook delay leaves MIDI kick timing alone');
+}
+
 for (const [seed, chords, hook] of [[7, 42, 68], [503, 71, 73]]) {
   const { tracks } = parseMidi(songMidi(song('drill', seed)).bytes);
   assert.deepEqual(tracks.find((t) => t.name === 'Chords').programs, [chords], `Drill ${seed} chord instrument`);
