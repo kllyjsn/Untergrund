@@ -2167,7 +2167,8 @@ export class Engine {
     g.gain.exponentialRampToValueAtTime(EPS * k, t + last + p.decay);
     // Under a piano riff note the clap clears the 2–5 kHz band where the note's hammer speaks.
     let pre = hp;
-    if (underHook && this.playbackStyle === 'lofihiphop') {
+    // underHook names the riff's keys voice, so a Deep House pattern inside a Lo-Fi song keeps the Deep House carve.
+    if (underHook === 'tapekeys') {
       const carve = this.filter('peaking', 3000, 1.4); carve.gain.value = LOFI_TAPEKEYS_CLAP_CARVE; pre = hp.connect(carve);
     } else if (underHook) {
       // A shelf gives back the air the carve's skirt takes above 5 kHz, so the carved backbeat matches the other one.
@@ -6320,7 +6321,7 @@ export class Sequencer {
           // The final chorus's dropout bar leaves only the lead or the chords: no drum is planned or replanned into it.
           if (!current || current.peak === 'dropout') return null;
           const hit = this.gridHit.call(hitContext, id, current, grid);
-          if (hit?.method === 'trigger' && id === 'clap' && underRiff) hit.args[3] = true;
+          if (hit?.method === 'trigger' && id === 'clap' && underRiff) hit.args[3] = pat.hook.v;
           return hit && { ...hit, key: JSON.stringify([hit.method, ...hit.args]), step, scale, harm };
         });
         if (id === 'kick') kickAt = hit?.time;
@@ -6333,7 +6334,7 @@ export class Sequencer {
       const hit = this.gridHit(id, pat, grid);
       // Under the piano riff the chord stab still plays, but softer, so the riff's attack reads over it.
       if (hit && id === 'stab' && underRiff) hit.args[2] *= DEEP_KEYS_STAB_UNDER;
-      if (hit?.method === 'trigger' && id === 'clap' && underRiff) hit.args[3] = true;
+      if (hit?.method === 'trigger' && id === 'clap' && underRiff) hit.args[3] = pat.hook.v;
       if (hit) e[hit.method](...hit.args);
       if (id === 'kick') kickAt = hit?.time;
     }
