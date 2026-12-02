@@ -1198,7 +1198,7 @@ export class Engine {
     const previous = this.cancelScheduledParams;
     this.cancelScheduledParams = cancelScheduled;
     try {
-      const beforeClip = this.playbackStyle === 'euphoric';
+      const beforeClip = SECTION_BEFORE_CLIP.has(this.playbackStyle);
       if (this.sectionBeforeClip !== beforeClip) {
         const inactive = (beforeClip ? this.secGain : this.secPreGain).gain;
         inactive.cancelScheduledValues(this.at || this.ctx.currentTime);
@@ -5366,7 +5366,7 @@ export class Engine {
   }
 
   sectionGain(t, db, ramp = 0) {
-    const g = (this.playbackStyle === 'euphoric' ? this.secPreGain : this.secGain).gain, v = 10 ** (db / 20);
+    const g = (SECTION_BEFORE_CLIP.has(this.playbackStyle) ? this.secPreGain : this.secGain).gain, v = 10 ** (db / 20);
     g.cancelScheduledValues(t);
     if (ramp) {
       const [from, dur, hold = 0] = ramp, start = 10 ** (from / 20);
@@ -5882,6 +5882,8 @@ const SECTION_DB = { verse: -1.8, chorus: 0.45 };
 // Styles that move between sections with filter glides instead of risers, snare rolls and impacts.
 const SMOOTH = new Set(['minimal']);
 const STYLE_SECTION_DB = { pop: { verse: -0.9 }, rnb: { chorus: 0.25 }, deephouse: { chorus: 0.25 }, country: { verse: -0.8 } };
+// Styles whose section levels go into the clipper rather than after it, so a lifted section (Deep House's final chorus) cannot push peaks past the clip.
+const SECTION_BEFORE_CLIP = new Set(['euphoric', 'deephouse']);
 const DEEP_HOUSE_DB = { intro: -5.5, verse: -4.4, bridge: -4.5, chorus: -0.95, final: 0.25, buildFrom: -4.1, buildTo: -2.2 };
 
 // A song's feeling (js/feel.js) shapes how it is performed; a song without one plays exactly as written.

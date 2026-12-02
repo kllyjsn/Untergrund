@@ -337,8 +337,8 @@ const deepHouseBuild = await withChrome((run) => run(`(async () => {
   const seq = new Sequencer(engine, s);
   const source = ctx.createConstantSource();
   engine.out.disconnect();
-  engine.secGain.disconnect();
-  source.connect(engine.secGain).connect(ctx.destination);
+  engine.secPreGain.disconnect();
+  source.connect(engine.secPreGain).connect(ctx.destination);
   source.start();
   seq.startAt(from * 16, 0);
   for (let i = 0; i <= buildBars; i++) seq.advanceBar((from + i) * 16, i * bar);
