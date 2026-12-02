@@ -1,6 +1,6 @@
 // Hydrates the server-rendered public pages (/t/<id>, /a/<handle>): artwork, instant playback, follow, share.
 import { h } from './ui.js';
-import { drawArtwork, artSeed } from './artwork.js';
+import { drawArtwork } from './artwork.js';
 import { STYLES } from './state.js';
 import { KEYS, SCALES } from './params.js';
 import { TRAITS } from './artist.js';
@@ -11,11 +11,12 @@ import { analytics, signal, flushEvents } from './analytics.js';
 import { SHARE_REF, newShareRef } from './share-code.js';
 import { publicSongShape } from './song-shape.js';
 import { isFeel } from './feel.js';
+import { formatTime, trackSection } from './track-timing.js';
 
 const data = JSON.parse(document.getElementById('page-data').textContent);
 const main = document.getElementById('page');
 const line = (t) => [STYLES[t.style]?.name, t.bpm && `${t.bpm} BPM`, `${KEYS[t.key] ?? ''} ${(SCALES[t.scale]?.name || 'minor').toLowerCase()}`.trim()].filter(Boolean).join(' · ');
-const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
+const fmt = formatTime;
 let toastTimer = 0;
 function toast(msg) {
   let el = document.querySelector('.pp-toast');
@@ -30,7 +31,7 @@ async function share(url, title) {
   return true;
 }
 const art = (track, size = 900) => {
-  const c = drawArtwork(track.state, { title: track.title, style: STYLES[track.style]?.name, seed: artSeed(track.id), size });
+  const c = drawArtwork(track.state, { title: track.title, style: STYLES[track.style]?.name, size });
   c.setAttribute('aria-label', `Cover art for ${track.title}`);
   return c;
 };
@@ -42,7 +43,7 @@ function countPlay(id) {
   fetch(`/api/tracks?play=${encodeURIComponent(id)}`, { method: 'POST' }).catch(() => {});
 }
 
-const player = createPlayer({ onStart: () => current?.onStart?.(), onBar: (bar, total) => current?.onBar(bar, total), onEnd: () => current?.onEnd() });
+const player = createPlayer({ onStart: (bar) => current?.onStart?.(bar), onBar: (bar, total) => current?.onBar(bar, total), onTime: (elapsed, total) => current?.onTime?.(elapsed, total), onEnd: () => current?.onEnd() });
 let current = null;
 // Listen signals for the release player (docs/listen-signals.md). A visitor who came through a shared link (?r=<ref>)
 // carries that ref as `via`; analytics' Do Not Track/GPC/automation opt-outs apply here as in the app.
@@ -97,24 +98,40 @@ function trackView(track, artist, { localOnly = false } = {}) {
   const song = songOf(track.state), total = songBars(song), secs = player.duration(song);
   const ctx = listenContext(track, song), react = publicReactions(() => ctx);
   const cells = Array.from({ length: total }, () => h('i'));
-  const time = h('span', { class: 'pp-time' }, fmt(secs));
+  const time = h('span', { class: 'pp-time', 'aria-label': 'Track time' }, `0:00 / ${fmt(secs)}`);
+  const section = h('span', { class: 'pp-section' }, `${trackSection(song)} · BAR 1 / ${total}`);
+  const status = h('span', { class: 'pp-status' }, 'READY TO PLAY');
   const btn = h('button', { class: 'pp-play', type: 'button', 'aria-label': `Play ${track.title}` }, h('i'), h('span', {}, 'Play'));
-  const setBtn = (on) => { btn.classList.toggle('on', on); btn.lastChild.textContent = on ? 'Stop' : 'Play'; btn.setAttribute('aria-label', `${on ? 'Stop' : 'Play'} ${track.title}`); document.body.classList.toggle('pp-playing', on); };
-  const reset = () => { setBtn(false); cells.forEach((c) => { c.className = ''; }); time.textContent = fmt(secs); };
+  const stopBtn = h('button', { class: 'pp-stop', type: 'button', disabled: true }, 'Stop');
+  const setBtn = (on, ready = false) => {
+    const active = current === ctl;
+    const loading = !ready && active && player.loading, paused = !ready && active && player.paused;
+    const action = loading ? 'Loading instruments…' : on ? 'Pause' : paused ? 'Resume' : 'Play';
+    btn.classList.toggle('on', on && !loading); btn.disabled = loading;
+    btn.setAttribute('aria-busy', String(loading));
+    btn.lastChild.textContent = action; btn.setAttribute('aria-label', `${action} ${track.title}`);
+    stopBtn.disabled = !on && !paused;
+    stopBtn.textContent = loading ? 'Cancel loading' : 'Stop';
+    status.textContent = loading ? 'LOADING INSTRUMENTS' : on ? 'NOW PLAYING' : paused ? 'PAUSED' : 'READY TO PLAY';
+    document.body.classList.toggle('pp-playing', on && !loading);
+  };
+  const reset = () => { setBtn(false, true); cells.forEach((c) => { c.className = ''; }); time.textContent = `0:00 / ${fmt(secs)}`; section.textContent = `${trackSection(song)} · BAR 1 / ${total}`; };
   const ctl = {
-    onStart: () => {
+    onStart: (bar = 0) => {
       setBtn(true); countPlay(track.id);
-      listens.begin(ctx, updateHeardPosition(0, total)); paintReactions();
+      listens.begin(ctx, updateHeardPosition(bar, total)); paintReactions();
     },
-    onBar: (bar) => { updateHeardPosition(bar, total); cells.forEach((c, i) => { c.className = i < bar ? 'past' : i === bar ? 'now' : ''; }); time.textContent = `${fmt((bar / total) * secs)} / ${fmt(secs)}`; },
+    onBar: (bar) => { updateHeardPosition(bar, total); cells.forEach((c, i) => { c.className = i < bar ? 'past' : i === bar ? 'now' : ''; }); section.textContent = `${trackSection(song, bar * 16)} · BAR ${bar + 1} / ${total}`; },
+    onTime: (elapsed, duration) => { const text = `${fmt(elapsed)} / ${fmt(duration)}`; if (time.textContent !== text) time.textContent = text; },
     reset,
-    onEnd: () => { listens.end(heardPos, { finished: true }); reset(); },
+    onEnd: () => { listens.end(heardPos, { finished: true }); setBtn(false); status.textContent = 'FINISHED'; time.textContent = `${fmt(secs)} / ${fmt(secs)}`; cells.forEach((c) => { c.className = 'past'; }); },
   };
   btn.onclick = () => {
-    if (player.playing && current === ctl) { player.stop(); listens.end(heardPos); reset(); return; }
+    if (current === ctl && player.playing) { player.pause(); listens.end(heardPos); setBtn(false); return; }
+    if (current === ctl && player.paused) { player.resume(); return; }
     startTrack(ctl, track.state, localOnly ? '' : track.id); setBtn(true);
-    if (player.loading) btn.lastChild.textContent = 'Loading instruments…';
   };
+  stopBtn.onclick = () => { if (current === ctl) { player.stop(); listens.end(heardPos); } reset(); };
   // Sharing from the release page mints its own ref, like the app's share sheet: one per page view, so every link
   // shared from it joins to the listen's single share signal.
   const shareRelease = () => {
@@ -138,10 +155,12 @@ function trackView(track, artist, { localOnly = false } = {}) {
       by,
       h('div', { class: 'pp-meta' }, line(track)),
       remixOf(track),
-      h('div', { class: 'pp-progress', 'aria-hidden': 'true' }, h('div', { class: total > 64 ? 'pp-cells dense' : 'pp-cells' }, cells), time),
-      h('div', { class: 'pp-actions' }, btn, react,
+      status,
+      h('div', { class: 'pp-actions' }, btn, stopBtn, react,
         localOnly ? null : h('button', { class: 'pp-share', type: 'button', onclick: shareRelease }, 'Share'),
         data.room ? h('a', { class: 'pp-link', href: `/?room=${encodeURIComponent(data.room)}` }, 'Join the live room') : null),
+      h('div', { class: 'pp-progress', role: 'group', 'aria-label': 'Song arrangement (not seekable)' }, section, time,
+        h('div', { class: total > 64 ? 'pp-cells dense' : 'pp-cells', 'aria-hidden': 'true' }, cells)),
       h('dl', { class: 'pp-facts' }, fact('Released', date), fact('Length', fmt(secs)), fact('Made in', 'UNTERGRUND')),
       localOnly ? h('p', { class: 'pp-note' }, 'Only this browser can open this page until public storage is connected.') : null));
   if (!page.isConnected) main.replaceChildren(page);
@@ -186,7 +205,7 @@ function trackRows(tracks, sub = line) {
       startTrack(ctl, t.state, t.id); play.classList.add('on'); play.setAttribute('aria-label', `Stop ${t.title}`);
     };
     const row = h('li', { class: 'pp-row' },
-      h('a', { href: `/t/${t.id}` }, h('img', { src: `/api/page?og=${encodeURIComponent(t.id)}`, alt: '', loading: 'lazy' }),
+      h('a', { href: `/t/${t.id}` }, h('img', { src: `/api/page?og=${encodeURIComponent(t.id)}&v=3`, alt: '', loading: 'lazy' }),
         h('span', {}, h('b', {}, t.title), h('small', {}, sub(t)))), h('div', { class: 'pp-row-actions' }, react, play), bar);
     return row;
   });

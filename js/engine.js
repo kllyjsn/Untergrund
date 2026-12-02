@@ -12,7 +12,7 @@ import { isJazz, jazzStyle, jazzHarmony, jazzBass, jazzVoicing, jazzNotes, jazzN
 import { funkBass, funkGroove, funkNotes, FUNK_KICK, FUNK_SNARE, FUNK_COMP, FUNK_GUITAR } from './jazzfunk.js';
 import { recordedJazzWind, HARMON_BANKS, trumpetStaccatoLayer } from './jazz-winds.js';
 import { bossaGrip, bossaLine, bossaPocket, bossaRhythm, BOSSA_KICK, BOSSA_HAT, BOSSA_BASS } from './bossa.js';
-import { leadPreset, dbGain, STAB_TRIM_DB, HOOK_TRIM_DB, HOOK_LOW_DB, STAB_SHELF_HZ, TECHNO_HOOK_SPACE } from './lead.js';
+import { leadPreset, dbGain, STAB_TRIM_DB, HOOK_TRIM_DB, POP_HOOK_TRIM_DB, POP_VOCAL, HOOK_LOW_DB, STAB_SHELF_HZ, TECHNO_HOOK_SPACE } from './lead.js';
 import { lowEnd } from './lowend.js';
 import { HIPHOP, stringStopSections } from './hiphop.js';
 import { midiHz, makeNoise, makeIR, driveCurve, clipCurve, satCurve, SAT_HEADROOM, peakGuardCurve } from './dsp.js';
@@ -412,6 +412,7 @@ const REGGAETON_GUITAR_HOOK_EQ = [
   [2958.34, 18.65, -18.9], [3085.16, 75.05, -20.79],
 ];
 const DEEP_KEYS_GAIN = 4.2, DEEP_KEYS_STAB_UNDER = 0.35, DEEP_KEYS_CLAP_CARVE = -12;
+const LOFI_TAPEKEYS_ONSET = 0.18;
 // Deep House's clap, hats and shaker carry the groove's snap and the top of the mix, so they ride above their faders.
 // The Studio's selected genre, for untagged patterns in projects with no song style; js/main.js sets it, so exports get it too.
 let studioStyle = () => undefined;
@@ -1101,6 +1102,7 @@ export class Engine {
 
   // ---------- params ----------
   setTo(param, v, immediate) {
+    if (this.cancelScheduledParams) param.cancelScheduledValues(this.ctx.currentTime);
     // this.at: a song handoff schedules the whole mix change onto its downbeat
     if (this.jamAt != null) {
       // Hold whatever automation is running (a section fade) up to the boundary so the outgoing bar plays out.
@@ -1192,29 +1194,33 @@ export class Engine {
     this.applyAll();
   }
 
-  applyAll() {
-    const beforeClip = this.playbackStyle === 'euphoric';
-    if (this.sectionBeforeClip !== beforeClip) {
-      const inactive = (beforeClip ? this.secGain : this.secPreGain).gain;
-      inactive.cancelScheduledValues(this.at || this.ctx.currentTime);
-      this.setTo(inactive, 1, true);
-      this.sectionBeforeClip = beforeClip;
-    }
-    for (const id of TRACK_IDS) for (const k of Object.keys(this.state.params[id])) this.applyParam(id, k, true);
-    this.trimApplied = this.trimStyle;
-    for (const k of Object.keys(this.state.master)) this.applyMaster(k, true);
-    // Per-genre (and per-masterwork) make-up gain into the limiter so every song lands on its loudness target (js/loudness.js).
-    const piece = this.state.patterns?.find((p) => p.score?.piece)?.score.piece;
-    this.setTo(this.limIn.gain, 0.5 * makeupGain(this.state.artist?.style, piece), true);
-    this.setTo(this.glue.threshold, this.hardTechno ? -8 : -14, true);
-    this.setTo(this.glue.ratio, this.hardTechno ? 1.3 : 2.5, true);
-    this.setTo(this.glue.attack, this.hardTechno ? 0.035 : 0.015, true);
-    this.setTo(this.limiter.threshold, this.hardTechno ? -3 : -6, true);
-    this.setTo(this.limiter.knee, this.hardTechno ? 1 : 3, true);
-    this.applyOutputTrim(true);
-    this.applyTone();
-    this.applyPaletteWidth();
-    this.applyStrips();
+  applyAll({ cancelScheduled = false } = {}) {
+    const previous = this.cancelScheduledParams;
+    this.cancelScheduledParams = cancelScheduled;
+    try {
+      const beforeClip = this.playbackStyle === 'euphoric';
+      if (this.sectionBeforeClip !== beforeClip) {
+        const inactive = (beforeClip ? this.secGain : this.secPreGain).gain;
+        inactive.cancelScheduledValues(this.at || this.ctx.currentTime);
+        this.setTo(inactive, 1, true);
+        this.sectionBeforeClip = beforeClip;
+      }
+      for (const id of TRACK_IDS) for (const k of Object.keys(this.state.params[id])) this.applyParam(id, k, true);
+      this.trimApplied = this.trimStyle;
+      for (const k of Object.keys(this.state.master)) this.applyMaster(k, true);
+      // Per-genre (and per-masterwork) make-up gain into the limiter so every song lands on its loudness target (js/loudness.js).
+      const piece = this.state.patterns?.find((p) => p.score?.piece)?.score.piece;
+      this.setTo(this.limIn.gain, 0.5 * makeupGain(this.state.artist?.style, piece), true);
+      this.setTo(this.glue.threshold, this.hardTechno ? -8 : -14, true);
+      this.setTo(this.glue.ratio, this.hardTechno ? 1.3 : 2.5, true);
+      this.setTo(this.glue.attack, this.hardTechno ? 0.035 : 0.015, true);
+      this.setTo(this.limiter.threshold, this.hardTechno ? -3 : -6, true);
+      this.setTo(this.limiter.knee, this.hardTechno ? 1 : 3, true);
+      this.applyOutputTrim(true);
+      this.applyTone();
+      this.applyPaletteWidth();
+      this.applyStrips();
+    } finally { this.cancelScheduledParams = previous; }
   }
 
   applyPaletteWidth() {
@@ -1275,18 +1281,33 @@ export class Engine {
   // growl over mud, the chord instruments are carved out of 200-500 Hz and given presence.
   // Club styles keep flat strips: their voices are synthesized to sit already.
   applyStrips() {
+    if (this.cancelScheduledParams) {
+      for (const timer of this.stripSwapTimers || []) clearTimeout(timer);
+      this.stripSwapTimers?.clear();
+    }
     const pk = pocketOf(this.state.master), mode = pk?.band ? pk.name : this.soulBand() ? 'SOUL' : null;
-    if (mode === this.stripMode) return;
+    if (mode === this.stripMode && !this.cancelScheduledParams) return;
     // A band plays in a live room: the band and drum spaces get early reflections and a shorter, drier tail.
     // During a handoff (this.at set) the change lands on the incoming song's downbeat, not when it is queued.
     const c = this.ctx, at = this.at > c.currentTime ? this.at : 0;
-    const set = (prm, v) => (at ? prm.setValueAtTime(v, at) : (prm.value = v));
-    if (!!mode !== !!this.stripMode) {
+    const set = (prm, v) => {
+      if (this.cancelScheduledParams) prm.cancelScheduledValues(c.currentTime);
+      if (at) prm.setValueAtTime(v, at); else prm.value = v;
+    };
+    // stripMode follows the scheduler; stripIRBand follows the buffers actually
+    // installed. A rollback must not replace the still-correct IR and its tail.
+    const previousRoom = this.cancelScheduledParams ? this.stripIRBand : this.stripMode;
+    if (!!mode !== !!previousRoom) {
       const swap = () => {
         this.bandConv.buffer = makeIR(c, ...IR[mode ? 'liveBand' : 'band']);
         this.roomConv.buffer = makeIR(c, ...IR[mode ? 'liveRoom' : 'room']);
+        this.stripIRBand = !!mode;
       };
-      if (at && !(typeof OfflineAudioContext !== 'undefined' && c instanceof OfflineAudioContext)) setTimeout(swap, (at - c.currentTime) * 1000); else swap();
+      if (at && !(typeof OfflineAudioContext !== 'undefined' && c instanceof OfflineAudioContext)) {
+        this.stripSwapTimers ||= new Set();
+        const timer = setTimeout(() => { this.stripSwapTimers.delete(timer); swap(); }, (at - c.currentTime) * 1000);
+        this.stripSwapTimers.add(timer);
+      } else swap();
     }
     this.stripMode = mode;
     for (const id of TRACK_IDS) {
@@ -1398,6 +1419,9 @@ export class Engine {
   }
 
   applyDelayTime(immediate = false) {
+    if (this.cancelScheduledParams) {
+      for (const p of [this.dL.delayTime, this.dR.delayTime, this.dubEcho?.delay.delayTime]) p?.cancelScheduledValues(this.ctx.currentTime);
+    }
     const steps = DELAY_TIMES[Math.round(this.state.master.dlyTime)].steps;
     const t = Math.min(3.9, steps * this.stepDur);
     if (this.dubEcho) this.setTo(this.dubEcho.delay.delayTime, t, immediate);
@@ -2554,7 +2578,8 @@ export class Engine {
     const funk = jazzStyle(this.state, this.playingPattern) === 'jazzfunk';
     const level = this.minimal ? Math.round(p.voice) === 7 ? 2.52 : 1.18 : 1;
     const damped = this.state.artist?.style === 'breaks' && Math.round(p.voice) === 1;
-    const lp = this.filter('lowpass', funk ? Math.min(2600, p.cutoff * 1.3) : Math.min(9000, p.cutoff * (this.minimal ? 1.8 : 2.5)), this.minimal ? -3.0103 + Math.max(0, Math.min(20, p.reso)) : 0.5);
+    const lofi = this.playbackStyle === 'lofihiphop' && !p.rhodesLine;
+    const lp = this.filter('lowpass', lofi ? Math.min(1200, p.cutoff * 1.3) : funk ? Math.min(2600, p.cutoff * 1.3) : Math.min(9000, p.cutoff * (this.minimal ? 1.8 : 2.5)), this.minimal ? -3.0103 + Math.max(0, Math.min(20, p.reso)) : 0.5);
     if (felt) lp.frequency.value *= 0.75 + 0.5 * Math.max(0, Math.min(1, v));
     const trem = c.createStereoPanner();
     const lfo = c.createOscillator(); lfo.frequency.value = 4.8;
@@ -2563,9 +2588,9 @@ export class Engine {
     // Soft ARTICULATION is a mellow, felt-damped Rhodes; hard playing brings out the bark and the tine.
     const bite = 0.4 + 1.2 * Math.max(0, Math.min(1, p.env ?? 0.5));
     iv.forEach((n, k) => {
-      const f = midiHz(root + n), vel = v * (0.85 + hash(t * 97, k) * 0.3);
+      const f = midiHz(root + n), vel = v * (0.85 + hash(t * 97, k) * 0.3) * (lofi ? Math.min(1, 880 / f) ** 3 : 1);
       // A smooth style's upper tines bark less, as a real Rhodes does, so high chords stay round instead of ringing.
-      const reg = damped ? Math.min(1, 200 / f) ** 4 : funk ? Math.min(1, 330 / f) ** 1.5 : this.minimal ? Math.min(1, 523 / f) : 1;
+      const reg = damped || lofi ? Math.min(1, 200 / f) ** 4 : funk ? Math.min(1, 330 / f) ** 1.5 : this.minimal ? Math.min(1, 523 / f) : 1;
       const car = c.createOscillator(); car.frequency.value = f; car.detune.value = (k % 2 ? 1 : -1) * p.detune * 0.15;
       if (felt) car.detune.value += (hash(root + n, k + 91) - 0.5) * 1.6;
       const mod = c.createOscillator(); mod.frequency.value = f * (this.minimal ? 0.5 : 1);
@@ -2575,7 +2600,7 @@ export class Engine {
       modAmt.gain.setTargetAtTime(f * 0.15 * reg, t + 0.005, 0.12 + p.env * 0.3);
       const tine = c.createOscillator(); tine.frequency.value = f * 14;
       const tineAmt = this.gain(0); tine.connect(tineAmt).connect(car.frequency);
-      tineAmt.gain.setValueAtTime(damped || funk ? 0 : f * 2.5 * vel * bite * (p.tine ?? 1) * (felt ? 0.65 : 1), t);
+      tineAmt.gain.setValueAtTime(damped || funk || lofi ? 0 : f * 2.5 * vel * bite * (p.tine ?? 1) * (felt ? 0.65 : 1), t);
       tineAmt.gain.setTargetAtTime(0, t + 0.002, 0.018);
       const amp = this.gain(0);
       amp.gain.setValueAtTime(EPS, t);
@@ -4366,6 +4391,19 @@ export class Engine {
     }
     if (voice === 'tapekeys') {
       const out = this.hookBus || this.ch.stab.input;
+      const lofiOnset = () => {
+        if (this.playbackStyle !== 'lofihiphop' || typeof this.noiseSrc !== 'function' || !Number.isFinite(v) || v <= 0) return;
+        const onset = this.noiseSrc(t, 0.035);
+        const hp = this.filter('highpass', 2000, -3.0103);
+        const lp = this.filter('lowpass', 4500, -3.0103);
+        const amp = this.gain(0);
+        const peak = Math.min(1.3, v) * LOFI_TAPEKEYS_ONSET;
+        amp.gain.setValueAtTime(0, t);
+        amp.gain.linearRampToValueAtTime(peak, t + 0.004);
+        amp.gain.setTargetAtTime(0, t + 0.008, 0.009);
+        onset.connect(hp).connect(lp).connect(amp).connect(out);
+        this.retire(onset, hp, lp, amp);
+      };
       if (RHODES_STYLES.has(jazzStyle(this.state, this.playingPattern) ?? this.playbackStyle)) {
         const raw = 60 + k + oct * 12 + n;
         const phrase = this.playbackStyle === 'lofihiphop' ? rhodesLoFiPhrase([raw]) : null;
@@ -4373,11 +4411,18 @@ export class Engine {
           : this.playbackStyle === 'lofihiphop' ? phrase?.shift ?? null : rhodesLineOctave(this.state);
         if (shift === null) return;
         const fm = Object.hasOwn(expression, 'rhodesFM') ? expression.rhodesFM : phrase?.fm;
-        if (fm) return this.keys(t, v * 0.53, [n], 60 + k + oct * 12 + shift,
-          { ...p, cutoff: 680, env: 0.08, tine: 0.08, decay: dur * 0.52, rhodesFM: true, rhodesLine: true }, out);
+        if (fm) {
+          lofiOnset();
+          return this.keys(t, v * 0.53, [n], 60 + k + oct * 12 + shift,
+            { ...p, cutoff: 680, env: 0.08, tine: 0.08, decay: dur * 0.52, rhodesFM: true, rhodesLine: true }, out);
+        }
         const pitch = raw + shift;
-        if (this.rhodesKeys(t, v * 0.53, [0], pitch, { ...p, cutoff: 680, rhodesLine: true, rhodesHold: dur }, out)) return;
+        if (this.rhodesKeys(t, v * 0.53, [0], pitch, { ...p, cutoff: 680, rhodesLine: true, rhodesHold: dur }, out)) {
+          lofiOnset();
+          return;
+        }
       }
+      lofiOnset();
       return this.keys(t, v * 0.53, [n], 60 + k + oct * 12, { ...p, cutoff: 680, env: 0.08, tine: 0.08, decay: dur * 0.52 }, out);
     }
     if (voice === 'phonkbell') return this.phonkBell(t, v, midiHz(60 + k + oct * 12 + n), dur, strong);
@@ -4509,8 +4554,9 @@ export class Engine {
       return this.recordedNote(set, t, g, m, ring, dest, 0, kind, v / 1.3, false, {}, bend);
     }
     const f = midiHz(60 + k + oct * 12 + n), preset = leadPreset(voice, pocketOf(this.state.master)?.name);
-    const L = this.hardTechno ? { ...preset, cut: 380, env: 500, spread: 10, atk: 0.18, sus: 0.45, rel: 0.6, level: 0.12, bite: 0, air: 0.2 } : preset;
-    const hdb = this.soulBand() ? 0 : HOOK_TRIM_DB[voice] || 0;
+    const pop = this.playbackStyle === 'pop', popVocal = pop && voice === 'vocal';
+    const L = this.hardTechno ? { ...preset, cut: 380, env: 500, spread: 10, atk: 0.18, sus: 0.45, rel: 0.6, level: 0.12, bite: 0, air: 0.2 } : popVocal ? { ...preset, ...POP_VOCAL } : preset;
+    const hdb = this.soulBand() ? (pop && POP_HOOK_TRIM_DB[voice]) || 0 : HOOK_TRIM_DB[voice] || 0;
     const festival = this.playbackStyle === 'trap' && [0, 2].includes(Math.round(p.voice)), lift = festival && Math.round(p.voice) === 2 ? 3 : 0;
     const out = this.trimOut(`hook-${voice}:${hdb + lift}`, hdb + lift, synth ? this.technoHookOut(voice) : this.hookBus || this.ch.stab.input, (voice === 'softmallet' ? 4 : HOOK_LOW_DB) + lift);
     if (this.hardTechno) this.hardPalette(t, v / 1.3 * L.level, [f * 2], Math.max(0.2, dur), out, 'air');
@@ -4530,21 +4576,25 @@ export class Engine {
     const tube = c.createWaveShaper(); tube.curve = driveCurve(tubeAmt, Math.tanh(tubeK) / tubeK);
     amp.connect(tube).connect(tame).connect(pan).connect(this.leadTone(L, out));
     const oscs = [], drift = (hash(t * 7, 11) - 0.5) * 9;
-    const vib = len > 0.24 && L.vib[1] ? c.createOscillator() : null, vibDepth = vib ? this.gain(0) : null;
+    const vib = (len > 0.24 || popVocal) && L.vib[1] ? c.createOscillator() : null, vibDepth = vib ? this.gain(0) : null;
     if (vib) {
       const rate = L.vib[0] + hash(t, 12) * 0.6, wait = Math.min(0.22, len * 0.3);
       const depth = L.vib[1] * (0.6 + 0.8 * (expression.feel ?? 0.4)) * Math.min(1, len / 0.8);
       vib.frequency.setValueAtTime(rate * 0.85, t);
       vib.frequency.linearRampToValueAtTime(rate * 1.08, t + len);
-      vibDepth.gain.setValueAtTime(0, t);
-      vibDepth.gain.setValueAtTime(0, t + wait);
+      // A singer's pitch is never parked: a little movement from the first syllable keeps the partials from ringing as lines.
+      vibDepth.gain.setValueAtTime(popVocal ? L.vib[1] * 0.8 : 0, t);
+      vibDepth.gain.setValueAtTime(popVocal ? L.vib[1] * 0.8 : 0, t + wait);
       vibDepth.gain.linearRampToValueAtTime(depth, t + Math.max(wait + 0.05, len * 0.85));
       vib.connect(vibDepth);
       oscs.push(vib);
     }
     const osc = (type, freq, det = 0, g = 1, dst = null) => {
       const o = c.createOscillator(), mul = freq / f; o.type = type; o.detune.value = det + drift;
-      if (L.bend) {
+      if (L.scoop && !from) {
+        o.detune.setValueAtTime(det + drift + L.scoop * vn, t);
+        o.detune.setTargetAtTime(det + drift, t, 0.03);
+      } else if (L.bend) {
         o.detune.setValueAtTime(det + drift + (from ? 0 : L.bend * vn), t);
         o.detune.linearRampToValueAtTime(det + drift, t + 0.032);
         o.detune.linearRampToValueAtTime(det + drift - L.bend * 0.35, t + Math.max(0.07, len));
@@ -4579,14 +4629,29 @@ export class Engine {
       const vowelA = this.filter('bandpass', 720 + 100 * b, 2.2);
       const vowelB = this.filter('bandpass', 1180 + 220 * b, 2.8);
       const source = this.gain(0.75), formants = this.gain(0.22);
-      osc('triangle', f, 0, 0.8, source);
-      osc('sawtooth', f, 2, 0.16, source);
-      source.connect(body).connect(amp);
+      // Above the presence band a sung tone falls away; the open synth top only reads as a whistle.
+      const top = popVocal ? this.filter('highshelf', 6500, 0.7) : null, into = top || amp;
+      if (top) { top.gain.value = POP_VOCAL.top; top.connect(amp); }
+      // A triangle's third harmonic is its loudest overtone and rings as one steady line over a held pop note:
+      // a narrow cut that follows the note (and its vibrato) evens it into the rest of the partials.
+      const third = popVocal ? this.filter('peaking', 3 * f, 4) : null, voiced = third || source;
+      if (third) { third.gain.value = POP_VOCAL.third; vibDepth?.connect(third.detune); third.connect(source); }
+      osc('triangle', f, 0, 0.8, voiced);
+      osc('sawtooth', f, 2, 0.16, voiced);
+      source.connect(body).connect(into);
       source.connect(vowelA).connect(formants);
       source.connect(vowelB).connect(formants);
-      formants.connect(amp);
+      formants.connect(into);
+      if (popVocal) {
+        // The singer's formant: a sung line projects in a 2.5–3.5 kHz band, where the keys and strings thin out.
+        const ring = this.filter('bandpass', 2500 + 250 * b, 0.9), rg = this.gain(0);
+        // It is brightest on the word's onset, the way a singer leans into a syllable, then settles.
+        rg.gain.setValueAtTime(1.2, t);
+        rg.gain.setTargetAtTime(0.7, t + 0.03, 0.05);
+        source.connect(ring).connect(rg).connect(into);
+      }
       amp.gain.setValueAtTime(EPS, t);
-      amp.gain.linearRampToValueAtTime(0.3 * v, t + 0.025);
+      amp.gain.linearRampToValueAtTime(0.3 * v, t + (popVocal ? 0.008 : 0.025));
       amp.gain.setTargetAtTime(0.24 * v, t + 0.05, 0.18);
       amp.gain.setTargetAtTime(0, t + len, 0.09);
     } else if (voice === 'reed') {
@@ -5773,7 +5838,10 @@ export class Engine {
   panic() {
     const now = this.ctx.currentTime;
     this.voxPrev = undefined;
-    this.vocalStop(now);
+    // A scheduler can already be 120 ms ahead when Pause/Stop is pressed.
+    // Release sounding voices, but prevent not-yet-started attacks as well.
+    if (this.queuedNotes) this.discardQueuedNotes(now);
+    else this.vocalStop(now);
     this.handoffCancel();
     this.breakOpen(now);
     this.breath(now, true);
@@ -6201,7 +6269,7 @@ export class Sequencer {
     const hk = sung ? null : pat.hook && !pat.hook.h && this.songBars ? (pat.sec === 'pre' ? this.climb(pat.hook, bar % 4, scale) : this.motif(pat.hook, motifPlan(bar, this.songBars, this.cur, pat.hook.s.filter(Boolean).length), scale)) : pat.hook;
     const leadOn = !s.mutes.stab && (!anySolo || s.solos.stab), busy = sung ? this.songBars && leadOn && sung.busy[i16] : this.songBars && hk && hm && leadOn && hookBusy(hk, abs % 32, hm);
     // A clap under a piano riff note the lead actually plays clears the band where the note's hammer speaks.
-    const underRiff = pat.hook?.v === 'deepkeys' && !!hm && leadOn && !!hk && leadSounds(hk, hm, abs, bar, i16, this.dropNext, this.smooth);
+    const underRiff = (pat.hook?.v === 'deepkeys' || (e.playbackStyle === 'lofihiphop' && pat.hook?.v === 'tapekeys')) && !!hm && leadOn && !!hk && leadSounds(hk, hm, abs, bar, i16, this.dropNext, this.smooth);
     let kickAt;
     for (const id of TRACK_IDS) {
       const on = !held && (!alone || (alone === 'stab' && id === 'stab')) && !s.mutes[id] && (!anySolo || s.solos[id]);

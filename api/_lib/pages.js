@@ -3,6 +3,7 @@
 import { KEYS, SCALES } from '../../js/params.js';
 import { STYLES } from '../../js/state.js';
 import { songFingerprint } from '../../js/listen.js';
+import { artworkSeed } from '../../js/artwork.js';
 import { publicArtistPage, publicTrack } from './accounts.js';
 import { billingConfig, hasProBadge } from './billing.js';
 import { remixTree } from './crate.js';
@@ -79,7 +80,7 @@ export const catalogNo = (id) => {
   return `UG-${(h >>> 0).toString(36).toUpperCase().padStart(6, '0').slice(-6)}`;
 };
 const releaseDate = (iso) => { const d = new Date(iso); return Number.isFinite(d.getTime()) ? d.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' }) : ''; };
-export const ogImageUrl = (site, id) => `${site}/api/page?og=${encodeURIComponent(id)}&v=2`;
+export const ogImageUrl = (site, id) => `${site}/api/page?og=${encodeURIComponent(id)}&v=3`;
 const clubImageUrl = (site, room, id = '') => `${site}/api/page?og_room=${encodeURIComponent(room)}${id ? `&t=${encodeURIComponent(id)}` : ''}&v=club`;
 
 // The release page: cover, title, artist credit, play, share and the "make your own" invitation.
@@ -241,8 +242,8 @@ export async function handlePage(query, { kv, crate, jukebox, site = SITE, og, r
   if (query.og) {
     const t = await publicTrack(kv, crate, query.og);
     if (!t) return { status: 302, location: '/social-card.png' };
-    const { ogImage, artSeed } = og;
-    return { status: 200, type: 'image/png', body: ogImage(t.track.state, artSeed(t.track.id), { title: t.track.title, artist: t.artist?.name || t.track.artist || '', line: trackLine(t.track) }), cache: 'public, max-age=86400, s-maxage=31536000, immutable' };
+    const { ogImage } = og;
+    return { status: 200, type: 'image/png', body: ogImage(t.track.state, artworkSeed(t.track.state), { title: t.track.title, artist: t.artist?.name || t.track.artist || '', line: trackLine(t.track) }), cache: 'public, max-age=86400, s-maxage=31536000, immutable' };
   }
   if (query.t) {
     const t = await publicTrack(kv, crate, query.t);
