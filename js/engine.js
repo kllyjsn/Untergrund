@@ -6115,7 +6115,7 @@ export class Sequencer {
   }
 
   level(t, db, ramp) {
-    const beforeClip = this.e.playbackStyle === 'euphoric';
+    const beforeClip = SECTION_BEFORE_CLIP.has(this.e.playbackStyle);
     if (db === this.secDb && !ramp && beforeClip === this.secBeforeClip) return;
     this.secDb = db;
     this.secBeforeClip = beforeClip;
