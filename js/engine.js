@@ -4437,11 +4437,11 @@ export class Engine {
       const pres = (this.deepKeysPresence ||= new Map());
       if (!pres.has(out)) {
         // The notches take down the samples' partials that ring on as lines once the riff is up front:
-        // G♯'s at 2.51 kHz, C♯5's 4th at 2.24 kHz and D♯5's 5th and 6th at 3.16 and 3.81 kHz.
+        // G♯'s at 2.51 kHz, C♯5's and F♯5's 4th at 2.24 and 2.99 kHz, and D♯5's 5th and 6th at 3.16 and 3.81 kHz.
         const body = this.filter('peaking', 750, 0.9), f = this.filter('peaking', 3000, 0.8), gs = this.filter('peaking', 2512, 20);
-        const cs = this.filter('peaking', 2240, 20), ds5 = this.filter('peaking', 3158, 20), ds6 = this.filter('peaking', 3811, 20);
-        body.gain.value = -9; f.gain.value = 8.5; gs.gain.value = -18; cs.gain.value = -20; ds5.gain.value = -12; ds6.gain.value = -8;
-        body.connect(f).connect(gs).connect(cs).connect(ds5).connect(ds6).connect(out); pres.set(out, body);
+        const cs = this.filter('peaking', 2240, 60), ds5 = this.filter('peaking', 3158, 20), ds6 = this.filter('peaking', 3811, 20), fs4 = this.filter('peaking', 2992, 60);
+        body.gain.value = -9; f.gain.value = 8.5; gs.gain.value = -18; cs.gain.value = -24; ds5.gain.value = -12; ds6.gain.value = -8; fs4.gain.value = -10;
+        body.connect(f).connect(gs).connect(cs).connect(ds5).connect(ds6).connect(fs4).connect(out); pres.set(out, body);
       }
       if (set) {
         const len = Math.max(0.3, Math.min(dur * 1.6, dur + this.stepDur * 1.5));
