@@ -472,6 +472,18 @@ const { Engine, Sequencer, parseChain, scoreKinds, vocalReanchorStep, vocalCross
   }
   s.artist = { style: 'euphoric' }; e.at = 8; e.applyAll();
   assert.deepEqual(events.post.slice(-2), [['cancelScheduledValues', 8], ['setTargetAtTime', 1, 8, 0.004]], 'handoff clears post-clipper sections at its downbeat');
+  s.artist = { style: 'country' }; e.applyAll();
+  e.sectionGain(9, 0.45);
+  events.pre.length = events.post.length = 0;
+  s.artist = { style: 'deephouse' };
+  e.sectionGain(10, -5.5);
+  assert.deepEqual(events.post, [['cancelScheduledValues', 10], ['setValueAtTime', 1, 10]], 'a Country boost after the clipper clears when Deep House takes the next section');
+  assert.equal(events.pre.at(-1)[0], 'setTargetAtTime');
+  events.pre.length = events.post.length = 0;
+  s.artist = { style: 'pop' };
+  e.sectionGain(11, -5.5);
+  assert.deepEqual(events.pre, [['cancelScheduledValues', 11], ['setValueAtTime', 1, 11]], 'Deep House pre-clipper level clears when Pop takes over');
+  assert.equal(events.post.at(-1)[0], 'setTargetAtTime');
   console.log('Euphoric sections lift before the clipper and clear on genre switches');
 }
 {

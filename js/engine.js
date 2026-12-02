@@ -5366,7 +5366,14 @@ export class Engine {
   }
 
   sectionGain(t, db, ramp = 0) {
-    const g = (SECTION_BEFORE_CLIP.has(this.playbackStyle) ? this.secPreGain : this.secGain).gain, v = 10 ** (db / 20);
+    const beforeClip = SECTION_BEFORE_CLIP.has(this.playbackStyle);
+    // A handoff can reach here before applyAll sees the new style: clear the stage the outgoing style used.
+    if (this.sectionBeforeClip !== beforeClip) {
+      const other = (beforeClip ? this.secGain : this.secPreGain).gain;
+      other.cancelScheduledValues(t); other.setValueAtTime(1, t);
+      this.sectionBeforeClip = beforeClip;
+    }
+    const g = (beforeClip ? this.secPreGain : this.secGain).gain, v = 10 ** (db / 20);
     g.cancelScheduledValues(t);
     if (ramp) {
       const [from, dur, hold = 0] = ramp, start = 10 ** (from / 20);
