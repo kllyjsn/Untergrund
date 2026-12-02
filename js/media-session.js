@@ -74,10 +74,11 @@ export function createNowPlaying({
 
 // The step to pick a paused song up from: the start of the bar that was sounding, so it re-enters on a downbeat.
 // next: the next step not yet queued; origin: the step the song started on; ahead: seconds already queued.
-export function resumeStep({ next, origin = 0, ahead = 0, stepSec, ended = false }) {
+export function resumeStep({ next, origin = 0, ahead = 0, stepSec, ended = false, barLen = 16 }) {
   if (ended || !(stepSec > 0)) return 0;
   const sounding = next - origin - Math.max(0, ahead) / stepSec;
-  return Math.max(0, Math.floor(sounding / 16) * 16);
+  const span = Number.isInteger(barLen) && barLen > 0 ? barLen : 16;
+  return Math.max(0, Math.floor(sounding / span) * span);
 }
 
 // Where a song is (seconds) for the lock-screen progress bar; null for songs without a fixed length.

@@ -10,9 +10,8 @@ import { track as trackEvent, reportError, analytics } from './analytics.js';
 
 export const track = (name, props = {}) => { try { trackEvent(name, props); window.untergrundTrack?.(name, props); } catch {} };
 const isPhone = () => matchMedia('(max-width: 760px), (pointer: coarse)').matches;
-const seedOf = (str) => [...String(str)].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7);
 const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'untergrund';
-const art = (song, size) => drawArtwork(song.state, { title: song.title, style: STYLES[song.style]?.name, seed: seedOf(song.title + song.artist), size });
+const art = (song, size) => drawArtwork(song.state, { title: song.title, style: STYLES[song.style]?.name, size });
 
 async function copy(text, toast, what) {
   try { await navigator.clipboard.writeText(text); toast(`${what} copied`); } catch { prompt(`Copy the ${what.toLowerCase()}:`, text); }

@@ -103,6 +103,26 @@ import { createHistory, gesture, LIMIT } from '../js/undo.js';
   assert.equal(h.peek().label, 'two');
 }
 
+// A rejected, not-yet-audible handoff is not an edit. Its history checkpoint
+// restores both a capped-out old entry and a redo branch, but never later edits.
+{
+  const h = createHistory(2);
+  h.push('A', 'one'); h.push('B', 'two');
+  const reject = h.push('C', 'handoff', true);
+  assert.equal(typeof reject, 'function');
+  assert(reject());
+  assert.equal(h.undo('D').snap, 'B');
+  assert.equal(h.undo('B').snap, 'A', 'rollback restores the entry trimmed by the temporary push');
+  const redo = h.push('A', 'handoff', true);
+  assert(!h.canRedo);
+  assert(redo());
+  assert.equal(h.redo('A').snap, 'B', 'rollback preserves the preceding redo branch');
+  const stale = h.push('C', 'handoff', true);
+  h.push('D', 'later edit');
+  assert(!stale(), 'rollback cannot remove a later edit');
+  assert.equal(h.peek().snap, 'D');
+}
+
 // Both stacks stay bounded; the oldest entries go first.
 {
   const h = createHistory();

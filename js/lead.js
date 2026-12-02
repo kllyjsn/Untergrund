@@ -28,6 +28,12 @@ export const HOOK_TRIM_DB = {
   funkwhistle: 4,
 };
 
+// Pop's live band is balanced as recorded, but its synth hook is not a recorded player: it still needs make-up
+// to sit in front of the keys and strings.
+export const POP_HOOK_TRIM_DB = { vocal: 10 };
+// A pop singer: a scoop into the note, vibrato from the first syllable, no 3 kHz dip, an even third harmonic, a soft top.
+export const POP_VOCAL = { tame: 0, vib: [5.4, 30], scoop: -45, third: -12, top: -8 };
+
 export const TECHNO_HOOK_SPACE = {
   metalstrike: { eq: [3110, 1.7, -9], diffusion: 0.00018, taps: [0.007, 0.014], width: 0.45 },
   softresonator: { eq: [2640, 1.15, -10], diffusion: 0.00030, taps: [0.013, 0.023], width: 0.37 },

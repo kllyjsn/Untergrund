@@ -103,13 +103,13 @@ const shot = await handlePage({ og_room: 'live-room', t: song.id }, { site, og, 
 assert(png(shot.body));
 for (const q of [{ t: song.id, room: 'quiet-room' }, { t: song.id, room: '../x' }, { t: song.id }]) {
   const page = await handlePage(q, { site, og, crate, rooms });
-  assert.equal(tag(page.body, 'og:image'), `${site}/api/page?og=${song.id}&amp;v=2`, JSON.stringify(q));
+  assert.equal(tag(page.body, 'og:image'), `${site}/api/page?og=${song.id}&amp;v=3`, JSON.stringify(q));
   assert.doesNotMatch(page.body, /Join the live room/);
 }
 const other = normalizeTrack({ title: song.title, artist: 'Mira', style: 'acid', state: { ...defaultState(), bpm: 99 } });
 await crate.add(other);
 assert.doesNotMatch((await handlePage({ t: other.id, room: 'live-room' }, { site, og, crate, rooms })).body, /og_room/, 'a matching title alone does not get the room');
-assert.equal((await handlePage({ og_room: 'live-room', t: other.id }, { site, og, crate, rooms })).location, `${site}/api/page?og=${other.id}&v=2`);
-assert.equal((await handlePage({ og_room: 'quiet-room', t: song.id }, { site, og, crate, rooms })).location, `${site}/api/page?og=${song.id}&v=2`);
+assert.equal((await handlePage({ og_room: 'live-room', t: other.id }, { site, og, crate, rooms })).location, `${site}/api/page?og=${other.id}&v=3`);
+assert.equal((await handlePage({ og_room: 'quiet-room', t: song.id }, { site, og, crate, rooms })).location, `${site}/api/page?og=${song.id}&v=3`);
 
 console.log('live rooms ok');

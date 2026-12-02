@@ -46,4 +46,37 @@ const runNext = new Function('nextUp', 'STYLES', 'openRecent', 'generateNow', `
 `);
 await runNext(nextUp, STYLES, async (row) => { attempted.push(row.id); return row.id !== 'removed'; }, () => attempted.push('generate'));
 assert.deepEqual(attempted, ['removed', 'next'], 'radio advances past a cloud track that no longer loads');
+
+// Exercise the actual async loader/Next/Cancel functions: reserving a Library item
+// is not the same thing as adopting it at a handoff. No audio or persistence here.
+{
+  const extract = (name) => main.match(new RegExp(`(?:async )?function ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n\\}`))[0];
+  const ui = new Function('nextUp', 'STYLES', `
+    let queue = { items: [0, 1, 2].map((seed) => ({ id: 't' + seed, fps: [], state: { patterns: [{}], artist: { seed } } })), i: 0 };
+    let handoff = null, miniAt = 0, style = 'pop', family = 'POP';
+    const playing = true, feelPick = null, listens = { isDowned: () => false };
+    const ensureAudio = () => {}, sanitize = (s) => s, refreshSong = (s) => s, pat = () => ({});
+    const queueSong = (plan) => { handoff = { plan }; }, renderHome = () => {}, build = () => {}, persist = () => {}, toast = () => {};
+    const engine = { handoffCancel() {} }, generateNow = () => { throw Error('unexpected generate'); };
+    ${radioNextSource}
+    ${extract('openRecent')}
+    ${extract('cancelNextSong')}
+    return { next: radioNext, cancel: () => cancelNextSong(), state: () => ({ i: queue.i, pending: queue.pendingI, queued: handoff?.plan.next.artist.seed }),
+      commit: () => { const { plan } = handoff; handoff = null; plan.finish(); } };
+  `)(nextUp, STYLES);
+  await ui.next();
+  assert.deepEqual(ui.state(), { i: 0, pending: 1, queued: 1 }, 'Next reserves but does not consume a track');
+  ui.cancel();
+  await ui.next();
+  assert.equal(ui.state().queued, 1, 'cancelled item is still next');
+  await ui.next();
+  assert.equal(ui.state().queued, 2, 'repeated Next can replace the waiting item');
+  ui.cancel();
+  await ui.next();
+  assert.equal(ui.state().queued, 1, 'cancelling replacements restores the last adopted cursor');
+  ui.commit();
+  assert.equal(ui.state().i, 1, 'only actual adoption advances the Library cursor');
+  await ui.next(); ui.cancel(); await ui.next();
+  assert.equal(ui.state().queued, 2, 'cancelling after adoption never rewinds an already played item');
+}
 console.log('radio passed');

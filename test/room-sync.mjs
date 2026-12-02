@@ -642,18 +642,18 @@ close(before, after);
 const main = await readFile(new URL('../js/main.js', import.meta.url), 'utf8');
 const stopSource = main.slice(main.indexOf('function roomStartPending()'), main.indexOf('\nfunction recordPlayback'));
 for (const [action, currentTime, playing, expected] of [
-  ['stop', 1.8, true, ['discard@1.8', 'timer', 'panic']],
-  ['cancelRoomStart', 1.8, true, ['discard@1.8', 'timer', 'panic']],
+  ['stop', 1.8, true, ['timer', 'discard@1.8', 'panic']],
+  ['cancelRoomStart', 1.8, true, ['timer', 'discard@1.8', 'panic']],
   ['cancelRoomStart', 1.8, false, ['timer']],
-  ['stop', 2.1, true, ['timer', 'panic']],
+  ['stop', 2.1, true, ['timer', 'discard@2.1', 'panic']],
   ['cancelRoomStart', 2.1, true, []],
 ]) {
   const calls = [], noop = () => {};
   const sandbox = {
     playing, roomFirstNote: playing ? 2 : null, roomPlayback: true, roomEditor: false, roomJoinTimer: 1, roomResume: noop, mediaRoute: null,
-    ctx: {currentTime}, engine: {editableHits: [], discardQueuedNotes: t => calls.push(`discard@${t}`), panic: () => calls.push('panic'), cancelJamParams: noop},
+    ctx: {currentTime}, engine: {editableHits: [], discardQueuedNotes: t => calls.push(`discard@${t}`), panic() { this.discardQueuedNotes(currentTime); calls.push('panic'); }, cancelJamParams: noop},
     playbackStats: {end: noop}, trackingReplay: false, listens: {end: noop}, listenPos: noop, songOver: false,
-    clearPaused: noop, endTuning: noop, clearTimeout: () => calls.push('timer'), handoff: null,
+    clearPaused: noop, endTuning: noop, clearTimeout: () => calls.push('timer'), handoff: null, finishListeningHandoff: noop, queue: null,
     jamQueue: [], guardPushOffer: noop, playStopped: noop, timer: null, midiClockStop: noop,
     uiQueue: [], setPlayhead: noop, timeline: {frame: noop}, lastPlayedPat: null, seq: null, artistLive: null,
     document: {body: {classList: {remove: noop}}, querySelectorAll: () => []},

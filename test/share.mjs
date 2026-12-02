@@ -6,6 +6,26 @@ import { encodeSong, decodeSong, readShareParams, songLink, remixState, creditLi
 import { peakWindow } from '../js/video.js';
 import { flagshipTrackHref } from '../js/flagship.js';
 import { handleCrate, handleRemix, memoryStore } from '../api/_lib/crate.js';
+import { artworkKey, artworkSeed } from '../js/artwork.js';
+
+// One sleeve survives a code link, release metadata and playhead changes.
+// Include legacy seed-less snapshots and property-order changes from sanitization.
+for (const legacy of [false, true]) {
+  const state = freshSong('hypnotic', 431403);
+  state.fresh = 0;
+  state.artist = { name: 'Signal Study', title: 'Night Index', style: 'hypnotic', seed: 431403 };
+  if (legacy) delete state.artist.seed;
+  const before = structuredClone(state), key = artworkKey(state);
+  const song = { state, title: 'Night Index', artist: 'Signal Study', style: 'hypnotic' };
+  const decoded = await decodeSong(await encodeSong(song));
+  assert.equal(artworkSeed(decoded.state), artworkSeed(state), 'link and release retain the same sleeve seed');
+  assert.equal(artworkKey(decoded.state), key, 'sanitized notes retain sleeve identity');
+  const moved = structuredClone(state);
+  moved.current = (moved.current + 1) % moved.patterns.length;
+  moved.artist = { ...moved.artist, title: 'Renamed', name: 'Another name' };
+  assert.equal(artworkKey(moved), key, 'playhead and display metadata do not recolor the sleeve');
+  assert.deepEqual(state, before, 'artwork identity never mutates a saved song');
+}
 
 // Round trip: every style survives encode → URL → decode and equals its sanitized self.
 for (const style of Object.keys(STYLES)) {
