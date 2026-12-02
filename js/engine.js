@@ -411,8 +411,8 @@ const REGGAETON_GUITAR_HOOK_EQ = [
   [2643.88, 33.41, -12.32], [2792, 32, -21],
   [2958.34, 18.65, -18.9], [3085.16, 75.05, -20.79],
 ];
-const DEEP_KEYS_GAIN = 4.2, DEEP_KEYS_STAB_UNDER = 0.35, DEEP_KEYS_CLAP_CARVE = -12;
-const LOFI_TAPEKEYS_ONSET = 0.18;
+const DEEP_KEYS_GAIN = 4.2, DEEP_KEYS_STAB_UNDER = 0.35, DEEP_KEYS_CLAP_CARVE = -16, DEEP_KEYS_CLAP_AIR = 1.3, DEEP_KEYS_FELT = 1.0, DEEP_KEYS_FELT_SOFT = 0.3;
+const LOFI_TAPEKEYS_ONSET = 0.18, LOFI_TAPEKEYS_CLAP_CARVE = -12;
 // Deep House's clap, hats and shaker carry the groove's snap and the top of the mix, so they ride above their faders.
 // The Studio's selected genre, for untagged patterns in projects with no song style; js/main.js sets it, so exports get it too.
 let studioStyle = () => undefined;
@@ -2145,8 +2145,10 @@ export class Engine {
   clap(t, v, underHook = false) {
     if (this.playbackStyle === 'bailefunk') return this.funkDrum('clap', t, v);
     const p = this.state.params.clap, out = this.ch.clap.input;
-    const sp = (0.6 + p.spread * 0.9) * (0.88 + hash(t * 997, 5) * 0.24);
-    const offs = [0, 0.0105 * sp * (0.9 + hash(t * 991, 6) * 0.2), 0.021 * sp, 0.031 * sp * (0.94 + hash(t * 983, 7) * 0.12)];
+    // Deep House claps, including a Studio Deep House pattern's, come off one sampled hit: every backbeat has the same flam. The noise grain still varies, so its spectrum never stacks into a line.
+    const sampled = this.trimStyle === 'deephouse', jit = (x, k) => sampled ? 0.5 : hash(x, k);
+    const sp = (0.6 + p.spread * 0.9) * (0.88 + jit(t * 997, 5) * 0.24);
+    const offs = [0, 0.0105 * sp * (0.9 + jit(t * 991, 6) * 0.2), 0.021 * sp, 0.031 * sp * (0.94 + jit(t * 983, 7) * 0.12)];
     const last = offs[offs.length - 1];
     const n = this.noiseSrc(t, last + p.decay + 0.1);
     const bp = this.filter('bandpass', p.tone, 1.05);
@@ -2165,7 +2167,15 @@ export class Engine {
     g.gain.exponentialRampToValueAtTime(EPS * k, t + last + p.decay);
     // Under a piano riff note the clap clears the 2–5 kHz band where the note's hammer speaks.
     let pre = hp;
-    if (underHook) { const carve = this.filter('peaking', 3000, 1.4); carve.gain.value = DEEP_KEYS_CLAP_CARVE; pre = hp.connect(carve); }
+    // underHook names the riff's keys voice, so a Deep House pattern inside a Lo-Fi song keeps the Deep House carve.
+    if (underHook === 'tapekeys') {
+      const carve = this.filter('peaking', 3000, 1.4); carve.gain.value = LOFI_TAPEKEYS_CLAP_CARVE; pre = hp.connect(carve);
+    } else if (underHook) {
+      // A shelf gives back the air the carve's skirt takes above 5 kHz, so the carved backbeat matches the other one.
+      const carve = this.filter('peaking', 3200, 1.8), air = this.filter('highshelf', 5000);
+      carve.gain.value = DEEP_KEYS_CLAP_CARVE; air.gain.value = DEEP_KEYS_CLAP_AIR;
+      pre = hp.connect(carve).connect(air);
+    }
     n.connect(bp).connect(hp); pre.connect(g).connect(out);
     this.retire(n, g);
   }
@@ -4426,9 +4436,9 @@ export class Engine {
       out.channelCount = 2; out.channelCountMode = 'explicit';
       const pres = (this.deepKeysPresence ||= new Map());
       if (!pres.has(out)) {
-        // The notch takes down the samples' G♯ partial at 2.52 kHz, which rings on as a line once the riff is up front.
-        const body = this.filter('peaking', 750, 0.9), f = this.filter('peaking', 3000, 0.8), gs = this.filter('peaking', 2522, 40);
-        body.gain.value = -9; f.gain.value = 7; gs.gain.value = -12;
+        // The notch takes down the samples' G♯ partial at 2.51 kHz, which rings on as a line once the riff is up front.
+        const body = this.filter('peaking', 750, 0.9), f = this.filter('peaking', 3000, 0.8), gs = this.filter('peaking', 2512, 20);
+        body.gain.value = -9; f.gain.value = 7; gs.gain.value = -18;
         body.connect(f).connect(gs).connect(out); pres.set(out, body);
       }
       if (set) {
@@ -4440,7 +4450,9 @@ export class Engine {
         hammer.gain.setValueAtTime(15, t); hammer.gain.setTargetAtTime(0, t + 0.02, 0.015);
         hammer.connect(pres.get(out));
         const nz = this.noiseSrc(t, 0.06), bp = this.filter('bandpass', 3000, 0.7), ng = this.gain(0);
-        this.adEnv(ng.gain, t, v * 0.5, 0.001, 0.045);
+        // The felt swells over 6 ms, so it fills the attack's first 30 ms without a hard edge, and softer notes get more of it.
+        const felt = DEEP_KEYS_FELT + DEEP_KEYS_FELT_SOFT * Math.min(1, Math.max(0, (0.85 - v) / 0.35));
+        this.adEnv(ng.gain, t, v * 0.5 * felt, 0.006, 0.05);
         nz.connect(bp).connect(ng).connect(pres.get(out));
         this.recordedNote(set, t, v * DEEP_KEYS_GAIN * 0.5, top + 12, len, hammer, 0, null, v);
         return this.recordedNote(set, t, v * DEEP_KEYS_GAIN, m, len, hammer, 0, 'piano', v);
@@ -6329,7 +6341,7 @@ export class Sequencer {
           // The final chorus's dropout bar leaves only the lead or the chords: no drum is planned or replanned into it.
           if (!current || current.peak === 'dropout') return null;
           const hit = this.gridHit.call(hitContext, id, current, grid);
-          if (hit?.method === 'trigger' && id === 'clap' && underRiff) hit.args[3] = true;
+          if (hit?.method === 'trigger' && id === 'clap' && underRiff) hit.args[3] = pat.hook.v;
           return hit && { ...hit, key: JSON.stringify([hit.method, ...hit.args]), step, scale, harm };
         });
         if (id === 'kick') kickAt = hit?.time;
@@ -6341,8 +6353,8 @@ export class Sequencer {
       if (id === 'stab' && hookStep && pat.hook?.v !== 'deepkeys' && !paletteFor(s, e.playbackStyle ?? s.artist?.style)?.bed) continue;
       const hit = this.gridHit(id, pat, grid);
       // Under the piano riff the chord stab still plays, but softer, so the riff's attack reads over it.
-      if (hit && id === 'stab' && hookStep && pat.hook?.v === 'deepkeys') hit.args[2] *= DEEP_KEYS_STAB_UNDER;
-      if (hit?.method === 'trigger' && id === 'clap' && underRiff) hit.args[3] = true;
+      if (hit && id === 'stab' && underRiff) hit.args[2] *= DEEP_KEYS_STAB_UNDER;
+      if (hit?.method === 'trigger' && id === 'clap' && underRiff) hit.args[3] = pat.hook.v;
       if (hit) e[hit.method](...hit.args);
       if (id === 'kick') kickAt = hit?.time;
     }
