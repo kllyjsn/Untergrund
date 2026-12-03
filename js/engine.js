@@ -4147,7 +4147,9 @@ export class Engine {
       if (phrase?.fm) return this.keys(t, v, [n], root + shift, { ...p, rhodesFM: true, rhodesLine: true }, out);
       if (this.rhodesKeys(t, v, [n], root + shift, { ...p, rhodesLine: true }, out)) return;
     }
-    return this[lead](t, v, [n], 60 + this.state.key + Math.round(p.octave) * 12 + this.harmRoot(), p, out);
+    // A fill is a line, so recorded-Rhodes chord styles play it at its written pitch instead of folding it into the chord register.
+    const rs = jazzStyle(this.state, this.playingPattern) ?? this.playbackStyle, line = lead === 'keys' && RHODES_CHORD_STYLES.has(rs) && !RHODES_STYLES.has(rs);
+    return this[lead](t, v, [n], 60 + this.state.key + Math.round(p.octave) * 12 + this.harmRoot(), line ? { ...p, rhodesLine: true } : p, out);
   }
 
   // The user's own voice, one chop per note: the nearest-pitched chop, retuned by playback rate.
