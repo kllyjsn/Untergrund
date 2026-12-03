@@ -51,7 +51,7 @@ const GENRE_PALETTES = {
     chords: {
       default: DEEP_CHORD,
       // Under the recorded Rhodes the synth body is a dark, quiet bed rather than a second keyboard in the same register.
-      1: { ...DEEP_CHORD, level: 0.8, fm: 0, cutoff: 1100, keysHp: 180, keysLevel: 1.1 },
+      1: { ...DEEP_CHORD, level: 0.8, fm: 0, cutoff: 1100, width: 0.4, keysHp: 180, keysLevel: 1.2, eq: [[320, 0.8, -5], [550, 0.9, 2.5], [950, 0.8, 3], [2200, 1, -4]] },
       3: { ...DEEP_CHORD, wave: 'sine', organ: 0.35, level: 1.65, attack: 0.005, fm: 0, release: 0.42, cutoff: 1900, presence: 'organ' },
       2: { ...DEEP_CHORD, level: 1.5, attack: 0.025, release: 0.6, fm: 0.28, cutoff: 1450, presence: 'pad' },
     },
