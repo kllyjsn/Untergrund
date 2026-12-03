@@ -209,7 +209,8 @@ export function liveSets(st, style = st?.artist?.style) {
   const mode = Math.round(st?.master?.kit || 0), fullKit = mode === 1 || mode === 2;
   const out = fullKit ? ['kit'] : mode === KIT_BACKBEAT ? ['snare'] : [];
   const patterns = [st?.pattern, ...(st?.patterns || [])].filter(Boolean);
-  if ((RHODES_CHORD_STYLES.has(style) && Math.round(st?.params?.stab?.voice) <= 1)
+  // A chord-only Rhodes style's palette layers keys under most stab voices, so its Rhodes always preloads.
+  if ((RHODES_CHORD_STYLES.has(style) && (!RHODES_STYLES.has(style) || Math.round(st?.params?.stab?.voice) <= 1))
       || (RHODES_STYLES.has(style) && patterns.some((p) => p.hook?.v === 'tapekeys'))
       || patterns.some((p) => p.jazz?.style === 'jazzfunk')) out.push('rhodes');
   out.push(...vowelSets(style));
