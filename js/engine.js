@@ -51,7 +51,7 @@ const GENRE_PALETTES = {
     chords: {
       default: DEEP_CHORD,
       // Under the recorded Rhodes the synth body is a dark, quiet bed rather than a second keyboard in the same register.
-      1: { ...DEEP_CHORD, level: 0.8, fm: 0, cutoff: 1100, width: 0.4, keysHp: 180, keysLevel: 1.2, eq: [[320, 0.8, -5], [550, 0.9, 2.5], [950, 0.8, 3], [2200, 1, -4]] },
+      1: { ...DEEP_CHORD, level: 0.8, fm: 0, cutoff: 1100, width: 0.4, keysHp: 180, keysLevel: 1.2, eq: [[320, 0.8, -5], [550, 0.9, 2], [950, 0.8, 3], [2200, 1, -4]] },
       3: { ...DEEP_CHORD, wave: 'sine', organ: 0.35, level: 1.65, attack: 0.005, fm: 0, release: 0.42, cutoff: 1900, presence: 'organ' },
       2: { ...DEEP_CHORD, level: 1.5, attack: 0.025, release: 0.6, fm: 0.28, cutoff: 1450, presence: 'pad' },
     },
@@ -2725,10 +2725,15 @@ export class Engine {
     let level = v * (funk ? 1.2 * (p.rhodesLine ? 1 : dbGain(15)) : 0.96) / Math.sqrt(notes.length);
     if (style === 'rnb' && !p.rhodesLine) level *= dbGain(28.8);
     const lp = Math.min(8500, Math.max(550, p.cutoff * (0.55 + 2.2 * velocity ** 2) * 2 ** tine));
+    // Deep House chords spread their upper notes left and right; the lowest stays centred.
+    const spread = style === 'deephouse' && !p.rhodesLine ? [-0.45, 0.45].map((x) => {
+      const pan = this.ctx.createStereoPanner();
+      pan.pan.value = x; pan.connect(out); return pan;
+    }) : null;
     for (const [i, m] of notes.entries()) {
       const [center, buf] = set.reduce((a, b) => Math.abs(b[0] - m) < Math.abs(a[0] - m) ? b : a);
       const at = t + 0.002 + hash((this.step || 0) + m, i + 621) * 0.006;
-      const hit = this.playBuf(buf, at, level, out, 2 ** ((m - center) / 12 + (i % 2 ? detune : -detune) / 1200), hold,
+      const hit = this.playBuf(buf, at, level, spread && i ? spread[i % 2] : out, 2 ** ((m - center) / 12 + (i % 2 ? detune : -detune) / 1200), hold,
         { lp, shelves: [[3000, -9 * (1 - velocity) + tine * 12]], fade: funk && !p.rhodesLine ? 0.01 : 0.001,
           attackGain: funk && !p.rhodesLine ? 0.6 : undefined, release: funk && !p.rhodesLine ? 0.012 : 0.03, ringOut: true });
       if (funk && !p.rhodesLine) {
@@ -4441,11 +4446,11 @@ export class Engine {
       const pres = (this.deepKeysPresence ||= new Map());
       if (!pres.has(out)) {
         // The notches take down the samples' partials that ring on as lines once the riff is up front:
-        // G♯'s at 2.51 kHz, C♯5's and F♯5's 4th at 2.24 and 2.99 kHz, and D♯5's 5th and 6th at 3.16 and 3.81 kHz.
+        // G♯'s at 2.51 kHz, C5's, C♯5's, E5's, F5's and F♯5's 4th at 2.11, 2.24, 2.67, 2.82 and 2.99 kHz, and D♯5's 5th and 6th at 3.16 and 3.81 kHz.
         const body = this.filter('peaking', 750, 0.9), f = this.filter('peaking', 3000, 0.8), gs = this.filter('peaking', 2512, 20);
-        const cs = this.filter('peaking', 2240, 60), ds5 = this.filter('peaking', 3158, 20), ds6 = this.filter('peaking', 3811, 20), fs4 = this.filter('peaking', 2992, 60);
-        body.gain.value = -9; f.gain.value = 8.5; gs.gain.value = -18; cs.gain.value = -24; ds5.gain.value = -12; ds6.gain.value = -8; fs4.gain.value = -10;
-        body.connect(f).connect(gs).connect(cs).connect(ds5).connect(ds6).connect(fs4).connect(out); pres.set(out, body);
+        const cs = this.filter('peaking', 2240, 60), ds5 = this.filter('peaking', 3158, 20), ds6 = this.filter('peaking', 3811, 20), fs4 = this.filter('peaking', 2992, 60), c4 = this.filter('peaking', 2112, 60), f4 = this.filter('peaking', 2824, 60), e4 = this.filter('peaking', 2668, 60);
+        body.gain.value = -9; f.gain.value = 8.5; gs.gain.value = -18; cs.gain.value = -24; ds5.gain.value = -12; ds6.gain.value = -8; fs4.gain.value = -10; c4.gain.value = -20; f4.gain.value = -8; e4.gain.value = -5;
+        body.connect(f).connect(gs).connect(cs).connect(ds5).connect(ds6).connect(fs4).connect(c4).connect(f4).connect(e4).connect(out); pres.set(out, body);
       }
       if (set) {
         const len = Math.max(0.3, Math.min(dur * 1.6, dur + this.stepDur * 1.5));
