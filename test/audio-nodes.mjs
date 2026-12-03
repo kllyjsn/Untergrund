@@ -477,7 +477,7 @@ const { Engine, Sequencer, parseChain, scoreKinds, vocalReanchorStep, vocalCross
   events.pre.length = events.post.length = 0;
   s.artist = { style: 'deephouse' };
   e.sectionGain(10, -5.5);
-  assert.deepEqual(events.post, [['cancelScheduledValues', 10], ['setValueAtTime', 1, 10]], 'a Country boost after the clipper clears when Deep House takes the next section');
+  assert.deepEqual(events.post, [['cancelScheduledValues', 10], ['setTargetAtTime', 10 ** (-5.5 / 20), 10, 0.012]], 'Deep House cuts replace a Country boost after the clipper');
   assert.equal(events.pre.at(-1)[0], 'setTargetAtTime');
   events.pre.length = events.post.length = 0;
   s.artist = { style: 'pop' };
