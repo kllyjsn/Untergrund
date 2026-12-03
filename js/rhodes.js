@@ -1,4 +1,6 @@
 export const RHODES_STYLES = new Set(['neosoul', 'rnb', 'lofihiphop', 'jazzfunk']);
+// Deep House plays recorded Rhodes chords only; its hooks keep their own voices.
+export const RHODES_CHORD_STYLES = new Set([...RHODES_STYLES, 'deephouse']);
 
 export function rhodesVoicing(notes) {
   if (!notes.length) return [];

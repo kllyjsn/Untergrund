@@ -27,7 +27,7 @@ import { FEELS } from './feel.js';
 import { cleanChainEntries } from './chain.js';
 import { funkHand } from './baile.js';
 import { festivalTrap, festivalBuilds, festivalBuildStep } from './festival-build.js';
-import { RHODES_STYLES, rhodesVoicing, rhodesFunkVoicing, rhodesLineOctave, rhodesLoFiVoicing, rhodesLoFiPhrase, rhodesRnBVoicing } from './rhodes.js';
+import { RHODES_STYLES, RHODES_CHORD_STYLES, rhodesVoicing, rhodesFunkVoicing, rhodesLineOctave, rhodesLoFiVoicing, rhodesLoFiPhrase, rhodesRnBVoicing } from './rhodes.js';
 import { rootsFor, fiddleRole, fiddlePitch, fiddleDuration, fiddleAnswerRoll, uprightNotes } from './roots.js';
 
 const DUCKED = new Set(['acid', 'stab', 'vox']);
@@ -2574,7 +2574,7 @@ export class Engine {
 
   // FM electric piano: sine carrier, 1:1 modulator for the bark, 14:1 burst for the tine.
   keys(t, v, iv, root, p, out) {
-    if (!p.rhodesFM && RHODES_STYLES.has(jazzStyle(this.state, this.playingPattern) ?? this.playbackStyle) && this.rhodesKeys(t, v, iv, root, p, out)) return;
+    if (!p.rhodesFM && RHODES_CHORD_STYLES.has(jazzStyle(this.state, this.playingPattern) ?? this.playbackStyle) && this.rhodesKeys(t, v, iv, root, p, out)) return;
     if (jazzStyle(this.state, this.playingPattern)) return this.jazzKeys(t, v, iv, root, p, out);
     const felt = this.minimal && !!this.smoothOn;
     if (felt && (!iv.length || !Number.isFinite(root) || !Number.isFinite(v) || v <= 0 || iv.some(n => !Number.isFinite(n)))) return;
@@ -2689,7 +2689,7 @@ export class Engine {
     if (notes === null) return false;
     if (!notes.length) return true;
     const [envRef, detuneRef, tineRef] = {
-      neosoul: [0.25, 14, 1], rnb: [0.25, 10, 1], lofihiphop: [0.12, 8, 0.18], jazzfunk: [0.12, 0.6, 1],
+      neosoul: [0.25, 14, 1], rnb: [0.25, 10, 1], lofihiphop: [0.12, 8, 0.18], jazzfunk: [0.12, 0.6, 1], deephouse: [0.3, 8, 1],
     }[style];
     const envHome = style === 'lofihiphop'
       ? HIPHOP.lofihiphop.ensembles.find(([voice, , octave]) => voice === Math.round(p.voice) && octave === Math.round(p.octave))?.[4] ?? envRef : envRef;
@@ -4147,7 +4147,9 @@ export class Engine {
       if (phrase?.fm) return this.keys(t, v, [n], root + shift, { ...p, rhodesFM: true, rhodesLine: true }, out);
       if (this.rhodesKeys(t, v, [n], root + shift, { ...p, rhodesLine: true }, out)) return;
     }
-    return this[lead](t, v, [n], 60 + this.state.key + Math.round(p.octave) * 12 + this.harmRoot(), p, out);
+    // A fill is a line, so recorded-Rhodes chord styles play it at its written pitch instead of folding it into the chord register.
+    const rs = jazzStyle(this.state, this.playingPattern) ?? this.playbackStyle, line = lead === 'keys' && RHODES_CHORD_STYLES.has(rs) && !RHODES_STYLES.has(rs);
+    return this[lead](t, v, [n], 60 + this.state.key + Math.round(p.octave) * 12 + this.harmRoot(), line ? { ...p, rhodesLine: true } : p, out);
   }
 
   // The user's own voice, one chop per note: the nearest-pitched chop, retuned by playback rate.
@@ -4427,7 +4429,7 @@ export class Engine {
         }
       }
       lofiOnset();
-      return this.keys(t, v * 0.53, [n], 60 + k + oct * 12, { ...p, cutoff: 680, env: 0.08, tine: 0.08, decay: dur * 0.52 }, out);
+      return this.keys(t, v * 0.53, [n], 60 + k + oct * 12, { ...p, cutoff: 680, env: 0.08, tine: 0.08, decay: dur * 0.52, rhodesFM: true }, out);
     }
     if (voice === 'phonkbell') return this.phonkBell(t, v, midiHz(60 + k + oct * 12 + n), dur, strong);
     if (this.playbackStyle === 'bailefunk') return this.funkStab(t, v * 0.7, [n], 60 + k + oct * 12, dur, this.hookBus || this.ch.stab.input);
