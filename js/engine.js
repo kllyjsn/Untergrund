@@ -51,7 +51,7 @@ const GENRE_PALETTES = {
     chords: {
       default: DEEP_CHORD,
       // Under the recorded Rhodes the synth body is a dark, quiet bed rather than a second keyboard in the same register.
-      1: { ...DEEP_CHORD, level: 0.8, fm: 0, cutoff: 1100 },
+      1: { ...DEEP_CHORD, level: 0.8, fm: 0, cutoff: 1100, keysHp: 180, keysLevel: 1.1 },
       3: { ...DEEP_CHORD, wave: 'sine', organ: 0.35, level: 1.65, attack: 0.005, fm: 0, release: 0.42, cutoff: 1900, presence: 'organ' },
       2: { ...DEEP_CHORD, level: 1.5, attack: 0.025, release: 0.6, fm: 0.28, cutoff: 1450, presence: 'pad' },
     },
@@ -2890,7 +2890,7 @@ export class Engine {
       return this.piano(t, v, iv, root, { ...p, rev: Math.min(0.2, p.rev) }, hp);
     }
     if (color.presence) {
-      const air = this.palettePresenceOut(out, Math.round(p.voice));
+      const air = this.palettePresenceOut(out, Math.round(p.voice), color.keysHp, color.keysLevel);
       if (color.presence === 'organ') this.organ(t, v, iv, root, p, air);
       else if (color.presence === 'pad') this.pad(t, v, iv, root, p, air);
       else this.keys(t, v, iv, root, p, air);
@@ -3013,16 +3013,16 @@ export class Engine {
     return paths.get(out);
   }
 
-  palettePresenceOut(out, voice) {
+  palettePresenceOut(out, voice, hpHz = 1800, level = 0.9) {
     const paths = (this.paletteAir ||= new WeakMap());
     if (!paths.has(out)) paths.set(out, new Map());
-    const byVoice = paths.get(out);
-    if (!byVoice.has(voice)) {
-      const hp = this.filter('highpass', 1800, Math.SQRT1_2);
-      hp.connect(this.gain(0.9)).connect(out);
-      byVoice.set(voice, this.trimOut(`palette-presence${voice}`, STAB_TRIM_DB[voice] || 0, hp, 0, STAB_SHELF_HZ[voice]));
+    const byVoice = paths.get(out), key = `${voice}:${hpHz}:${level}`;
+    if (!byVoice.has(key)) {
+      const hp = this.filter('highpass', hpHz, Math.SQRT1_2);
+      hp.connect(this.gain(level)).connect(out);
+      byVoice.set(key, this.trimOut(`palette-presence${voice}`, STAB_TRIM_DB[voice] || 0, hp, 0, STAB_SHELF_HZ[voice]));
     }
-    return byVoice.get(voice);
+    return byVoice.get(key);
   }
 
   paletteWave(f, color) {
