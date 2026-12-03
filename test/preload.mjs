@@ -281,8 +281,8 @@ for (const id of Object.keys(STYLES)) {
   if (STYLES[id].family === 'CLASSICAL') continue;
   for (let seed = 1; seed <= 12; seed++) {
     const g = generate(id, seed), sets = liveSets(g), band = STAB_BAND[Math.round(g.params.stab.voice)];
-    assert.equal(liveSets({ ...g, artist: { style: id } }).includes('rhodes'), id === 'jazzfunk' || ['neosoul', 'rnb', 'lofihiphop'].includes(id)
-      && (Math.round(g.params.stab.voice) <= 1 || g.pattern.hook?.v === 'tapekeys'), `${id}/${seed} recorded Rhodes`);
+    assert.equal(liveSets({ ...g, artist: { style: id } }).includes('rhodes'), id === 'jazzfunk' || ['neosoul', 'rnb', 'lofihiphop', 'deephouse'].includes(id)
+      && (Math.round(g.params.stab.voice) <= 1 || id !== 'deephouse' && g.pattern.hook?.v === 'tapekeys'), `${id}/${seed} recorded Rhodes`);
     if (['neosoul', 'boombap', 'breaks'].includes(id)) assert.ok(sets.includes('kit'), `${id}/${seed} needs the live kit`);
     assert.equal(sets.includes('snare'), ['drill', 'dnb'].includes(id), `${id}/${seed} snare-only sample set`);
     assert.equal(sets.includes('harp'), g.pattern.hook?.v === 'harpplk', `${id}/${seed} recorded harp hook`);
@@ -446,7 +446,7 @@ const feeds = (source, dest) => source === dest || dest.inputs.some((input) => f
     assert.equal(hits.length, 0, 'empty or invalid notes never schedule sources');
   }
   assert(Number.isInteger(rhodesLineOctave(state) / 12));
-  for (const style of ['minimal', 'boombap', 'gfunk', 'deephouse', 'trap']) {
+  for (const style of ['minimal', 'boombap', 'gfunk', 'trap']) {
     let called = false;
     const context = { ...e, playbackStyle: style, state: { ...state, artist: { style } },
       rhodesKeys: () => { called = true; }, filter: () => { throw new Error('FM reached'); } };

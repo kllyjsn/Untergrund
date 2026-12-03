@@ -964,6 +964,7 @@ for (const [style, seed] of [['deephouse', 211], ['trance', 211]]) {
     const e = new Engine(new OfflineAudioContext(1, SR, SR), s, { realtime: false });
     let out;
     e[player] = (...args) => { out = args.at(-1); };
+    e.rhodesKeys = (...args) => { out = args.at(-1); return true; };
     e.lick(0.1, 0.6, 0);
     assert.equal(out === e.ch.stab.input, style === 'neosoul', `${style} fills use their intended tone path`);
   }
