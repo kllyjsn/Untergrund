@@ -184,7 +184,10 @@ function voice(p, parts, full, energy, role, peak) {
   }
   // The hook is the song's identity: a plan may rest it in the intro, outro or a quiet breakdown, never
   // in the body of the song.
-  if (full.hook && !parts.includes('hook') && (role === 'intro' || role === 'outro' || energy < 0.5 * peak)) p.hm = 0;
+  if (full.hook && !parts.includes('hook') && (role === 'intro' || role === 'outro' || energy < 0.5 * peak)) {
+    p.hm = 0;
+    if (role === 'intro') p.bare = true;
+  }
 }
 
 // spec -> { state fields }: patterns, chain, tempo, key and the title, all from fixed seeds.

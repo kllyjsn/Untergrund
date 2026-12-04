@@ -480,4 +480,20 @@ t('Deep House major and Phrygian prompts keep their mood progressions', () => {
     assert.ok(b.voiceMove <= a.voiceMove + 0.15, `voiceMove ${b.voiceMove} > ${a.voiceMove}`);
   });
 }
+t('Deep House intro tease stays out when the melody is out of the intro', () => {
+  const introRiff = (s) => {
+    let notes = 0;
+    const e = new Proxy({ stepDur: 0.125, harm: null, playbackStyle: 'deephouse' }, {
+      get: (o, k) => (k in o ? o[k] : () => { if (k === 'hook') notes++; }), set: (o, k, v) => { o[k] = v; return true; } });
+    const seq = new Sequencer(e, s), chain = [...seq.s.chain], intro = chain.findIndex((c) => c !== chain[0]);
+    for (let abs = 0; abs < intro * 16; abs++) seq.tick(abs, abs * 0.125);
+    return notes;
+  };
+  const song = buildSong('deephouse', 31);
+  assert.ok(introRiff(song) > 0, 'the riff\'s call teases the intro');
+  assert.equal(introRiff(describe('no melody', song, { style: 'deephouse', seed: 31 }).state), 0);
+  const sections = [['intro', 16, 0.3], ['verse', 16, 0.6], ['chorus', 16, 0.9], ['outro', 8, 0.3]].map(([role, bars, energy]) => ({ role, bars, energy, instruments: ['drums'] }));
+  const drums = songState(validateSpec({ style: 'deephouse', bpm: 121, key: 'F', scale: 'minor', sections }), 31);
+  assert.equal(introRiff(drums.state || drums), 0);
+});
 console.log(`song-spec: ${n} passed`);

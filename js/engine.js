@@ -6125,10 +6125,10 @@ export class Sequencer {
   }
 
   // Deep House opens on drums alone; over the opening intro's last bars the riff's call comes in, 0 at the start
-  // of the tease rising to 1 at the entry. null: no tease, also when the hook is out of the song ("no melody", drums-only specs).
+  // of the tease rising to 1 at the entry. null: no tease, also when the hook is out of the song ("no melody") or a plan rests it in the intro (`bare`).
   introTease(pat, pos, i16) {
     if (pat.hm || pat.hook?.v !== 'deepkeys' || this.e.playbackStyle !== 'deephouse' || !this.songBars || this.cur !== 0) return null;
-    if (pos !== this.runPos || this.runLen < DEEP_TEASE_BARS + 4 || !this.s.patterns.some((p) => p.hm)) return null;
+    if (pos !== this.runPos || this.runLen < DEEP_TEASE_BARS + 4 || pat.bare || !this.s.patterns.some((p) => p.hm)) return null;
     const at = this.runPos - (this.runLen - DEEP_TEASE_BARS);
     return at < 0 ? null : (at + i16 / 16) / DEEP_TEASE_BARS;
   }
