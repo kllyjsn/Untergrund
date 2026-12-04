@@ -2174,7 +2174,7 @@ export class Engine {
       const carve = this.filter('peaking', 3000, 1.4); carve.gain.value = LOFI_TAPEKEYS_CLAP_CARVE; pre = hp.connect(carve);
     } else if (underHook) {
       // A shelf gives back the air the carve's skirt takes above 5 kHz, so the carved backbeat matches the other one.
-      const carve = this.filter('peaking', 3200, 1.8), air = this.filter('highshelf', 5000);
+      const carve = this.filter('peaking', 3200, 0.6), air = this.filter('highshelf', 5000);
       carve.gain.value = DEEP_KEYS_CLAP_CARVE; air.gain.value = DEEP_KEYS_CLAP_AIR;
       pre = hp.connect(carve).connect(air);
     }
