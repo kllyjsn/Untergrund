@@ -492,6 +492,7 @@ t('Deep House intro tease stays out when the melody is out of the intro', () => 
   const song = buildSong('deephouse', 31);
   assert.ok(introRiff(song) > 0, 'the riff\'s call teases the intro');
   assert.equal(introRiff(describe('no melody', song, { style: 'deephouse', seed: 31 }).state), 0);
+  assert.equal(introRiff(describe('no melody in the first 16 bars', song, { style: 'deephouse', seed: 31 }).state), 0);
   const sections = [['intro', 16, 0.3], ['verse', 16, 0.6], ['chorus', 16, 0.9], ['outro', 8, 0.3]].map(([role, bars, energy]) => ({ role, bars, energy, instruments: ['drums'] }));
   const drums = songState(validateSpec({ style: 'deephouse', bpm: 121, key: 'F', scale: 'minor', sections }), 31);
   assert.equal(introRiff(drums.state || drums), 0);
