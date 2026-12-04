@@ -418,7 +418,7 @@ const LOFI_TAPEKEYS_ONSET = 0.18, LOFI_TAPEKEYS_CLAP_CARVE = -12;
 // The Studio's selected genre, for untagged patterns in projects with no song style; js/main.js sets it, so exports get it too.
 let studioStyle = () => undefined;
 export function setStudioStyle(fn) { studioStyle = fn; }
-const DEEP_HOUSE_DRUMS = { clap: 1 / 0.55, ch: 0.75 / 0.42, oh: 0.45 / 0.38, perc: 0.7 / 0.45, ride: 0.36 / 0.3 };
+const DEEP_HOUSE_DRUMS = { clap: 1 / 0.55, ch: 0.95 / 0.42, oh: 0.45 / 0.38, perc: 0.7 / 0.45, ride: 0.36 / 0.3 };
 const BAND_PLAY = {
   marimba: { gain: 1.35, len: 0.9, min: 0.15, max: 0.44, strum: 0.0015, shift: 0, lo: 48, hi: 84, lp: 7000, fade: 0.002, rel: 0.07, even: 0.35 },
   upright: { gain: 4, lo: 45, hi: 79, lp: 2800, rel: .18, even: .25 },
@@ -5946,7 +5946,7 @@ const SECTION_BEFORE_CLIP = new Set(['euphoric', 'deephouse']);
 // instead of waiting for the clipper to stop holding the peaks.
 const SECTION_CUT_AFTER_CLIP = new Set(['deephouse']);
 const sectionStage = (style) => (!SECTION_BEFORE_CLIP.has(style) ? 'post' : SECTION_CUT_AFTER_CLIP.has(style) ? 'split' : 'pre');
-const DEEP_HOUSE_DB = { intro: -5.5, verse: -4.4, bridge: -4.5, chorus: -0.95, final: 0.25, buildFrom: -4.1, buildTo: -2.2 };
+const DEEP_HOUSE_DB = { intro: -5.5, verse: -4.4, bridge: -4.5, chorus: -1.15, final: -0.1, buildFrom: -4.1, buildTo: -2.2 };
 
 // A song's feeling (js/feel.js) shapes how it is performed; a song without one plays exactly as written.
 const feelOf = (s) => (s.feel && Object.hasOwn(FEELS, s.feel) ? FEELS[s.feel] : null);
