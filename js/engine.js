@@ -5946,7 +5946,7 @@ const SECTION_BEFORE_CLIP = new Set(['euphoric', 'deephouse']);
 // instead of waiting for the clipper to stop holding the peaks.
 const SECTION_CUT_AFTER_CLIP = new Set(['deephouse']);
 const sectionStage = (style) => (!SECTION_BEFORE_CLIP.has(style) ? 'post' : SECTION_CUT_AFTER_CLIP.has(style) ? 'split' : 'pre');
-const DEEP_HOUSE_DB = { intro: -5.5, verse: -4.4, bridge: -4.5, chorus: -0.95, final: 0.25, buildFrom: -4.1, buildTo: -2.2 };
+const DEEP_HOUSE_DB = { intro: -5.5, verse: -4.4, bridge: -4.5, chorus: -0.95, final: -0.1, buildFrom: -4.1, buildTo: -2.2 };
 
 // A song's feeling (js/feel.js) shapes how it is performed; a song without one plays exactly as written.
 const feelOf = (s) => (s.feel && Object.hasOwn(FEELS, s.feel) ? FEELS[s.feel] : null);
