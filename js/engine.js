@@ -2758,8 +2758,8 @@ export class Engine {
 
   deepTineStrike(t, level, f) {
     let tf = f * 14;
-    while (tf > 5000) tf /= 2;
-    while (tf < 3000) tf *= 2;
+    while (tf >= 5600) tf /= 2;
+    while (tf < 2800) tf *= 2;
     const o = this.ctx.createOscillator(), g = this.gain(0);
     o.frequency.value = tf;
     g.gain.setValueAtTime(0, t);
