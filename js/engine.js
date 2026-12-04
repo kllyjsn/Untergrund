@@ -412,7 +412,7 @@ const REGGAETON_GUITAR_HOOK_EQ = [
   [2643.88, 33.41, -12.32], [2792, 32, -21],
   [2958.34, 18.65, -18.9], [3085.16, 75.05, -20.79],
 ];
-const DEEP_KEYS_GAIN = 4.2, DEEP_KEYS_STAB_UNDER = 0.35, DEEP_KEYS_CLAP_CARVE = -20, DEEP_KEYS_CLAP_BODY = 5.5, DEEP_KEYS_CLAP_AIR = 2, DEEP_KEYS_ATTACK_LIFT = dbGain(3), DEEP_KEYS_FELT = 1.0, DEEP_KEYS_FELT_SOFT = 0.3;
+const DEEP_KEYS_GAIN = 4.2, DEEP_KEYS_STAB_UNDER = 0.35, DEEP_KEYS_CLAP_CARVE = -20, DEEP_KEYS_CLAP_BODY = 5.5, DEEP_KEYS_CLAP_AIR = 2, DEEP_KEYS_ATTACK_LIFT = dbGain(3), DEEP_KEYS_HAT_LIFT = dbGain(2), DEEP_KEYS_FELT = 1.0, DEEP_KEYS_FELT_SOFT = 0.3;
 const LOFI_TAPEKEYS_ONSET = 0.18, LOFI_TAPEKEYS_CLAP_CARVE = -12;
 // Deep House's clap, hats and shaker carry the groove's snap and the top of the mix, so they ride above their faders.
 // The Studio's selected genre, for untagged patterns in projects with no song style; js/main.js sets it, so exports get it too.
@@ -1718,6 +1718,7 @@ export class Engine {
   }
 
   trigger(id, t, v, underHarp = false) {
+    if (id === 'clap' || id === 'ch' || id === 'oh') { const at = (this.maskOnsets ||= []); at.push([t, id === 'clap']); if (at.length > 8) at.shift(); }
     const kitMode = Math.round(this.state.master.kit || 0);
     if (kitMode === 1 && id === 'kick' && this.state.artist?.style === 'breaks') return this.kick(t, v);
     if (kitMode === KIT_BACKBEAT && id === 'kick') this.backbeatKickAt = t;
@@ -4460,9 +4461,11 @@ export class Engine {
         // and a puff of felt noise: the attack reads on small speakers without leaving a sustained resonant line.
         const hammer = this.filter('peaking', 3500, 0.7);
         hammer.gain.setValueAtTime(15, t); hammer.gain.setTargetAtTime(0, t + 0.02, 0.015);
-        // The note's first 20 ms sit 3 dB up and ease into the body by about 45 ms, so the attack lands over the clap and hats.
-        const lift = this.gain(DEEP_KEYS_ATTACK_LIFT);
-        lift.gain.setValueAtTime(DEEP_KEYS_ATTACK_LIFT, t); lift.gain.setTargetAtTime(1, t + 0.02, 0.008);
+        // A note whose attack a clap lands inside gets its first 20 ms 3 dB up (2 dB when only a hat lands there), easing into the body
+        // by about 45 ms, so it speaks over the hit; notes with nothing in their attack stay as played.
+        const lift = this.gain(1), hits = this.maskOnsets?.filter(([at]) => at >= t - 0.005 && at <= t + 0.03) || [];
+        const up = hits.some(([, clap]) => clap) ? DEEP_KEYS_ATTACK_LIFT : hits.length ? DEEP_KEYS_HAT_LIFT : 1;
+        if (up > 1) { lift.gain.setValueAtTime(up, t); lift.gain.setTargetAtTime(1, t + 0.02, 0.008); }
         hammer.connect(lift).connect(pres.get(out));
         const nz = this.noiseSrc(t, 0.06), bp = this.filter('bandpass', 3000, 0.7), ng = this.gain(0);
         // The felt swells over 6 ms, so it fills the attack's first 30 ms without a hard edge, and softer notes get more of it.
