@@ -418,6 +418,8 @@ const LOFI_TAPEKEYS_ONSET = 0.18, LOFI_TAPEKEYS_CLAP_CARVE = -12;
 // The Studio's selected genre, for untagged patterns in projects with no song style; js/main.js sets it, so exports get it too.
 let studioStyle = () => undefined;
 export function setStudioStyle(fn) { studioStyle = fn; }
+// The Rhodes tine strike's level over its chord note, and how far it ducks under a hook note.
+const DEEP_TINE_GAIN = 0.4, DEEP_TINE_DUCK = dbGain(-15);
 const DEEP_HOUSE_DRUMS = { clap: 1 / 0.55, ch: 0.95 / 0.42, oh: 0.45 / 0.38, perc: 0.7 / 0.45, ride: 0.36 / 0.3 };
 const BAND_PLAY = {
   marimba: { gain: 1.35, len: 0.9, min: 0.15, max: 0.44, strum: 0.0015, shift: 0, lo: 48, hi: 84, lp: 7000, fade: 0.002, rel: 0.07, even: 0.35 },
@@ -2736,6 +2738,8 @@ export class Engine {
       const hit = this.playBuf(buf, at, level, spread && i ? spread[i % 2] : out, 2 ** ((m - center) / 12 + (i % 2 ? detune : -detune) / 1200), hold,
         { lp, shelves: [[3000, -9 * (1 - velocity) + tine * 12]], fade: funk && !p.rhodesLine ? 0.01 : 0.001,
           attackGain: funk && !p.rhodesLine ? 0.6 : undefined, release: funk && !p.rhodesLine ? 0.012 : 0.03, ringOut: true });
+      // Deep House: the recorded notes carry no tine above 3 kHz, so a short struck partial adds it on a bus that ducks under each hook note (Engine.hook).
+      if (style === 'deephouse' && !p.rhodesLine) this.deepTineStrike(at, level, midiHz(m));
       if (funk && !p.rhodesLine) {
         const gain = hit.g.gain;
         const release = 0.012, end = Math.min(hold, Math.max(0, hit.stop - at - 0.01 - release * Math.log(100)));
@@ -2750,6 +2754,25 @@ export class Engine {
       }
     }
     return true;
+  }
+
+  deepTineStrike(t, level, f) {
+    let tf = f * 14;
+    while (tf > 5000) tf /= 2;
+    while (tf < 3000) tf *= 2;
+    const o = this.ctx.createOscillator(), g = this.gain(0);
+    o.frequency.value = tf;
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(level * DEEP_TINE_GAIN, t + 0.001);
+    g.gain.setTargetAtTime(0, t + 0.001, 0.025);
+    o.connect(g).connect(this.deepTineBus());
+    this.startSource(o, t); o.stop(t + 0.2);
+    this.retire(o, g);
+  }
+
+  deepTineBus() {
+    if (!this.deepTine) { this.deepTine = this.gain(1); this.deepTine.connect(this.ch.stab.input); }
+    return this.deepTine;
   }
 
   stab(t, v, underHarp = false) {
@@ -4387,6 +4410,11 @@ export class Engine {
   // Song hook: one lead note per call, snapped to the current chord on strong beats so it follows the changes.
   hook(t, v, n, dur, voice, oct = 0, strong = false, b = 1, up = false, expression = {}) {
     const c = this.ctx, p = this.state.params.stab, h = this.harm;
+    if (this.deepTine) {
+      const g = this.deepTine.gain;
+      g.setTargetAtTime(DEEP_TINE_DUCK, Math.max(0, t - 0.006), 0.002);
+      g.setTargetAtTime(1, t + 0.1, 0.04);
+    }
     v *= 1.3;
     n = hookSnap(n, h, p, strong, up);
     const k = this.state.key > 6 ? this.state.key - 12 : this.state.key;
