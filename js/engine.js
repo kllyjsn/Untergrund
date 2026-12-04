@@ -2739,7 +2739,7 @@ export class Engine {
         { lp, shelves: [[3000, -9 * (1 - velocity) + tine * 12]], fade: funk && !p.rhodesLine ? 0.01 : 0.001,
           attackGain: funk && !p.rhodesLine ? 0.6 : undefined, release: funk && !p.rhodesLine ? 0.012 : 0.03, ringOut: true });
       // Deep House: the recorded notes carry no tine above 3 kHz, so a short struck partial adds it on a bus that ducks under each hook note (Engine.hook).
-      if (style === 'deephouse' && !p.rhodesLine) this.deepTineStrike(at, level, midiHz(m));
+      if (style === 'deephouse' && !p.rhodesLine) this.deepTineStrike(at, level * dbGain(tine * 12), midiHz(m));
       if (funk && !p.rhodesLine) {
         const gain = hit.g.gain;
         const release = 0.012, end = Math.min(hold, Math.max(0, hit.stop - at - 0.01 - release * Math.log(100)));
