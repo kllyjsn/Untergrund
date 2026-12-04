@@ -13,6 +13,36 @@ style explicitly. The command fails if no unused null style is available.
 difference at or below that threshold, measured on raw same-window renders.
 Existing dated pack directories and keys are never overwritten.
 
+Add `--lossless` to retain MP3s and also write 48 kHz stereo, 24-bit FLACs in
+`blind-pilot-lossless/`, with a separate `blind-rating-pack-<date>-lossless.zip`.
+The usual ZIP contains only the MP3 sheet/files. Both encoders receive the same
+ordered, faded, normalized and gain-matched float WAV halves and silence. FLAC
+stores that signal as 24-bit integer PCM (not lossy MP3-derived audio).
+Decoded FLAC halves must also match within 0.1 LU and pass the side-identity audit;
+each pair's `lossless` entry records its bit depth, decoded LUFS and PCM audit.
+PCM differences are always recorded. Omit `--min-difference` to keep even identical
+comparisons; supplying it makes the threshold a rejection gate.
+
+To append five blinded hook-attack items to an existing dual-format pack, run
+`node scripts/attack-margin-items.mjs --key /private/DATE.json --work-dir /persistent/new-directory`.
+Requires Chrome, FFmpeg, NumPy/SciPy and local ref `pr463`. It renders unused Deep
+House seeds at the key's head using the onset/stem taps from `genre-stems.mjs`
+at `48166bf8`, preserves the six pair files, and replaces both ZIPs and the key.
+Four hook-only 30 ms envelopes (2 ms ramps) are solved to −12/−6/0/+3 dB Hann
+margins with PR 463's calibration code; a fifth item is unmodified in both
+intervals. Each item uses a different seed, identical backing and one common
+playback gain. Private work files retain the original key, calibration snapshot,
+candidate measurements and exact treatment metadata. Existing attack items are
+never overwritten. Tests: `node test/attack-margin.mjs` and `python3 test/attack-margin.py`.
+Private work/key paths must remain outside listener folders (including symlink
+aliases). Publication stages folders and ZIPs next to the pack and the key next
+to its destination, so the work directory may be on another filesystem. All
+staging and ZIP checks finish before replacement; replacement errors trigger
+rollback, and README augmentation replaces its section rather than duplicating it.
+Both pack generation and attack-item ordering default to independent cryptographic
+seeds stored only in the private key, not derived from the public date. Use
+`--seed INTEGER` on either command to reproduce its private seed explicitly.
+
 Use `--max-pairs 6` to retain the four core genres and cap additional styles.
 Styles supplied with `--genres pop,hypnotic` take priority over detected additions.
 The key records dropped styles. Every half receives 10 ms fade-in and fade-out
@@ -33,7 +63,7 @@ main, renders both revisions in disposable worktrees, and removes those worktree
 The default base is the newest key's recorded head commit, or the first-parent main
 revision 24 hours ago when no key exists. Override with `--base <ref>` or `--since <ISO time>`;
 `--head <ref>` overrides the fetched main head. `--genres a,b` adds style IDs or names.
-`--seed N` fixes the shuffle and per-style render seeds (default: a hash of the UTC date).
+`--seed N` fixes the shuffle and per-style render seeds (default: a private random uint32).
 The same seed and revisions reproduce the assignment; generation timestamps and measured
 audio values can differ between runs. Reuse `--base` for a repeat after recording a key.
 

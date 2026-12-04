@@ -3,11 +3,18 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
+import { randomBytes } from 'node:crypto';
 import { STYLES } from '../js/state.js';
 import { assignSides, validateBlindKey, validateNullIsolation, verifyHalf } from './blind-sides.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const git = (...args) => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8' }).trim();
+export function privateSeed(value) {
+  if (value === undefined) return randomBytes(4).readUInt32LE();
+  const seed = Number(value);
+  if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) throw new Error('Seed must be a uint32');
+  return seed;
+}
 export function hash(text) {
   let n = 2166136261;
   for (const c of String(text)) n = Math.imul(n ^ c.charCodeAt(0), 16777619);
@@ -190,19 +197,29 @@ function ff(args) {
   if (p.status !== 0) throw new Error(p.error?.message || p.stderr);
   return p.stderr;
 }
-export function encodeBlindPair(first, second, output) {
+export function pairCodec(format = 'mp3') {
+  if (format === 'mp3') return ['-c:a', 'libmp3lame', '-b:a', '192k'];
+  if (format === 'flac') return ['-c:a', 'flac', '-sample_fmt', 's32', '-bits_per_raw_sample', '24', '-compression_level', '8'];
+  throw new Error(`Unsupported pair format: ${format}`);
+}
+export function checkPairLoudness(levels) {
+  if (!levels || !Number.isFinite(levels.first) || !Number.isFinite(levels.second) || Math.abs(levels.first - levels.second) > 0.100001) throw new Error('Decoded pair loudness mismatch');
+  return levels;
+}
+export function encodeBlindPair(first, second, output, format = 'mp3') {
+  const codec = pairCodec(format);
   try {
-    ff(['-i', first, '-i', second, '-filter_complex', '[0:a]apad=pad_dur=1.56[a];[a][1:a]concat=n=2:v=0:a=1[out]', '-map', '[out]', '-map_metadata', '-1', '-ar', '48000', '-ac', '2', '-c:a', 'libmp3lame', '-b:a', '192k', output]);
+    ff(['-i', first, '-i', second, '-filter_complex', '[0:a]apad=pad_dur=1.56[a];[a][1:a]concat=n=2:v=0:a=1[out]', '-map', '[out]', '-map_metadata', '-1', '-ar', '48000', '-ac', '2', ...codec, output]);
   } catch { throw new Error('Blind pair encoding FAIL'); }
 }
-export function auditBlindPair(pair, file, matched, temp) {
+export function auditBlindPair(pair, file, matched, temp, format = 'mp3') {
   const decode = (input) => execFileSync('ffmpeg', ['-v', 'error', '-i', input, '-ar', '48000', '-ac', '2', '-f', 'f32le', 'pipe:1'], { maxBuffer: 128 * 1024 * 1024 });
   const frames = Object.fromEntries(['original', 'revised'].map((version) => [version, decode(matched[version]).length / 8]));
   const candidates = { first: {}, second: {} }, references = {}, separatorFrames = Math.round(1.56 * 48000);
   for (const version of ['original', 'revised']) {
     const other = version === 'original' ? 'revised' : 'original';
-    const reference = join(temp, `${pair.pair}-${version}-reference.mp3`);
-    encodeBlindPair(matched[version], matched[other], reference);
+    const reference = join(temp, `${pair.pair}-${version}-reference.${format}`);
+    encodeBlindPair(matched[version], matched[other], reference, format);
     const pcm = decode(reference);
     references[version] = pcm;
     candidates.first[version] = pcm.subarray(0, frames[version] * 8);
@@ -235,20 +252,21 @@ export async function main(argv = process.argv.slice(2)) {
   const options = {};
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--null-control') { options['null-control'] = true; continue; }
+    if (argv[i] === '--lossless') { options.lossless = true; continue; }
     if (!/^--(date|seed|seeds|head|base|since|genres|styles|baselines|null-style|min-difference|max-pairs|key-dir)$/.test(argv[i]) || !argv[i + 1] || argv[i + 1].startsWith('--')) throw new Error(`Invalid option: ${argv[i]}`);
     options[argv[i].slice(2)] = argv[++i];
   }
   const date = options.date || new Date().toISOString().slice(0, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || new Date(date).toISOString().slice(0, 10) !== date) throw new Error('Invalid date');
-  const seed = options.seed === undefined ? hash(date) : Number(options.seed);
+  const seed = privateSeed(options.seed);
   if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) throw new Error('Seed must be a uint32');
   const seeds = seedOverrides(options.seeds);
   const baselines = baselineOverrides(options.baselines);
   const minDifference = options['min-difference'] === undefined ? null : Number(options['min-difference']);
   if (minDifference !== null && (!Number.isFinite(minDifference) || minDifference < 0)) throw new Error('Invalid min-difference');
   const keyDir = resolve(options['key-dir'] || join(ROOT, 'test/out/blind-packs'));
-  const out = join(ROOT, 'test/out/blind-packs', date), pack = join(out, 'blind-pilot');
-  if (keyDir === pack || keyDir.startsWith(pack + '/')) throw new Error('Key directory must be outside the blind pack');
+  const out = join(ROOT, 'test/out/blind-packs', date), pack = join(out, 'blind-pilot'), losslessPack = join(out, 'blind-pilot-lossless');
+  if ([pack, losslessPack].some((dir) => keyDir === dir || keyDir.startsWith(dir + '/'))) throw new Error('Key directory must be outside the blind pack');
   if (existsSync(join(keyDir, `${date}.json`)) || existsSync(out)) throw new Error(`Refusing to overwrite existing pack/key: ${date}`);
   git('fetch', 'origin', 'main');
   const head = git('rev-parse', '--verify', `${options.head || 'origin/main'}^{commit}`);
@@ -324,15 +342,16 @@ export async function main(argv = process.argv.slice(2)) {
       } finally { process.chdir(cwd); }
     }
     for (const p of pairs) {
-      if (p.kind !== 'null' && minDifference !== null) {
-        p.pcmDifference = compareFiles(join(temp, `${p.style}-original.wav`), join(temp, `${p.style}-revised.wav`), minDifference);
+      if (p.kind !== 'null') {
+        p.pcmDifference = compareFiles(join(temp, `${p.style}-original.wav`), join(temp, `${p.style}-revised.wav`), minDifference ?? 0.001);
         console.log(`${p.style} PCM difference: ${JSON.stringify(p.pcmDifference)}`);
-        if (!p.pcmDifference.different) throw new Error(`Near-identical comparison: ${p.style}`);
+        if (minDifference !== null && !p.pcmDifference.different) throw new Error(`Near-identical comparison: ${p.style}`);
       } else if (p.kind === 'null') {
         p.pcmDifference = assertNullMatches(compareFiles(join(temp, `${p.style}-original.wav`), join(temp, `${p.style}-revised.wav`), minDifference ?? 0.001), p.style);
       }
     }
     mkdirSync(pack, { recursive: true });
+    if (options.lossless) mkdirSync(losslessPack, { recursive: true });
     for (const f of readdirSync(pack)) rmSync(join(pack, f), { recursive: true, force: true });
     for (const p of pairs) {
       const normalized = {};
@@ -352,7 +371,17 @@ export async function main(argv = process.argv.slice(2)) {
       p.lufs = { first: measure(decoded, `atrim=end=${firstSeconds},asetpts=PTS-STARTPTS,`), second: measure(decoded, `atrim=start=${firstSeconds + 1.56},asetpts=PTS-STARTPTS,`) };
       p.silence = { startSeconds: firstSeconds, endSeconds: firstSeconds + 1.56 };
       console.log(`Pair-${p.pair} decoded MP3: ${p.lufs.first} / ${p.lufs.second} LUFS; difference ${Math.abs(p.lufs.first - p.lufs.second).toFixed(2)} LU`);
-      if (Math.abs(p.lufs.first - p.lufs.second) > 0.100001) throw new Error(`Decoded MP3 loudness mismatch: pair ${p.pair}`);
+      checkPairLoudness(p.lufs);
+      if (options.lossless) {
+        const flac = join(losslessPack, `Pair-${p.pair}.flac`);
+        encodeBlindPair(matched[p.first], matched[p.second], flac, 'flac');
+        const decodedPcm = auditBlindPair(p, flac, matched, temp, 'flac');
+        const decodedFlac = join(temp, `${p.pair}-flac-decoded.wav`);
+        ff(['-i', flac, '-c:a', 'pcm_f32le', decodedFlac]);
+        const lufs = checkPairLoudness({ first: measure(decodedFlac, `atrim=end=${firstSeconds},asetpts=PTS-STARTPTS,`), second: measure(decodedFlac, `atrim=start=${firstSeconds + 1.56},asetpts=PTS-STARTPTS,`) });
+        p.lossless = { codec: 'flac', bitDepth: 24, lufs, decodedPcm };
+        console.log(`Pair-${p.pair} decoded FLAC: ${lufs.first} / ${lufs.second} LUFS; difference ${Math.abs(lufs.first - lufs.second).toFixed(2)} LU`);
+      }
     }
     validateNullIsolation({ pairs });
     console.log('Blind key null isolation PASS');
@@ -360,12 +389,19 @@ export async function main(argv = process.argv.slice(2)) {
     const zip = join(out, `blind-rating-pack-${date}.zip`);
     rmSync(zip, { force: true });
     execFileSync('zip', ['-q', '-r', zip, 'blind-pilot'], { cwd: out });
+    const losslessZip = join(out, `blind-rating-pack-${date}-lossless.zip`);
+    if (options.lossless) {
+      validateNullIsolation({ pairs: pairs.map((p) => ({ ...p, decodedPcm: p.lossless.decodedPcm })) });
+      writeFileSync(join(losslessPack, 'README.md'), ratingSheet(pairs).replace('Each MP3', 'Each FLAC'));
+      execFileSync('zip', ['-q', '-r', losslessZip, 'blind-pilot-lossless'], { cwd: out });
+    }
     const key = { schema: 'untergrund.blind-pack/1', date, generatedAt: new Date().toISOString(), seed, commit: head, base, sinceTime, mergedPRs, droppedStyles: selection.dropped, pairs, randomization: { sides: 'Independent crypto coins, redrawn if comparison pairs are one-sided', seedScope: 'Musical render seeds, style order and null selection only' }, format: { codec: 'mp3', sampleRate: 48000, channels: 2, bitrate: 192000, silenceSeconds: 1.56, edgeFadeSeconds: 0.01, excerpt: 'first-hook-drop-or-peak', bars: 8, targetLUFS: -16, targetTruePeakDBTP: -1.5, measurement: 'ffmpeg loudnorm JSON input_i on decoded MP3 halves, excluding the inserted silence', normalization: 'two-pass loudnorm then downward pair gain matching' } };
     validateBlindKey(key);
     console.log('Blind key side-balance PASS');
     mkdirSync(keyDir, { recursive: true });
     writeFileSync(join(keyDir, `${date}.json`), JSON.stringify(key, null, 2) + '\n', { flag: 'wx' });
     console.log(`Pack: ${pack}\nZip: ${zip}\nKey: ${join(keyDir, `${date}.json`)}\nBase: ${base}\nHead: ${head}`);
+    if (options.lossless) console.log(`Lossless pack: ${losslessPack}\nLossless zip: ${losslessZip}`);
   } finally {
     for (const dir of worktrees.reverse()) git('worktree', 'remove', '--force', dir);
     rmSync(temp, { recursive: true, force: true });

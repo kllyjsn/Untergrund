@@ -1,9 +1,15 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { baseSelection, detectStyles, hash, random, shuffle, main, seedOverrides, parseMergedPR, excerptWithFrom, checkBarWindow, selectStyles, edgeFadeFilter, baselineOverrides, planPairs, pcmDifference, assertNullMatches, selectExcerptWindow, ratingSheet } from '../scripts/blind-pack.mjs';
+import { baseSelection, detectStyles, hash, random, shuffle, main, seedOverrides, parseMergedPR, excerptWithFrom, checkBarWindow, selectStyles, edgeFadeFilter, baselineOverrides, planPairs, pcmDifference, assertNullMatches, selectExcerptWindow, ratingSheet, pairCodec, checkPairLoudness, encodeBlindPair, auditBlindPair } from '../scripts/blind-pack.mjs';
+
+assert.deepEqual(pairCodec(), ['-c:a', 'libmp3lame', '-b:a', '192k']);
+assert.deepEqual(pairCodec('flac'), ['-c:a', 'flac', '-sample_fmt', 's32', '-bits_per_raw_sample', '24', '-compression_level', '8']);
+for (const format of ['', 'wav', null]) assert.throws(() => pairCodec(format), /Unsupported/);
+assert.deepEqual(checkPairLoudness({ first: -16, second: -16.1 }), { first: -16, second: -16.1 });
+for (const levels of [null, {}, { first: NaN, second: -16 }, { first: -16, second: Infinity }, { first: -16, second: -16.11 }]) assert.throws(() => checkPairLoudness(levels), /loudness mismatch/);
 
 const songWindow = { sections: [['i', 8], ['v', 16], ['c', 8], ['v', 16], ['c', 16]], bars: 64, peakBar: 48 };
 assert.deepEqual(selectExcerptWindow(songWindow), { barWindow: [24, 32], method: 'section', section: { role: 'chorus', label: 'chorus', from: 24, to: 32 } });
@@ -87,6 +93,23 @@ try {
       }
     }
   }
+  const input = join(fadeDir, 'constant.wav'), flac = join(fadeDir, 'pair.flac');
+  encodeBlindPair(input, input, flac, 'flac');
+  const source = execFileSync('ffmpeg', ['-v', 'error', '-i', input, '-f', 'f32le', 'pipe:1']);
+  const decoded = execFileSync('ffmpeg', ['-v', 'error', '-i', flac, '-f', 'f32le', 'pipe:1']);
+  assert.equal(decoded.length, (4800 * 2 + 74880) * 8);
+  assert(decoded.subarray(0, source.length).equals(source));
+  assert(decoded.subarray(source.length, source.length + 74880 * 8).every((byte) => byte === 0));
+  assert(decoded.subarray(source.length + 74880 * 8).equals(source));
+  const encoded = readFileSync(flac);
+  assert.equal(encoded.toString('ascii', 0, 4), 'fLaC');
+  assert.equal(encoded[4] & 0x7f, 0);
+  assert.equal(encoded.readUIntBE(5, 3), 34);
+  const streamInfo = encoded.readBigUInt64BE(18);
+  assert.equal(Number(streamInfo >> 44n), 48000);
+  assert.equal(Number((streamInfo >> 41n) & 7n) + 1, 2);
+  assert.equal(Number((streamInfo >> 36n) & 31n) + 1, 24);
+  assert(auditBlindPair({ pair: '01', first: 'original', second: 'revised' }, flac, { original: input, revised: input }, fadeDir, 'flac').sha256);
 } finally { rmSync(fadeDir, { recursive: true, force: true }); }
 assert.deepEqual(checkBarWindow([63, 71]), [63, 71]);
 assert.deepEqual(checkBarWindow([63, 71], [63, 71]), [63, 71]);
