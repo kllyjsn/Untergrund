@@ -412,7 +412,7 @@ const REGGAETON_GUITAR_HOOK_EQ = [
   [2643.88, 33.41, -12.32], [2792, 32, -21],
   [2958.34, 18.65, -18.9], [3085.16, 75.05, -20.79],
 ];
-const DEEP_KEYS_GAIN = 4.2, DEEP_KEYS_STAB_UNDER = 0.35, DEEP_KEYS_CLAP_CARVE = -16, DEEP_KEYS_CLAP_AIR = 1.3, DEEP_KEYS_FELT = 1.0, DEEP_KEYS_FELT_SOFT = 0.3;
+const DEEP_KEYS_GAIN = 4.2, DEEP_KEYS_STAB_UNDER = 0.35, DEEP_KEYS_CLAP_CARVE = -20, DEEP_KEYS_CLAP_BODY = 5.5, DEEP_KEYS_CLAP_AIR = 2, DEEP_KEYS_FELT = 1.0, DEEP_KEYS_FELT_SOFT = 0.3;
 const LOFI_TAPEKEYS_ONSET = 0.18, LOFI_TAPEKEYS_CLAP_CARVE = -12;
 // Deep House's clap, hats and shaker carry the groove's snap and the top of the mix, so they ride above their faders.
 // The Studio's selected genre, for untagged patterns in projects with no song style; js/main.js sets it, so exports get it too.
@@ -2174,9 +2174,10 @@ export class Engine {
       const carve = this.filter('peaking', 3000, 1.4); carve.gain.value = LOFI_TAPEKEYS_CLAP_CARVE; pre = hp.connect(carve);
     } else if (underHook) {
       // A shelf gives back the air the carve's skirt takes above 5 kHz, so the carved backbeat matches the other one.
-      const carve = this.filter('peaking', 3200, 0.6), air = this.filter('highshelf', 5000);
-      carve.gain.value = DEEP_KEYS_CLAP_CARVE; air.gain.value = DEEP_KEYS_CLAP_AIR;
-      pre = hp.connect(carve).connect(air);
+      // A body bell gives back the 500-1400 Hz the wide carve's low skirt takes, so the carved clap keeps its weight.
+      const carve = this.filter('peaking', 3200, 0.6), body = this.filter('peaking', 900, 0.8), air = this.filter('highshelf', 5000);
+      carve.gain.value = DEEP_KEYS_CLAP_CARVE; body.gain.value = DEEP_KEYS_CLAP_BODY; air.gain.value = DEEP_KEYS_CLAP_AIR;
+      pre = hp.connect(carve).connect(body).connect(air);
     }
     n.connect(bp).connect(hp); pre.connect(g).connect(out);
     this.retire(n, g);
