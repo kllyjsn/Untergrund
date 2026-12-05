@@ -6172,6 +6172,8 @@ export class Sequencer {
       });
       const seq = new Sequencer(quiet, this.s);
       seq.startAt(from, 0);
+      // Without a chain, a whole-bar forecast plays the pattern the bar will actually play, a queued switch included.
+      if (whole && !this.s.chainOn) seq.cur = this.queued ?? this.cur;
       for (let s = from; s < step; s++) seq.tick(s, s * (e.stepDur || 0.125));
     }
     if (whole) return { bar: Math.floor(from / 16), n: o.hitCount.n, v: o.hitCount.v };

@@ -607,6 +607,17 @@ const hitsPerBar = (log, from, bars) => log.filter((L) => L.k === 'trigger' && L
     }));
     assert.deepEqual(after(two, 16 * 48), after(straight2, 16 * 48), 'an edit in bar 41 reaches past its phrase');
   }
+  // Without a chain, the whole-bar forecast that four-take layers and open hats pick from follows a queued pattern switch.
+  {
+    const song = { ...freshSong('ukg', 5), chainOn: false }, seen = [];
+    const to = song.patterns.findIndex((p, i) => i !== song.current && JSON.stringify(p) !== JSON.stringify(song.patterns[song.current]));
+    run(song, 'ukg', (seq, tick) => tick(seq, 0, 48, (q, at) => {
+      if (at === 31) q.queued = to;
+      if (at === 47) seen.push(Object.fromEntries(Object.entries(q.e.hitCount.v).map(([k, v]) => [k, v.length])), Object.fromEntries(Object.entries(q.e.barTotal.v).map(([k, v]) => [k, v.length])));
+    }));
+    assert.ok(to >= 0, 'UKG has a second pattern');
+    assert.deepEqual(seen[1], seen[0], 'the bar forecast misses a queued pattern switch');
+  }
   // An extra open or half-open hat in UKG bar 41 or 77 leaves the next bar on identical.
   {
     const song = freshSong('ukg', 5), end = 16 * 80, straight = run(song, 'ukg', (seq, tick) => tick(seq, 0, end));
