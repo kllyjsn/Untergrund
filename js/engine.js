@@ -415,6 +415,8 @@ const REGGAETON_GUITAR_HOOK_EQ = [
 const DEEP_KEYS_GAIN = 4.2, DEEP_KEYS_STAB_UNDER = 0.35, DEEP_KEYS_CLAP_CARVE = -20, DEEP_KEYS_CLAP_BODY = 5.5, DEEP_KEYS_CLAP_AIR = 2, DEEP_KEYS_ATTACK_LIFT = dbGain(3), DEEP_KEYS_HAT_LIFT = dbGain(2), DEEP_KEYS_FELT = 1.0, DEEP_KEYS_FELT_SOFT = 0.3;
 // Deep House intro tease: the riff's call over the intro's last 8 bars, low-passed and quiet, opening toward the entry.
 const DEEP_TEASE_BARS = 8, DEEP_TEASE_DB = [-5, -1], DEEP_TEASE_HZ = [2500, 8000];
+// The sparse intro leaves the piano sample's 2.67 and 2.82 kHz partials (E5's and F5's 4th) bare: the tease notches them deeper.
+const DEEP_TEASE_NOTCH = [[2668, 25, -12], [2824, 25, -12]];
 const LOFI_TAPEKEYS_ONSET = 0.18, LOFI_TAPEKEYS_CLAP_CARVE = -12;
 // Deep House's clap, hats and shaker carry the groove's snap and the top of the mix, so they ride above their faders.
 // The Studio's selected genre, for untagged patterns in projects with no song style; js/main.js sets it, so exports get it too.
@@ -4471,7 +4473,7 @@ export class Engine {
         const up = hits.some(([, clap]) => clap) ? DEEP_KEYS_ATTACK_LIFT : hits.length ? DEEP_KEYS_HAT_LIFT : 1;
         if (up > 1) { lift.gain.setValueAtTime(up, t); lift.gain.setTargetAtTime(1, t + 0.02, 0.008); }
         const tone = tease == null ? lift : this.filter('lowpass', DEEP_TEASE_HZ[0] * (DEEP_TEASE_HZ[1] / DEEP_TEASE_HZ[0]) ** tease, 0.5);
-        if (tone !== lift) tone.connect(lift);
+        if (tone !== lift) DEEP_TEASE_NOTCH.reduce((a, [hz, q, db]) => { const n = this.filter('peaking', hz, q); n.gain.value = db; return a.connect(n); }, tone).connect(lift);
         hammer.connect(tone); lift.connect(pres.get(out));
         const nz = this.noiseSrc(t, 0.06), bp = this.filter('bandpass', 3000, 0.7), ng = this.gain(0);
         // The felt swells over 6 ms, so it fills the attack's first 30 ms without a hard edge, and softer notes get more of it.
