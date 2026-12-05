@@ -31,7 +31,7 @@ const manifestBytes = readFileSync(resolve(options['private-manifest']));
 const manifest = JSON.parse(manifestBytes);
 const audioEntries = readdirSync(resolve(options['private-audio-root']), { recursive: true, withFileTypes: true });
 const sources = manifest.pairs.map((p) => {
-  const entry = audioEntries.find((e) => e.isFile() && e.name === `Pair-${p.pair}.mp3`);
+  const entry = audioEntries.find((e) => e.isFile() && [`Pair-${p.pair}.wav`, `Pair-${p.pair}.mp3`].includes(e.name));
   if (!entry) throw new Error('Private audio file missing');
   return join(entry.parentPath, entry.name);
 });
