@@ -220,6 +220,25 @@ const LIVE_REF = {
 const BOOMBAP_KICK_RATE = 2 ** (-19.6 / 1200);
 const BACKBEAT_TOUCH = [0.42, 0.03, -0.42, -0.03];
 const BACKBEAT_TAKE_TRIM = { 23: -1.15, 24: 0.2, 33: 0.25, 34: 0.3 };
+// One gain per recorded hat take (dB), from its attack (first 50 ms) and its 8 kHz-and-up energy together, against the
+// layer's median: uneven samples even out, a take that is only brighter or only softer-edged keeps its colour. The softest
+// closed layer's takes differ only that way, so they stay as recorded.
+const HAT_TAKE_TRIM = {
+  hh_v2_1: -1.31, hh_v2_2: 0.65, hh_v2_3: -0.65, hh_v2_4: 1.14, hh_v3_1: -0.44, hh_v3_2: 0.47, hh_v3_3: 0.56, hh_v3_4: -1.27,
+  hh_v4_1: -0.48, hh_v4_2: 0.4, hh_v4_3: -0.4, hh_v4_4: 1.31, hh_half: -0.72, hh_half_2: 0.72, hh_open: -0.46, hh_open_2: 0.46
+};
+// The take spread the trim removes from each layer (dB SD), put back as a player's wobble.
+const HAT_WOBBLE_DB = { hh_v2: 0.96, hh_v3: 0.79, hh_v4: 0.65, hh_half: 1.1, hh_open: 0.49 };
+// A hat's level wobbles like a player's: half from where it sits in the bar (a touch up on the beat, down on the off-beat
+// 16ths, more so the more the groove swings), half a stateless draw keyed by its bar, step and voice.
+function hatWobble(state, layer, slot, all) {
+  const sd = HAT_WOBBLE_DB[layer];
+  if (!sd || slot == null) return 0;
+  const feel = Math.min(1, (state?.swing || 0) / 0.3 + (state?.master?.swing8 || 0));
+  // The draw is a coin, up or down by one SD: the same spread as a uniform draw, with no loud outliers to eat the headroom.
+  const beat = slot % 4 === 0 ? 1 : slot % 2 === 0 ? 0 : -1, noise = hash(all, 53) < 0.5 ? -1 : 1;
+  return sd * (0.25 * beat * (0.5 + 0.5 * feel) + 0.97 * noise);
+}
 const BACKBEAT_ATTACK_TRIM = [0, -0.25, 0.45, -0.05];
 const hash = (n, k) => { const x = Math.sin(n * 127.1 + k * 311.7) * 43758.5453; return x - Math.floor(x); };
 const EPS = 0.0001;
@@ -2098,11 +2117,13 @@ export class Engine {
       // A darker TONE is a lighter touch: the hardest stick layer ticks like a clank under soft keys.
       const touch = Math.min(1, this.state.params.ch.tone / LIVE_REF.ch.tone);
       const layer = Math.max(1, Math.min(4, Math.ceil(touch < 1 ? 4 * v ** 1.5 * touch : v * 4)));
-      this.liveHit(kit, `hh_v${layer}_${take(`hh${layer}`, 4, (pv) => `hh${Math.max(1, Math.min(4, Math.ceil(touch < 1 ? 4 * pv ** 1.5 * touch : pv * 4)))}`)}`, 'ch', t, 0.32 * lift * v ** 1.5 * dbGain(JAZZ_MIX[jazzStyle(this.state, this.playingPattern)]?.hat || 0), drift);
+      const name = `hh_v${layer}_${take(`hh${layer}`, 4, (pv) => `hh${Math.max(1, Math.min(4, Math.ceil(touch < 1 ? 4 * pv ** 1.5 * touch : pv * 4)))}`)}`;
+      this.liveHit(kit, name, 'ch', t, 0.32 * lift * v ** 1.5 * dbGain((JAZZ_MIX[jazzStyle(this.state, this.playingPattern)]?.hat || 0) + (HAT_TAKE_TRIM[name] ?? 0) + hatWobble(this.state, `hh_v${layer}`, slot, all)), drift);
       return true;
     }
     if (id === 'oh') {
-      this.liveHit(kit, (v > 0.7 ? 'hh_open' : 'hh_half') + (take(v > 0.7 ? 'open' : 'half', 2, (pv) => (pv > 0.7 ? 'open' : 'half'), true) === 2 ? '_2' : ''), 'oh', t, 0.3 * lift * v, drift, 0.15 + this.state.params.oh.decay * 0.9);
+      const name = (v > 0.7 ? 'hh_open' : 'hh_half') + (take(v > 0.7 ? 'open' : 'half', 2, (pv) => (pv > 0.7 ? 'open' : 'half'), true) === 2 ? '_2' : '');
+      this.liveHit(kit, name, 'oh', t, 0.3 * lift * v * dbGain((HAT_TAKE_TRIM[name] ?? 0) + hatWobble(this.state, name.replace('_2', ''), slot, all)), drift, 0.15 + this.state.params.oh.decay * 0.9);
       return true;
     }
     if (id === 'ride') {
@@ -6908,9 +6929,9 @@ export class Sequencer {
       if (!hits && enabled('oh') && oh) {
         const kit = e.rec?.('kit');
         if (kit && Math.round(s.master.kit) === 1) {
-          const buf = kit[jitter(212) < 0.5 ? 'hh_half' : 'hh_half_2'], fx = e.liveFx('oh', buf);
+          const name = jitter(212) < 0.5 ? 'hh_half' : 'hh_half_2', buf = kit[name], fx = e.liveFx('oh', buf), { n: all, slot } = hitKey(e, 'oh');
           const close = t - swingLate(s, abs, sd) + (16 - i) * sd;
-          e.playBuf(buf, hatAt, 0.3 * 0.25 * oh * dbGain(JAZZ_MIX.jazzfunk.oh), e.ch.oh.input, fx.rate, Math.min(fx.dur || Infinity, Math.max(0.02, close - hatAt - 0.025)), { ...fx.fx, release: 0.005 });
+          e.playBuf(buf, hatAt, 0.3 * 0.25 * oh * dbGain(JAZZ_MIX.jazzfunk.oh + (HAT_TAKE_TRIM[name] ?? 0) + hatWobble(s, 'hh_half', slot, all)), e.ch.oh.input, fx.rate, Math.min(fx.dur || Infinity, Math.max(0.02, close - hatAt - 0.025)), { ...fx.fx, release: 0.005 });
         } else e.trigger('oh', hatAt, 0.25 * oh);
       }
       const guitar = this.jazzGrid(pat, 'perc', abs, FUNK_GUITAR, groove.guitar.includes(i) || groove.chank.includes(i));
