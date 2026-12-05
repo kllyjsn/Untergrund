@@ -6098,6 +6098,8 @@ export class Sequencer {
         if (!this.breakFilterPlanned && arr >= 0.75 && brk(this.cur) && !brk(prev)) {
           let k = 0; while (k < n && brk(chain[(p + k) % n])) k++;
           this.e.breakSweep(t, k * 16 * this.e.stepDur, SMOOTH.has(style));
+          // A long Deep House breakdown builds through its second half: a riser climbs into the chorus.
+          if (houseArc && k >= 16) this.e.sweep(t + (k >> 1) * 16 * this.e.stepDur, (k >> 1) * 16 * this.e.stepDur, arr);
         }
       }
       if (this.festivalPlan.length) {
@@ -6131,10 +6133,12 @@ export class Sequencer {
   // of the tease rising to 1 at the entry. null: no tease, also when the hook is out of the song ("no melody") or a plan rests it in the intro (`bare`).
   introTease(pat, pos, i16) {
     if (pat.hm || pat.hook?.v !== 'deepkeys' || this.e.playbackStyle !== 'deephouse' || !this.songBars || this.cur !== 0) return null;
-    if (pos !== this.runPos || this.runLen < DEEP_TEASE_BARS + 4 || pat.bare || !this.s.patterns.some((p) => p.hm)) return null;
-    const at = this.runPos - (this.runLen - DEEP_TEASE_BARS);
+    // An 8-bar intro gets the tease's second half: one call, then the empty bar before the entry.
+    const span = this.runLen >= DEEP_TEASE_BARS + 4 ? DEEP_TEASE_BARS : this.runLen >= 6 ? DEEP_TEASE_BARS / 2 : 0;
+    if (!span || pos !== this.runPos || pat.bare || !this.s.patterns.some((p) => p.hm)) return null;
+    const at = this.runPos - (this.runLen - span);
     // The bar before the entry stays empty, so the full riff lands as an arrival.
-    return at < 0 || at >= DEEP_TEASE_BARS - 2 ? null : (at + i16 / 16) / DEEP_TEASE_BARS;
+    return at < 0 || at >= span - 2 ? null : (at + i16 / 16) / span;
   }
 
   deepHouseArc() {
