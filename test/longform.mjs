@@ -434,3 +434,34 @@ const hitsPerBar = (log, from, bars) => log.filter((L) => L.k === 'trigger' && L
   }
   console.log(`long-form dropout parity passed: editable and offline drums match in ${checked} dropout and return bars`);
 }
+
+// Seeded Deep House forms stay on the phrase grid: only a 4-bar pre-chorus pickup starts off an 8-bar boundary.
+{
+  let checked = 0;
+  for (let seed = 1; seed <= 300; seed++) {
+    let bar = 0;
+    for (const [kind, bars] of songPlan('deephouse', seed, 'song').sections) {
+      assert.ok(kind === 'p' ? bars === 4 && (bar + 4) % 8 === 0 : bar % 8 === 0, `deephouse/${seed} ${kind} starts at bar ${bar}, off the 8-bar grid`);
+      bar += bars;
+    }
+    checked++;
+  }
+  console.log(`long-form phrase grid passed: ${checked} Deep House forms start every section on the 8-bar grid`);
+}
+
+// A long breakdown's riser keeps sounding for its whole span instead of running out with the 2 s noise buffer.
+{
+  const { OfflineAudioContext, installGlobals } = await import('./offline-audio.mjs');
+  const { Engine } = await import('../js/engine.js');
+  installGlobals?.();
+  const rate = 24000, dur = 9 * 16 * (60 / 121 / 4), ctx = new OfflineAudioContext(2, Math.ceil((dur + 0.5) * rate), rate);
+  const e = new Engine(ctx, freshSong('deephouse', 7021), { realtime: false });
+  e.out.disconnect();
+  e.sweep(0.1, dur, 0.75, undefined, process.env.RISER_LOOP !== '0').g.connect(ctx.destination);
+  const L = (await ctx.startRendering()).getChannelData(0), bar = Math.round(16 * (60 / 121 / 4) * rate);
+  const db = (b) => { let s = 0; const a = Math.round(0.1 * rate) + b * bar; for (let i = a; i < a + bar; i++) s += L[i] ** 2; return 10 * Math.log10(s / bar + 1e-30); };
+  const bars = Array.from({ length: 9 }, (_, b) => db(b));
+  assert.ok(bars[8] > -60, `riser's last bar is silent (${bars[8].toFixed(1)} dBFS)`);
+  assert.ok(bars[8] > bars[1] + 6, `riser rises into the chorus (${bars.map((x) => x.toFixed(1)).join(' ')})`);
+  console.log(`long-form breakdown riser passed: ${bars.map((x) => x.toFixed(1)).join(' ')} dBFS per bar`);
+}

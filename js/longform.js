@@ -103,6 +103,18 @@ export function planSections(idiom, bpm, length = 'song', r = Math.random, { cho
       S.splice(i - 1, 1, [kind, bars - 4], ['p', 4]);
     }
   }
+  // A seeded form keeps every pre as a 4-bar pickup, so each verse and chorus starts on the 8-bar grid: a verse
+  // that would put its pre on the phrase line takes 4 more bars, and the next one gives them back.
+  if (grown) {
+    let pos = 0, owe = 0, last = -1;
+    for (let i = 0; i < S.length; i++) {
+      if (S[i][0] === 'v' && S[i + 1]?.[0] === 'p' && (pos + S[i][1] + S[i + 1][1]) % 8) {
+        if (owe && S[i][1] > owe) { S[i][1] -= owe; owe = 0; } else { S[i][1] += 4; owe += 4; last = i; }
+      }
+      pos += S[i][1];
+    }
+    if (owe && last >= 0 && S[last][1] > 8) S[last][1] -= 8;
+  }
   return S;
 }
 

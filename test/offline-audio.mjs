@@ -253,7 +253,7 @@ class BufferSrc extends Source {
     const ls = this.loopStart * buf.sampleRate, le = this.loopEnd ? this.loopEnd * buf.sampleRate : m.length;
     let p = this.pos;
     for (let i = i0; i < i1; i++) {
-      if (this.loop && p >= le) p = ls + ((p - ls) % Math.max(1, le - ls));
+      if (this.loop && p >= le - 1) p = ls + ((p - ls) % Math.max(1, le - 1 - ls));
       if (p >= m.length - 1) { this.t1 = Math.min(this.t1, (b * BLOCK + i) / this.ctx.sampleRate); break; }
       const j = Math.floor(p), f = p - j;
       y[i] = m[j] + (m[j + 1] - m[j]) * f;

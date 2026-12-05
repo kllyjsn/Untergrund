@@ -1584,9 +1584,10 @@ export class Engine {
     }
   }
 
-  noiseSrc(t, dur) {
+  noiseSrc(t, dur, loop = false) {
     const s = this.ctx.createBufferSource();
     s.buffer = this.noise;
+    s.loop = loop;
     this.startSource(s, t, (t * 7.31) % 1.5);
     s.stop(t + dur);
     return s;
@@ -5397,9 +5398,10 @@ export class Engine {
     g.linearRampToValueAtTime(1, t + dur);
   }
 
-  sweep(t, dur, amt, profile) {
+  // `loop` keeps the noise running past the 2 s buffer, for risers that span many bars.
+  sweep(t, dur, amt, profile, loop = false) {
     if (this.hardTechno) return this.tonalSweep(t, dur, amt);
-    const s = profile?.tone ? this.ctx.createOscillator() : this.noiseSrc(t, dur + 0.05);
+    const s = profile?.tone ? this.ctx.createOscillator() : this.noiseSrc(t, dur + 0.05, loop);
     const bp = this.filter('bandpass', profile?.low || 500, profile ? 0.7 : 2), g = this.gain(0);
     if (profile?.tone) {
       s.type = 'triangle'; s.frequency.setValueAtTime(profile.low, t);
@@ -6110,7 +6112,7 @@ export class Sequencer {
           let k = 0; while (k < n && brk(chain[(p + k) % n])) k++;
           if (k >= 15) {
             const span = ((k + 1) >> 1) + 1;
-            this.e.sweep?.(t + (k + 1 - span) * 16 * this.e.stepDur, span * 16 * this.e.stepDur, Math.max(arr, 0.75));
+            this.e.sweep?.(t + (k + 1 - span) * 16 * this.e.stepDur, span * 16 * this.e.stepDur, Math.max(arr, 0.75), undefined, true);
           }
         }
       }
