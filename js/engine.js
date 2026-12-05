@@ -6131,6 +6131,8 @@ export class Sequencer {
       });
       const seq = new Sequencer(quiet, this.s);
       seq.startAt(from, 0);
+      // Enter the bar from the bar before it, as straight playback does (a fill after a peak drops its rolls).
+      if (from && seq.chainArr.length) seq.cur = seq.chainArr[(from / 16 - 1) % seq.chainArr.length];
       for (let s = from; s < step; s++) seq.tick(s, s * (e.stepDur || 0.125));
     }
     return { bar: Math.floor(step / 16), n: o.hitCount.n, v: o.hitCount.v };
