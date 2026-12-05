@@ -536,7 +536,7 @@ const hitsPerBar = (log, from, bars) => log.filter((L) => L.k === 'trigger' && L
       }),
       set: (t, k, v) => ((t[k] = v), true)
     });
-    passes(new Sequencer(e, song), (seq, from, to) => { for (abs = from; abs < to; abs++) { out.set(abs, []); seq.tick(abs, abs * 0.125); } });
+    passes(new Sequencer(e, song), (seq, from, to, each) => { for (abs = from; abs < to; abs++) { out.set(abs, []); seq.tick(abs, abs * 0.125); each?.(seq, abs); } });
     return out;
   };
   const after = (m, from) => [...m].filter(([at]) => at >= from).map(([at, hits]) => `${at} ${hits.join(' ')}`);
@@ -581,6 +581,31 @@ const hitsPerBar = (log, from, bars) => log.filter((L) => L.k === 'trigger' && L
       });
       assert.deepEqual(after(clip, at), after(straight, at), `${style}: a clip from bar ${at / 16} differs from straight playback`);
     }
+  }
+  // A fresh start on every step of a pre-drop bar (Breaks seed 7 bar 63, UKG seed 5 bar 91) lands on straight playback,
+  // pre-drop silence included.
+  for (const [style, seed, q] of [['breaks', 7, 63], ['ukg', 5, 91]]) {
+    const song = freshSong(style, seed), end = 16 * (q + 2), straight = run(song, style, (seq, tick) => tick(seq, 0, end));
+    for (let i = 0; i < 16; i++) {
+      const at = 16 * q + i, restart = run(song, style, (seq, tick) => { seq.startAt(at, at * 0.125); tick(seq, at, end); });
+      assert.deepEqual(after(restart, at), after(straight, at), `${style}: a restart on step ${i} of pre-drop bar ${q} differs from straight playback`);
+    }
+  }
+  // An extra closed hat in Deep House bar 41 leaves bar 42 on, takes included, exactly as it was.
+  {
+    const song = freshSong('deephouse', 72851), end = 16 * 48, straight = run(song, 'deephouse', (seq, tick) => tick(seq, 0, end));
+    const edited = run(song, 'deephouse', (seq, tick) => tick(seq, 0, end, (q, at) => { if (at === 16 * 41 + 3) q.e.trigger('ch', at * 0.125, 0.7); }));
+    assert.notDeepEqual(after(edited, 16 * 41), after(straight, 16 * 41), 'the extra hat in bar 41 never plays');
+    assert.deepEqual(after(edited, 16 * 42), after(straight, 16 * 42), 'an extra hat in bar 41 changes later bars');
+    // A four-take layer (the hard kick) is bar-local too; a two-take layer (the middle kick, a snare pair) reaches only to its
+    // phrase's end, so an edit in bar 41 leaves bar 48 on identical on every layer.
+    const hard = run(song, 'deephouse', (seq, tick) => tick(seq, 0, end, (q, at) => { if (at === 16 * 41 + 7) q.e.trigger('kick', at * 0.125, 0.95); }));
+    assert.deepEqual(after(hard, 16 * 42), after(straight, 16 * 42), 'an extra hard kick in bar 41 changes later bars');
+    const end2 = 16 * 56, straight2 = run(song, 'deephouse', (seq, tick) => tick(seq, 0, end2));
+    const two = run(song, 'deephouse', (seq, tick) => tick(seq, 0, end2, (q, at) => {
+      if (at === 16 * 41 + 7) { q.e.trigger('kick', at * 0.125, 0.7); q.e.trigger('snare', at * 0.125, 0.8); q.e.trigger('ch', at * 0.125, 0.7); }
+    }));
+    assert.deepEqual(after(two, 16 * 48), after(straight2, 16 * 48), 'an edit in bar 41 reaches past its phrase');
   }
   // Adjacent kicks in a bar never share a take, however the row is spaced (R&B seed 42 played kick_v3_2 on steps 0, 3
   // and 10 when takes followed the step).

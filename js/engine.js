@@ -827,6 +827,18 @@ const voiceSalt = (voice) => { let salt = 0; for (const c of voice) salt = (salt
 // Thue-Morse: a two-way alternation that never plays the same side three times running on any 2^k grid.
 export const thueMorse = (s) => { let p = 0; for (; s; s &= s - 1) p ^= 1; return p; };
 // Four takes over a bar's 16 steps with no repeat 1, 2, 4 or 8 steps apart: 16ths, 8ths, beats and backbeats all rotate.
+// Take for hit `i` of a four-take layer's `c` hits in `bar`. Each bar's last hit plays a take fixed by the bar alone, and
+// the bar walks back to it, so its first take misses the bar before's last: bar lines double only on phrase lines.
+export function barTake(bar, key, n, i, c) {
+  const ph = bar - (bar % PHRASE), b = bar - ph, seed = ph * 64 + voiceSalt(key) * 16384;
+  if (n === 2) return ((Math.floor(hash(seed, 13) * 2) + b + i - c + 1) % 2 + 2) % 2 + 1;
+  const order = [0, 1, 2, 3];
+  for (let j = 3; j > 0; j--) { const r = Math.floor(hash(seed + j, 11) * (j + 1)); [order[j], order[r]] = [order[r], order[j]]; }
+  const at = (x) => order[FOUR_TAKES[((x % 16) + 16) % 16]], prev = b ? at(b - 1) : -1;
+  let k = at(b - (c - 1 - i));
+  if (i === 0 && c > 1 && k === prev) { const next = at(b - c + 2); k = order.find((x) => x !== prev && x !== next); }
+  return k + 1;
+}
 const FOUR_TAKES = [0, 1, 2, 0, 3, 2, 1, 3, 2, 0, 3, 2, 1, 3, 0, 1];
 // The take for one hit. `idx` is the voice's hit count in this bar: two takes alternate and four follow FOUR_TAKES by
 // hit, so adjacent hits never share a take. With no count (a direct call), takes go by step, two on Thue-Morse.
@@ -2032,10 +2044,17 @@ export class Engine {
     const pitch = hash(all, 7) - 0.5, drift = 1 + pitch * 0.012;
     // With `keyOf`, a layer's takes alternate over that layer's own hits in the bar, sorted by their trigger velocities.
     const vs = idx == null ? null : this.hitCount?.v?.[id];
-    // Takes run on through the 8-bar phrase, so a bar's first hit never repeats the last one of the bar before.
+    // The take contract. Four-take layers (hats, open hats, kick soft and hard) key on their bar's own hits (`barTake`), so an
+    // edit in bar N leaves bar N + 1 identical. Two-take layers (kick middle, snare pairs, ride) carry on through the 8-bar
+    // phrase, so a bar line rarely doubles, and an edit can change those layers only up to the end of its phrase.
+    const tot = idx == null || this.barTotal?.bar !== bar ? null : this.barTotal.v[id] || [];
     const pvs = idx == null ? null : this.hitCount?.bar === bar ? this.hitCount.pv?.[id] || [] : [];
-    const take = (key, n, keyOf) => idx == null ? rrTake(bar, slot, sub, key, n) : rrTake(bar - (bar % PHRASE), slot, sub, key, n,
-      keyOf && vs ? [...pvs, ...vs.slice(0, idx)].filter((pv) => keyOf(pv) === key).length : pvs.length + idx);
+    const take = (key, n, keyOf) => {
+      if (idx == null) return rrTake(bar, slot, sub, key, n);
+      const mine = (pv) => !keyOf || keyOf(pv) === key, i = vs ? vs.slice(0, idx).filter(mine).length : idx, c = tot?.filter(mine).length;
+      if (n === 4 && c > i) return barTake(bar, key, n, i, c);
+      return rrTake(bar - (bar % PHRASE), slot, sub, key, n, pvs.filter(mine).length + i);
+    };
     if (id === 'kick') {
       const layer = v > 0.82 ? 4 : v > 0.62 ? 3 : 2;
       this.liveHit(kit, `kick_v${layer}_${take(`kick${layer}`, layer === 3 ? 2 : 4, (pv) => `kick${pv > 0.82 ? 4 : pv > 0.62 ? 3 : 2}`)}`, 'kick', t, 0.95 * v ** 1.2, drift);
@@ -6101,6 +6120,7 @@ export class Sequencer {
     const bar = Math.floor(abs / 16), offset = abs % 16;
     const pos = chain.length ? bar % chain.length : -1;
     this.e.hitCount = this.barHits(abs);
+    if (offset && this.e.silentCount !== true) this.e.barTotal = this.barHits(abs - offset + 16, abs - offset, true);
     // On a bar line the next advanceBar enters this bar, so the section it leaves is the bar before's.
     this.cur = pos >= 0 ? chain[(offset || !bar ? bar : bar - 1) % chain.length] : this.s.current;
     this.chainPos = bar + (offset ? 1 : 0);
@@ -6124,16 +6144,17 @@ export class Sequencer {
       return;
     }
     if (offset && pos >= 0 && !(this.s.ending && chain.length >= 16 && bar >= chain.length)) {
-      if (this.deepHouseArc()) {
-        this.updateLift(chain);
-        this.deepHouseLevel(t, chain, pos, offset);
-      } else this.verseFillSwell(t, chain, pos, offset);
+      // Every style's lift (a pre-drop bar's silence included), not only Deep House's.
+      this.updateLift(chain);
+      if (this.deepHouseArc()) this.deepHouseLevel(t, chain, pos, offset);
+      else this.verseFillSwell(t, chain, pos, offset);
     }
   }
 
-  // Each voice's hits in this bar and its phrase before `step`, counted on a silent copy of the sequencer.
-  barHits(step) {
-    const from = step - (step % (16 * PHRASE)), e = this.e, o = { step: from, hitCount: { bar: Math.floor(from / 16), n: {}, v: {}, pv: {} } };
+  // Each voice's hits from `from` up to `step`, counted on a silent copy of the sequencer: by default the bar's so far and
+  // its phrase's earlier bars (`pv`); with `whole`, one whole bar from its first step.
+  barHits(step, from = step - (step % (16 * PHRASE)), whole = false) {
+    const e = this.e, o = { step: from, silentCount: true, hitCount: { bar: Math.floor(from / 16), n: {}, v: {}, pv: {} } };
     if (step !== from) {
       const quiet = new Proxy(o, {
         get: (x, k) => {
@@ -6149,6 +6170,7 @@ export class Sequencer {
       seq.startAt(from, 0);
       for (let s = from; s < step; s++) seq.tick(s, s * (e.stepDur || 0.125));
     }
+    if (whole) return { bar: Math.floor(from / 16), n: o.hitCount.n, v: o.hitCount.v };
     if (o.hitCount.bar !== Math.floor(step / 16)) { o.step = step; countHit(o, '', 0); delete o.hitCount.v['']; delete o.hitCount.n['']; }
     return o.hitCount;
   }
@@ -6185,6 +6207,8 @@ export class Sequencer {
   // Song form: C and G are drops, E and F breakdowns, D and H one-bar fills/switches
   advanceBar(abs, t, offset = 0) {
     if (abs % 16 !== 0) return;
+    // The whole bar's hits per voice, which four-take layers pick from.
+    if (this.e.silentCount !== true) this.e.barTotal = this.barHits(abs + 16, abs, true);
     const chain = this.s.chainOn ? parseChain(this.s.chain) : [];
     const style = this.e.playbackStyle ?? this.s.artist?.style;
     const seed = this.e.playbackSeed ?? this.s.artist?.seed;
