@@ -617,6 +617,19 @@ const hitsPerBar = (log, from, bars) => log.filter((L) => L.k === 'trigger' && L
     }));
     assert.ok(to >= 0, 'UKG has a second pattern');
     assert.deepEqual(seen[1], seen[0], 'the bar forecast misses a queued pattern switch');
+    // A mid-bar start on a newly selected pattern (MIDI Continue) forecasts that pattern, not the one playing before.
+    const counts = (h) => Object.fromEntries(Object.entries(h.v).map(([k, v]) => [k, v.length]));
+    const bar2 = (i) => { let c; run({ ...song, current: i }, 'ukg', (seq, tick) => tick(seq, 0, 48, (q, at) => { if (at === 47) c = counts(q.e.hitCount); })); return JSON.stringify(c); };
+    const other = song.patterns.findIndex((p, i) => i !== song.current && bar2(i) !== bar2(song.current));
+    assert.ok(other >= 0, 'UKG has a pattern with different hit counts');
+    for (const at of [36, 41]) {
+      const got = [];
+      run({ ...song, current: other }, 'ukg', (seq, tick) => {
+        seq.cur = song.current; seq.startAt(at, at * 0.125);
+        tick(seq, at, 48, (q, s2) => { if (s2 === 47) got.push(counts(q.e.hitCount), counts(q.e.barTotal)); });
+      });
+      assert.deepEqual(got[1], got[0], `a mid-bar start on step ${at} forecasts the pattern playing before`);
+    }
   }
   // An extra open or half-open hat in UKG bar 41 or 77 leaves the next bar on identical.
   {

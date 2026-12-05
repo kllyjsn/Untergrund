@@ -6124,12 +6124,13 @@ export class Sequencer {
     const bar = Math.floor(abs / 16), offset = abs % 16;
     const pos = chain.length ? bar % chain.length : -1;
     this.e.hitCount = this.barHits(abs);
-    if (offset && this.e.silentCount !== true) this.e.barTotal = this.barHits(abs - offset + 16, abs - offset, true);
     // On a bar line the next advanceBar enters this bar, so the section it leaves is the bar before's.
     this.cur = pos >= 0 ? chain[(offset || !bar ? bar : bar - 1) % chain.length] : this.s.current;
     this.chainPos = bar + (offset ? 1 : 0);
     this.origin = 0;
     this.queued = null;
+    // The whole bar's forecast, once `cur` is the pattern this start plays.
+    if (offset && this.e.silentCount !== true) this.e.barTotal = this.barHits(abs - offset + 16, abs - offset, true);
     this.acidPrevSlide = false;
     this.finished = false;
     if (pos >= 0) {
