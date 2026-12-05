@@ -808,9 +808,18 @@ export function hitKey(e, voice) {
   at[voice] = { tick, step, sub };
   return { n: bar * 64 + slot * 4 + Math.min(sub, 3) + 1 + voiceSalt(voice) * 16384, bar, slot, sub };
 }
-// A voice's hits so far in this transport bar; `trigger` counts each one, and a mid-bar start replays the count.
+// A voice's hits so far in this transport bar (`n`, `v`) and in the earlier bars of its 8-bar phrase (`pv`); `trigger`
+// counts each one, and a restart replays the phrase up to its step.
+export const PHRASE = 8;
 export function countHit(e, id, v) {
-  const bar = Math.floor(e.step / 16), c = e.hitCount?.bar === bar ? e.hitCount : (e.hitCount = { bar, n: {}, v: {} });
+  const bar = Math.floor(e.step / 16), h = e.hitCount;
+  let c = h;
+  if (h?.bar !== bar) {
+    const pv = {};
+    if (h && Math.floor(h.bar / PHRASE) === Math.floor(bar / PHRASE) && h.bar < bar)
+      for (const k of new Set([...Object.keys(h.pv || {}), ...Object.keys(h.v)])) pv[k] = [...(h.pv?.[k] || []), ...(h.v[k] || [])];
+    c = e.hitCount = { bar, n: {}, v: {}, pv };
+  }
   (c.v[id] ||= []).push(v);
   return (c.n[id] = (c.n[id] ?? -1) + 1);
 }
@@ -2023,7 +2032,10 @@ export class Engine {
     const pitch = hash(all, 7) - 0.5, drift = 1 + pitch * 0.012;
     // With `keyOf`, a layer's takes alternate over that layer's own hits in the bar, sorted by their trigger velocities.
     const vs = idx == null ? null : this.hitCount?.v?.[id];
-    const take = (key, n, keyOf) => rrTake(bar, slot, sub, key, n, keyOf && vs ? vs.slice(0, idx).filter((pv) => keyOf(pv) === key).length : idx);
+    // Takes run on through the 8-bar phrase, so a bar's first hit never repeats the last one of the bar before.
+    const pvs = idx == null ? null : this.hitCount?.bar === bar ? this.hitCount.pv?.[id] || [] : [];
+    const take = (key, n, keyOf) => idx == null ? rrTake(bar, slot, sub, key, n) : rrTake(bar - (bar % PHRASE), slot, sub, key, n,
+      keyOf && vs ? [...pvs, ...vs.slice(0, idx)].filter((pv) => keyOf(pv) === key).length : pvs.length + idx);
     if (id === 'kick') {
       const layer = v > 0.82 ? 4 : v > 0.62 ? 3 : 2;
       this.liveHit(kit, `kick_v${layer}_${take(`kick${layer}`, layer === 3 ? 2 : 4, (pv) => `kick${pv > 0.82 ? 4 : pv > 0.62 ? 3 : 2}`)}`, 'kick', t, 0.95 * v ** 1.2, drift);
@@ -6101,6 +6113,8 @@ export class Sequencer {
       while (a > 0 && chain[a - 1] === this.cur) a--;
       while (b < chain.length - 1 && chain[b + 1] === this.cur) b++;
       this.runPos = pos - a; this.runLen = b - a + 1;
+      this.planFestival(chain);
+      [this.dropNow, this.dropNext] = offset ? this.dropFlags(bar, chain) : [this.dropNow, bar ? this.dropFlags(bar - 1, chain)[1] : false];
     }
     if (offset && pos >= 0 && this.s.patterns[this.cur]?.jazz?.bossaPart) {
       this.chainPos = bar;
@@ -6115,9 +6129,9 @@ export class Sequencer {
     }
   }
 
-  // Each voice's hits in this bar before `step`, counted on a silent copy of the sequencer.
+  // Each voice's hits in this bar and its phrase before `step`, counted on a silent copy of the sequencer.
   barHits(step) {
-    const from = step - (step % 16), e = this.e, o = { step: from, hitCount: { bar: Math.floor(from / 16), n: {}, v: {} } };
+    const from = step - (step % (16 * PHRASE)), e = this.e, o = { step: from, hitCount: { bar: Math.floor(from / 16), n: {}, v: {}, pv: {} } };
     if (step !== from) {
       const quiet = new Proxy(o, {
         get: (x, k) => {
@@ -6131,11 +6145,10 @@ export class Sequencer {
       });
       const seq = new Sequencer(quiet, this.s);
       seq.startAt(from, 0);
-      // Enter the bar from the bar before it, as straight playback does (a fill after a peak drops its rolls).
-      if (from && seq.chainArr.length) seq.cur = seq.chainArr[(from / 16 - 1) % seq.chainArr.length];
       for (let s = from; s < step; s++) seq.tick(s, s * (e.stepDur || 0.125));
     }
-    return { bar: Math.floor(step / 16), n: o.hitCount.n, v: o.hitCount.v };
+    if (o.hitCount.bar !== Math.floor(step / 16)) { o.step = step; countHit(o, '', 0); delete o.hitCount.v['']; delete o.hitCount.n['']; }
+    return o.hitCount;
   }
 
   rewind(abs, t) {
@@ -6172,18 +6185,14 @@ export class Sequencer {
     const chain = this.s.chainOn ? parseChain(this.s.chain) : [];
     const style = this.e.playbackStyle ?? this.s.artist?.style;
     const seed = this.e.playbackSeed ?? this.s.artist?.seed;
-    const buildKey = `${this.s.chainOn}:${this.s.chain}:${style}:${this.s.params.stab.voice}:${seed}`;
-    if (this.festivalKey !== buildKey) {
-      this.festivalKey = buildKey;
-      this.festivalPlan = this.s.chainOn ? festivalBuilds(chain.map((i) => 'ABCDEFGH'[i]).join(''), style, this.s.params.stab.voice, seed) : [];
-    }
+    this.planFestival(chain, style, seed);
     const arr = this.s.master.arr || 0;
-    this.dropNow = !!this.dropNext; this.dropNext = false;
+    this.dropNow = chain.length && this.chainPos ? this.dropFlags(this.chainPos - 1, chain)[1] : !!this.dropNext; this.dropNext = false;
     this.songBars = chain.length; this.chainArr = chain;
     this.chainEntries = cleanChainEntries(this.s.chain, this.s.chainEntries);
     this.updateLift(chain);
     if (chain.length) {
-      const n = chain.length, p = this.chainPos % n, prev = this.chainPos ? this.cur : -1;
+      const n = chain.length, p = this.chainPos % n, prev = this.chainPos ? chain[(this.chainPos - 1) % n] : -1;
       // Past the last bar of a song with an ending (even if a stalled main thread skipped its steps): finished, silent.
       if (this.s.ending && n >= 16 && this.chainPos >= n) { this.finished = true; return; }
       this.cur = chain[p]; this.chainPos++;
@@ -6194,7 +6203,7 @@ export class Sequencer {
       const houseArc = this.deepHouseArc();
       const peak = (x) => x === 6 || (x === 2 && !houseArc), brk = (x) => x === 4 || x === 5, fill = this.cur === 3 || this.cur === 7;
       if (arr) {
-        this.dropNext = peak(chain[(p + 1) % n]) && !peak(this.cur) && !(fill && peak(prev));
+        this.dropNext = this.dropFlags(this.chainPos - 1, chain)[1];
         if (!this.breakFilterPlanned && arr >= 0.75 && brk(this.cur) && !brk(prev)) {
           let k = 0; while (k < n && brk(chain[(p + k) % n])) k++;
           this.e.breakSweep(t, k * 16 * this.e.stepDur, SMOOTH.has(style));
@@ -6225,6 +6234,26 @@ export class Sequencer {
     this.level(t, 0);
     this.e.breakOpen(t);
     if (this.queued !== null) { this.cur = this.queued; this.queued = null; }
+  }
+
+  planFestival(chain, style = this.e.playbackStyle ?? this.s.artist?.style, seed = this.e.playbackSeed ?? this.s.artist?.seed) {
+    const buildKey = `${this.s.chainOn}:${this.s.chain}:${style}:${this.s.params.stab.voice}:${seed}`;
+    if (this.festivalKey === buildKey) return;
+    this.festivalKey = buildKey;
+    this.festivalPlan = this.s.chainOn ? festivalBuilds(chain.map((i) => 'ABCDEFGH'[i]).join(''), style, this.s.params.stab.voice, seed) : [];
+  }
+
+  // [dropNow, dropNext] for song bar `q`, from the chain alone, so a restart inside a bar lands on straight playback's.
+  dropFlags(q, chain) {
+    const n = chain.length, p = q % n, arr = this.s.master.arr || 0;
+    if (this.festivalPlan?.length) return [!!arr && this.festivalPlan.some((b) => b.drop === p), !!arr && this.festivalPlan.some((b) => b.drop === p + 1)];
+    const houseArc = this.deepHouseArc(), peak = (x) => x === 6 || (x === 2 && !houseArc);
+    const next = (r) => {
+      if (!arr || r < 0) return false;
+      const cur = chain[r % n], prev = r ? chain[(r - 1) % n] : -1;
+      return peak(chain[(r % n + 1) % n]) && !peak(cur) && !((cur === 3 || cur === 7) && peak(prev));
+    };
+    return [next(q - 1), next(q)];
   }
 
   updateLift(chain) {

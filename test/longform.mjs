@@ -553,6 +553,26 @@ const hitsPerBar = (log, from, bars) => log.filter((L) => L.k === 'trigger' && L
       assert.deepEqual(after(restart, at), after(straight, at), `${style}: a restart on step ${i} differs from straight playback`);
     }
   }
+  // At a section transition (the bar before a drop and the drop's first bar), a restart or a Club refill on every step
+  // lands on straight playback: dropNext and the previous section come from the chain, not from the bar before.
+  for (const [style, seed] of [['deephouse', 72851], ['breaks', 7], ['ukg', 5]]) {
+    const song = freshSong(style, seed);
+    let q = -1;
+    run(song, style, (seq) => {
+      seq.startAt(0, 0);
+      const chain = seq.chainArr;
+      for (let i = 4; i < chain.length - 1 && q < 0; i++) if (seq.dropFlags(i, chain)[1]) q = i;
+    });
+    assert.ok(q > 0, `${style} has a drop`);
+    const end = 16 * (q + 3), straight = run(song, style, (seq, tick) => tick(seq, 0, end));
+    for (let i = 0; i < 32; i++) {
+      const at = 16 * q + i;
+      const restart = run(song, style, (seq, tick) => { seq.startAt(at, at * 0.125); tick(seq, at, end); });
+      assert.deepEqual(after(restart, at), after(straight, at), `${style}: a restart on step ${i} of transition bar ${q} differs from straight playback`);
+      const refill = run(song, style, (seq, tick) => { tick(seq, 0, at + 6); seq.rewind(at, at * 0.125); tick(seq, at, end); });
+      assert.deepEqual(after(refill, at), after(straight, at), `${style}: a Club refill on step ${i} of transition bar ${q} differs from straight playback`);
+    }
+  }
   // Adjacent kicks in a bar never share a take, however the row is spaced (R&B seed 42 played kick_v3_2 on steps 0, 3
   // and 10 when takes followed the step).
   {
