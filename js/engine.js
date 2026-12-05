@@ -31,6 +31,10 @@ import { RHODES_STYLES, RHODES_CHORD_STYLES, rhodesVoicing, rhodesFunkVoicing, r
 import { rootsFor, fiddleRole, fiddlePitch, fiddleDuration, fiddleAnswerRoll, uprightNotes } from './roots.js';
 
 const DUCKED = new Set(['acid', 'stab', 'vox']);
+// Under each Deep House riff onset these voices dip their 2-5 kHz for about 30 ms, ringing tails included, so the hammer speaks.
+const HOOK_CARVED = ['oh', 'ride', 'perc'], HOOK_CARVE_DB = -3, CHORD_CARVE_DB = -3, CHORD_CARVE_HZ = 3200, CHORD_CARVE_Q = 0.6;
+// Hits that can bury a riff attack; ringers still sound 120 ms after they strike.
+const RIFF_MASKERS = new Set(['clap', 'ch', 'oh', 'ride', 'perc', 'snare', 'stab']), RIFF_RINGERS = new Set(['oh', 'ride', 'stab']);
 const PARAM_FADE = 0.015, HANDOFF_FADE = 0.004;
 const dampedChord = (e) => (e.state.artist?.style === 'breaks' && Math.round(e.state.params.stab.voice) === 1)
   || (e.state.artist?.style === 'reggaeton' && Math.round(e.state.params.stab.voice) === 3);
@@ -1108,9 +1112,11 @@ export class Engine {
       // CHORDS (keys, guitars) step out of the sung vocal's presence band while it sings (Engine.vocal, carve).
       const carve = t.id === 'stab' ? this.filter('peaking', 3000, 0.8) : null;
       if (carve) carve.gain.value = 0;
-      level.connect(carve || pan);
+      const riffCarve = HOOK_CARVED.includes(t.id) ? this.filter('peaking', 3200, 0.6) : null;
+      if (riffCarve) { riffCarve.gain.value = 0; level.connect(riffCarve); }
+      (riffCarve || level).connect(carve || pan);
       if (carve) carve.connect(pan);
-      const ch = { input, level, pan, rev, dly, sc, strip, post, carve };
+      const ch = { input, level, pan, rev, dly, sc, strip, post, carve, riffCarve };
       if (t.id === 'stab') {
         ch.band = this.gain(1);
         const layers = BAND_LAYER[this.state.artist?.style];
@@ -1822,7 +1828,7 @@ export class Engine {
   }
 
   playVoice(id, t, v, underHarp = false) {
-    if (id === 'clap' || id === 'ch' || id === 'oh') { const at = (this.maskOnsets ||= []); at.push([t, id === 'clap']); if (at.length > 8) at.shift(); }
+    if (RIFF_MASKERS.has(id)) { const at = (this.maskOnsets ||= []); at.push([t, id === 'clap', RIFF_RINGERS.has(id)]); if (at.length > 24) at.shift(); }
     const kitMode = Math.round(this.state.master.kit || 0);
     if (kitMode === 1 && id === 'kick' && this.state.artist?.style === 'breaks') return this.kick(t, v);
     if (kitMode === KIT_BACKBEAT && id === 'kick') this.backbeatKickAt = t;
@@ -2806,6 +2812,14 @@ export class Engine {
     this.startSource(lfo, t); lfo.stop(end);
   }
 
+  // Deep House chords pass through one shared 2-5 kHz dip per destination, pulled down at each riff onset (riffCarve).
+  chordCarveFor(out) {
+    const m = (this.chordCarves ||= new Map());
+    let f = m.get(out);
+    if (!f) { f = this.filter('peaking', CHORD_CARVE_HZ, CHORD_CARVE_Q); f.gain.value = 0; f.connect(out); m.set(out, f); }
+    return f;
+  }
+
   rhodesKeys(t, v, iv, root, p, out) {
     const set = this.rec('rhodes');
     if (!set) { loadBand('rhodes'); return false; }
@@ -2901,7 +2915,7 @@ export class Engine {
     }
     if (this.playbackStyle === 'bailefunk') return this.funkStab(t, v, iv, root, p.decay, this.ch.stab.input);
     const palette = paletteFor(this.state, this.playbackStyle);
-    if (palette) return this.paletteChord(t, v, iv, root, p, this.ch.stab.input, paletteColor(this.state, this.playbackStyle), Math.round(p.voice) === 1);
+    if (palette) return this.paletteChord(t, v, iv, root, p, this.playbackStyle === 'deephouse' ? this.chordCarveFor(this.ch.stab.input) : this.ch.stab.input, paletteColor(this.state, this.playbackStyle), Math.round(p.voice) === 1);
     if (this.state.artist?.style === 'dub') {
       this.dubPad(t, v, iv, root);
       return this.dubChord(t, v, iv, root, p, this.ch.stab.input);
@@ -4589,7 +4603,11 @@ export class Engine {
         hammer.gain.setValueAtTime(15, t); hammer.gain.setTargetAtTime(0, t + 0.02, 0.015);
         // A note whose attack a clap lands inside gets its first 20 ms 3 dB up (2 dB when only a hat lands there), easing into the body
         // by about 45 ms, so it speaks over the hit; notes with nothing in their attack stay as played.
-        const lift = this.gain(1), hits = this.maskOnsets?.filter(([at]) => at >= t - 0.005 && at <= t + 0.03) || [];
+        const carve = (g, db) => { g.setTargetAtTime(db, t - 0.006, 0.002); g.setTargetAtTime(0, t + 0.03, 0.01); };
+        for (const id of HOOK_CARVED) if (this.ch[id]?.riffCarve) carve(this.ch[id].riffCarve.gain, HOOK_CARVE_DB);
+        const lift = this.gain(1), hits = this.maskOnsets?.filter(([at, , rings]) => at >= t - (rings ? 0.12 : 0.005) && at <= t + 0.03) || [];
+        // A clap-lifted attack already clears the chords; carving them too only pushes the hottest hits closer to the ceiling.
+        if (!hits.some(([, clap]) => clap)) for (const f of this.chordCarves?.values() || []) carve(f.gain, CHORD_CARVE_DB);
         const up = hits.some(([, clap]) => clap) ? DEEP_KEYS_ATTACK_LIFT : hits.length ? DEEP_KEYS_HAT_LIFT : 1;
         if (up > 1) { lift.gain.setValueAtTime(up, t); lift.gain.setTargetAtTime(1, t + 0.02, 0.008); }
         const tone = tease == null ? lift : this.filter('lowpass', DEEP_TEASE_HZ[0] * (DEEP_TEASE_HZ[1] / DEEP_TEASE_HZ[0]) ** tease, 0.5);
