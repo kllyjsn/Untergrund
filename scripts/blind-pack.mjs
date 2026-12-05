@@ -229,7 +229,7 @@ const pidIn = (file) => { try { return Number(readFileSync(file, 'utf8')); } cat
 const alive = (pid) => { try { process.kill(pid, 0); return pid > 0; } catch { return false; } };
 export function acquirePackLock(file = join(tmpdir(), 'untergrund-blind-pack.lock')) {
   const mine = `${file}.${process.pid}`, busy = (pid) => new Error(`Another blind pack is rendering (pid ${pid}); packs must not share the machine`);
-  writeFileSync(mine, String(process.pid));
+  writeFileSync(mine, String(process.pid), { flag: 'wx', mode: 0o600 });
   try {
     for (let attempt = 0; attempt < 3; attempt++) {
       try { linkSync(mine, file); return () => { if (pidIn(file) === process.pid) rmSync(file, { force: true }); }; } catch (e) { if (e.code !== 'EEXIST') throw e; }
