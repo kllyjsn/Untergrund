@@ -2829,6 +2829,20 @@ export class Engine {
     return (ch.riffCarve = f);
   }
 
+  // Stop drops the dips already queued for riff onsets; a style other than Deep House plays without the filters at all.
+  releaseRiffCarves(remove) {
+    for (const f of [...HOOK_CARVED.map((id) => this.ch[id]?.riffCarve), ...(this.chordCarves?.values() || [])]) if (f) { f.gain.cancelScheduledValues(0); f.gain.value = 0; }
+    this.maskOnsets = [];
+    if (!remove) return;
+    for (const id of HOOK_CARVED) {
+      const ch = this.ch[id], f = ch?.riffCarve;
+      if (!f) continue;
+      ch.level.disconnect(f); f.disconnect(); ch.level.connect(ch.carve || ch.pan); ch.riffCarve = null;
+    }
+    for (const f of this.chordCarves?.values() || []) f.disconnect();
+    this.chordCarves = null;
+  }
+
   rhodesKeys(t, v, iv, root, p, out) {
     const set = this.rec('rhodes');
     if (!set) { loadBand('rhodes'); return false; }
@@ -6046,6 +6060,7 @@ export class Engine {
     this.acidRelease(now);
     this.riserStop();
     this.setThrow(false);
+    this.releaseRiffCarves(false);
   }
 }
 
@@ -6167,6 +6182,7 @@ export class Sequencer {
 
   startAt(abs, t) {
     this.e.voxPrev = undefined;
+    if (this.e.playbackStyle !== 'deephouse') this.e.releaseRiffCarves(true);
     this.jazzWindTempo = null;
     const chain = this.s.chainOn ? parseChain(this.s.chain) : [];
     this.songBars = chain.length; this.chainArr = chain;
@@ -6268,6 +6284,7 @@ export class Sequencer {
     if (this.e.silentCount !== true) this.e.barTotal = this.barHits(abs + 16, abs, true);
     const chain = this.s.chainOn ? parseChain(this.s.chain) : [];
     const style = this.e.playbackStyle ?? this.s.artist?.style;
+    if (style !== 'deephouse' && (this.e.chordCarves || HOOK_CARVED.some((id) => this.e.ch[id]?.riffCarve))) this.e.releaseRiffCarves(true);
     const seed = this.e.playbackSeed ?? this.s.artist?.seed;
     this.planFestival(chain, style, seed);
     const arr = this.s.master.arr || 0;
