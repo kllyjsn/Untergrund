@@ -6101,7 +6101,8 @@ export class Sequencer {
     const bar = Math.floor(abs / 16), offset = abs % 16;
     const pos = chain.length ? bar % chain.length : -1;
     this.e.hitCount = this.barHits(abs);
-    this.cur = pos >= 0 ? chain[pos] : this.s.current;
+    // On a bar line the next advanceBar enters this bar, so the section it leaves is the bar before's.
+    this.cur = pos >= 0 ? chain[(offset || !bar ? bar : bar - 1) % chain.length] : this.s.current;
     this.chainPos = bar + (offset ? 1 : 0);
     this.origin = 0;
     this.queued = null;
@@ -6118,6 +6119,7 @@ export class Sequencer {
     }
     if (offset && pos >= 0 && this.s.patterns[this.cur]?.jazz?.bossaPart) {
       this.chainPos = bar;
+      if (bar) this.cur = chain[(bar - 1) % chain.length];
       this.advanceBar(bar * 16, t, offset);
       return;
     }
@@ -6155,6 +6157,7 @@ export class Sequencer {
     const step = abs - this.origin, bar = Math.floor(step / 16);
     while (this.jazzWindTempo?.length > 1 && this.jazzWindTempo.at(-1).step >= step) this.jazzWindTempo.pop();
     this.chainPos = bar;
+    if (bar && this.chainArr?.length) this.cur = this.chainArr[(bar - 1) % this.chainArr.length];
     this.e.hitCount = this.barHits(step);
     if (step % 16 !== 0) this.advanceBar(bar * 16, t, step % 16);
   }
@@ -6192,7 +6195,7 @@ export class Sequencer {
     this.chainEntries = cleanChainEntries(this.s.chain, this.s.chainEntries);
     this.updateLift(chain);
     if (chain.length) {
-      const n = chain.length, p = this.chainPos % n, prev = this.chainPos ? chain[(this.chainPos - 1) % n] : -1;
+      const n = chain.length, p = this.chainPos % n, prev = this.chainPos ? this.cur : -1;
       // Past the last bar of a song with an ending (even if a stalled main thread skipped its steps): finished, silent.
       if (this.s.ending && n >= 16 && this.chainPos >= n) { this.finished = true; return; }
       this.cur = chain[p]; this.chainPos++;
