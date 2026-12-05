@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { validateSpec, parseChord, realize, songState, localSpec, isSongPrompt, chainFor, contourHook, SONG_SYSTEM } from '../js/song-spec.js';
 import { promptGenre, rulePlan } from '../js/song-plan.js';
-import { sanitize, STYLES, generate } from '../js/state.js';
+import { sanitize, STYLES, generate, songPlan } from '../js/state.js';
 import { jazzHarmony } from '../js/jazz.js';
 import { Sequencer } from '../js/engine.js';
 import { Recorder } from '../js/midi.js';
@@ -496,5 +496,12 @@ t('Deep House intro tease stays out when the melody is out of the intro', () => 
   const sections = [['intro', 16, 0.3], ['verse', 16, 0.6], ['chorus', 16, 0.9], ['outro', 8, 0.3]].map(([role, bars, energy]) => ({ role, bars, energy, instruments: ['drums'] }));
   const drums = songState(validateSpec({ style: 'deephouse', bpm: 121, key: 'F', scale: 'minor', sections }), 31);
   assert.equal(introRiff(drums.state || drums), 0);
+  // An 8-bar intro keeps one call and the gap, and the same mutes keep it out.
+  const short = Array.from({ length: 60 }, (_, i) => i + 1).find((sd) => songPlan('deephouse', sd).sections[0][1] === 8);
+  const eight = buildSong('deephouse', short);
+  assert.ok(introRiff(eight) > 0, `seed ${short}'s 8-bar intro teases the riff`);
+  assert.equal(introRiff(describe('no melody', eight, { style: 'deephouse', seed: short }).state), 0);
+  const drums8 = songState(validateSpec({ style: 'deephouse', bpm: 121, key: 'F', scale: 'minor', sections: sections.map((s, i) => (i ? s : { ...s, bars: 8 })) }), 31);
+  assert.equal(introRiff(drums8.state || drums8), 0);
 });
 console.log(`song-spec: ${n} passed`);

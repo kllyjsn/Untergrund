@@ -1334,7 +1334,7 @@ export function songPlan(style, seed, length = 'song', bpm = midBpm(style)) {
   }
   if (FORMS[style] || style === 'repertoire') return { chain: 'A', sections: null };
   if (SONG.has(style)) {
-    const sections = planSections(IDIOM[style] || 'pop', bpm, length, rng(Math.imul((seed | 0) ^ 0x2c1b3c6d, 0x297a2d39)), { chorusBuilds: style === 'deephouse' });
+    const sections = planSections(IDIOM[style] || 'pop', bpm, length, rng(Math.imul((seed | 0) ^ 0x2c1b3c6d, 0x297a2d39)), { chorusBuilds: style === 'deephouse', seeded: style === 'deephouse' });
     const chain = formChain(sections);
     if (style === 'trap') {
       const voice = pick(rng(Math.imul((seed | 0) ^ 0x6d2b79f5, 0x85ebca6b)), INSTRUMENTS.trap)[0];

@@ -58,14 +58,19 @@ const ORDER = {
   house: ['final', 'inst', 'intro16', 'outro16', 'verse2', 'verse1', 'bridge'],
 };
 const SKETCH_ORDER = ['final', 'intro', 'outro'];
+// A seeded song form (Deep House) also draws from a long-breakdown base, grows in a seeded order after its last
+// chorus and instrumental, and aims at a seeded length, so seeds differ in intro, verse, bridge and song length.
+const SEEDED_BASES = { house: ['i8 v8 c8 v8 c8 b16 c8 o8'] };
+const shuffled = (list, r) => { const a = [...list]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 
 export const parseForm = (spec) => spec.split(' ').map((x) => [x[0], +x.slice(1)]);
 export const formBars = (S) => S.reduce((a, s) => a + s[1], 0);
 export const formSeconds = (S, bpm) => (formBars(S) * 240) / bpm;
 
 // The section plan for an idiom at a tempo. `r` is the seeded random source that picks the base.
-export function planSections(idiom, bpm, length = 'song', r = Math.random, { chorusBuilds = false } = {}) {
-  const L = LENGTHS[length] ? length : 'song', T = LENGTHS[L], list = BASES[L][idiom] || BASES[L].pop;
+export function planSections(idiom, bpm, length = 'song', r = Math.random, { chorusBuilds = false, seeded = false } = {}) {
+  const L = LENGTHS[length] ? length : 'song', T = LENGTHS[L], grown = seeded && L === 'song';
+  const list = [...(BASES[L][idiom] || BASES[L].pop), ...(grown ? SEEDED_BASES[idiom] || [] : [])];
   // The last chorus is the longest wherever the tempo allows; at ballad tempos, bases that already fill the
   // song are preferred, and the shortest is used when none fits.
   const forms = list.map((f) => {
@@ -76,18 +81,39 @@ export function planSections(idiom, bpm, length = 'song', r = Math.random, { cho
   const fit = forms.filter((S) => formSeconds(S, bpm) <= T.hi);
   const pick = forms[Math.floor(r() * forms.length)];
   const S = fit.length ? (fit.includes(pick) ? pick : fit[Math.floor(r() * fit.length)]) : forms.reduce((a, b) => (formBars(b) < formBars(a) ? b : a));
-  for (const op of L === 'song' ? ORDER[idiom] || ORDER.pop : SKETCH_ORDER) {
-    if (formSeconds(S, bpm) >= T.mid) break;
+  const order = L === 'song' ? ORDER[idiom] || ORDER.pop : SKETCH_ORDER;
+  const lead = ['final', 'inst', 'intro16'], ops = grown ? [...lead, ...shuffled(order.filter((op) => !lead.includes(op) && op !== 'bridge'), r)] : order;
+  const mid = grown ? T.mid + r() * (T.hi - T.mid - 10) : T.mid;
+  let whole = S.map((s) => [...s]);
+  for (const op of ops) {
+    if (formSeconds(S, bpm) >= mid) break;
     const trial = S.map((s) => [...s]);
     if (!GROW[op](trial) || formBars(trial) > MAX_SONG_BARS || formSeconds(trial, bpm) > T.hi) continue;
+    // A seeded form still reaches its first drop by bar 32.
+    if (grown && formBars(trial.slice(0, kinds(trial).indexOf('c'))) > 32) continue;
     S.splice(0, S.length, ...trial);
+    if (formBars(S) % 16 === 0) whole = S.map((s) => [...s]);
   }
+  // A seeded form ends on a whole 16-bar phrase: if growth left it half a phrase over, it keeps the last whole one.
+  if (grown && formBars(S) % 16) S.splice(0, S.length, ...whole);
   // Turn the last phrase of a verse into a build without moving the chorus downbeat.
   if (chorusBuilds) for (let i = S.length - 1; i > 0; i--) {
     const [kind, bars] = S[i - 1];
     if (S[i][0] === 'c' && kind === 'v' && bars >= 8) {
       S.splice(i - 1, 1, [kind, bars - 4], ['p', 4]);
     }
+  }
+  // A seeded form keeps every pre as a 4-bar pickup, so each verse and chorus starts on the 8-bar grid: a verse
+  // that would put its pre on the phrase line takes 4 more bars, and the next one gives them back.
+  if (grown) {
+    let pos = 0, owe = 0, last = -1;
+    for (let i = 0; i < S.length; i++) {
+      if (S[i][0] === 'v' && S[i + 1]?.[0] === 'p' && (pos + S[i][1] + S[i + 1][1]) % 8) {
+        if (owe && S[i][1] > owe) { S[i][1] -= owe; owe = 0; } else { S[i][1] += 4; owe += 4; last = i; }
+      }
+      pos += S[i][1];
+    }
+    if (owe && last >= 0 && S[last][1] > 8) S[last][1] -= 8;
   }
   return S;
 }
@@ -190,6 +216,12 @@ export function developSong(pats, S, { keep = [], strict = false, chorusBuilds =
     } else if (s.k === 'p' && ++pres > 1) {
       add(B, s.at, s.at + (s.bars >> 1) - 1, driveTake(B, G));
       add(B, end(s), end(s), rollTake(B));
+    }
+    // A long breakdown builds: the kick comes back for its last 4 bars before the fill.
+    if (chorusBuilds && s.k === 'b' && s.bars >= 16) {
+      // Its chords carry on into the second half, so the build starts from the breakdown's bed, not from a gap.
+      if (pats[4].prog) add(pats[5], s.at + (s.bars >> 1) - 1, end(s) - 5, { prog: clone(pats[4].prog) });
+      add(pats[5], end(s) - 4, end(s) - 1, { steps: { kick: clone(G.steps.kick) } });
     }
     if (chorusBuilds && s.k === 'b' && i + 1 === last && pats[5].prog) {
       add(pats[3], end(s), end(s), { prog: clone(pats[5].prog) });

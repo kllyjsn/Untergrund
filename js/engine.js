@@ -1552,6 +1552,7 @@ export class Engine {
 
   discardQueuedNotes(now, wakeAt = null, frozenOutputTime = null) {
     this.vocalStop(now);
+    if (wakeAt === null && this.longSweep) { this.longSweep.stop(now); this.longSweep = null; }
     const cutoff = wakeAt === null ? now : (frozenOutputTime ?? this.audibleTime(now)) - WAKE_FLUSH;
     if (wakeAt !== null && this.queuedNotes.some(note => note.t >= cutoff && note.t < now)) {
       const gain = this.wakeGain.gain;
@@ -1584,9 +1585,10 @@ export class Engine {
     }
   }
 
-  noiseSrc(t, dur) {
+  noiseSrc(t, dur, loop = false) {
     const s = this.ctx.createBufferSource();
     s.buffer = this.noise;
+    s.loop = loop;
     this.startSource(s, t, (t * 7.31) % 1.5);
     s.stop(t + dur);
     return s;
@@ -5397,9 +5399,12 @@ export class Engine {
     g.linearRampToValueAtTime(1, t + dur);
   }
 
-  sweep(t, dur, amt, profile) {
+  // `loop` keeps the noise running past the 2 s buffer, for risers that span many bars.
+  sweep(t, dur, amt, profile, loop = false) {
     if (this.hardTechno) return this.tonalSweep(t, dur, amt);
-    const s = profile?.tone ? this.ctx.createOscillator() : this.noiseSrc(t, dur + 0.05);
+    const s = profile?.tone ? this.ctx.createOscillator() : this.noiseSrc(t, dur + 0.05, loop);
+    // A looping riser runs for many bars, so Stop cuts it instead of letting it rise on its own.
+    if (loop) this.longSweep = s;
     const bp = this.filter('bandpass', profile?.low || 500, profile ? 0.7 : 2), g = this.gain(0);
     if (profile?.tone) {
       s.type = 'triangle'; s.frequency.setValueAtTime(profile.low, t);
@@ -5979,6 +5984,8 @@ const feelOf = (s) => (s.feel && Object.hasOwn(FEELS, s.feel) ? FEELS[s.feel] : 
 const feelVel = (f, v) => { const [lo, hi] = f.mel.vel; return v < 0.68 ? (v * lo) / 0.68 : lo + (hi - lo) * Math.min(1, (v - 0.68) / 0.3); };
 // Low-pass the mix starts from as a pre-chorus (or a club build) opens up into its peak.
 const PRE_HZ = 4500, BUILD_HZ = 3000;
+// A long breakdown's riser: noise opening 500 Hz to 8 kHz on a curve, so it is heard from its first bars.
+export const RISER = { low: 500, high: 8000, curve: 2.2 };
 
 // Step-length multiplier (1 = metronome) at step i16 of chain bar pos. A song genre breathes a little over each 4-bar
 // phrase and broadens into a new section (classical.js tempoMap at low depth, deeper for calmer feelings), and the
@@ -6105,6 +6112,15 @@ export class Sequencer {
           let k = 0; while (k < n && brk(chain[(p + k) % n])) k++;
           this.e.breakSweep(t, k * 16 * this.e.stepDur, SMOOTH.has(style));
         }
+        // A long Deep House breakdown (15 bars plus its fill) builds through its second half: a riser climbs into the chorus.
+        if (houseArc && brk(this.cur) && !brk(prev)) {
+          let k = 0; while (k < n && brk(chain[(p + k) % n])) k++;
+          const run = k + (chain[(p + k) % n] === 3 ? 1 : 0);
+          if (run >= 16) {
+            const span = (run >> 1) + 1;
+            this.e.sweep?.(t + (run - span) * 16 * this.e.stepDur, span * 16 * this.e.stepDur, Math.max(arr, 0.75), RISER, true);
+          }
+        }
       }
       if (this.festivalPlan.length) {
         this.dropNow = !!arr && this.festivalPlan.some((b) => b.drop === p);
@@ -6137,10 +6153,12 @@ export class Sequencer {
   // of the tease rising to 1 at the entry. null: no tease, also when the hook is out of the song ("no melody") or a plan rests it in the intro (`bare`).
   introTease(pat, pos, i16) {
     if (pat.hm || pat.hook?.v !== 'deepkeys' || this.e.playbackStyle !== 'deephouse' || !this.songBars || this.cur !== 0) return null;
-    if (pos !== this.runPos || this.runLen < DEEP_TEASE_BARS + 4 || pat.bare || !this.s.patterns.some((p) => p.hm)) return null;
-    const at = this.runPos - (this.runLen - DEEP_TEASE_BARS);
+    // An 8-bar intro gets the tease's second half: one call, then the empty bar before the entry.
+    const span = this.runLen >= DEEP_TEASE_BARS + 4 ? DEEP_TEASE_BARS : this.runLen >= 6 ? DEEP_TEASE_BARS / 2 : 0;
+    if (!span || pos !== this.runPos || pat.bare || !this.s.patterns.some((p) => p.hm)) return null;
+    const at = this.runPos - (this.runLen - span);
     // The bar before the entry stays empty, so the full riff lands as an arrival.
-    return at < 0 || at >= DEEP_TEASE_BARS - 2 ? null : (at + i16 / 16) / DEEP_TEASE_BARS;
+    return at < 0 || at >= span - 2 ? null : (at + i16 / 16) / span;
   }
 
   deepHouseArc() {

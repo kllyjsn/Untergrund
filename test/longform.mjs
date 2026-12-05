@@ -434,3 +434,56 @@ const hitsPerBar = (log, from, bars) => log.filter((L) => L.k === 'trigger' && L
   }
   console.log(`long-form dropout parity passed: editable and offline drums match in ${checked} dropout and return bars`);
 }
+
+// Seeded Deep House forms stay on the phrase grid: only a 4-bar pre-chorus pickup starts off an 8-bar boundary.
+{
+  let checked = 0;
+  for (let seed = 1; seed <= 300; seed++) {
+    let bar = 0;
+    for (const [kind, bars] of songPlan('deephouse', seed, 'song').sections) {
+      assert.ok(kind === 'p' ? bars === 4 && (bar + 4) % 8 === 0 : bar % 8 === 0, `deephouse/${seed} ${kind} starts at bar ${bar}, off the 8-bar grid`);
+      bar += bars;
+    }
+    checked++;
+  }
+  console.log(`long-form phrase grid passed: ${checked} Deep House forms start every section on the 8-bar grid`);
+}
+
+// A long breakdown's riser keeps sounding for its whole span instead of running out with the 2 s noise buffer.
+{
+  const { OfflineAudioContext, installGlobals } = await import('./offline-audio.mjs');
+  const { Engine, RISER } = await import('../js/engine.js');
+  installGlobals?.();
+  const rate = 24000, dur = 9 * 16 * (60 / 121 / 4), ctx = new OfflineAudioContext(2, Math.ceil((dur + 0.5) * rate), rate);
+  const e = new Engine(ctx, freshSong('deephouse', 7021), { realtime: false });
+  e.out.disconnect();
+  e.sweep(0.1, dur, 0.75, RISER, process.env.RISER_LOOP !== '0').g.connect(ctx.destination);
+  const L = (await ctx.startRendering()).getChannelData(0), bar = Math.round(16 * (60 / 121 / 4) * rate);
+  const db = (b) => { let s = 0; const a = Math.round(0.1 * rate) + b * bar; for (let i = a; i < a + bar; i++) s += L[i] ** 2; return 10 * Math.log10(s / bar + 1e-30); };
+  const bars = Array.from({ length: 9 }, (_, b) => db(b));
+  assert.ok(bars[8] > -60, `riser's last bar is silent (${bars[8].toFixed(1)} dBFS)`);
+  assert.ok(bars[8] > bars[1] + 6, `riser rises into the chorus (${bars.map((x) => x.toFixed(1)).join(' ')})`);
+  console.log(`long-form breakdown riser passed: ${bars.map((x) => x.toFixed(1)).join(' ')} dBFS per bar`);
+}
+
+// The Sequencer schedules that riser on a generated long breakdown: it starts mid-breakdown, loops and ends on the chorus.
+{
+  let fired = 0, long = 0;
+  for (const seed of [6010, 7021, 2, 77777]) {
+    const s = buildSong('deephouse', seed), log = [];
+    const runs = s.chain.match(/[EF]+D/g) || [];
+    if (!runs.some((r) => r.length >= 16)) continue;
+    long++;
+    let abs = 0;
+    const e = new Proxy({ stepDur: 0.125, harm: null, playbackStyle: 'deephouse' }, { get: (o, k) => (k in o ? o[k] : (...a) => { if (k === 'sweep') log.push({ a, bar: abs >> 4 }); }), set: (o, k, v) => ((o[k] = v), true) });
+    const seq = new Sequencer(e, s);
+    for (; abs < s.chain.length * 16; abs++) seq.tick(abs, abs * 0.125);
+    const chorus = s.chain.indexOf('EEEEEEEFFFFFFFFD') + 16;
+    const riser = log.find((x) => x.a[4] === true);
+    assert.ok(riser, `deephouse/${seed} long breakdown schedules no riser`);
+    assert.equal(Math.round((riser.a[0] + riser.a[1]) / 2), chorus, `deephouse/${seed} riser ends on the chorus downbeat`);
+    fired++;
+  }
+  assert.ok(long >= 2 && fired === long, `riser fired on ${fired} of ${long} long breakdowns`);
+  console.log(`long-form breakdown riser scheduling passed: ${fired} long breakdowns schedule a riser into the chorus`);
+}
