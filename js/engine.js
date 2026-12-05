@@ -1552,6 +1552,7 @@ export class Engine {
 
   discardQueuedNotes(now, wakeAt = null, frozenOutputTime = null) {
     this.vocalStop(now);
+    if (wakeAt === null && this.longSweep) { this.longSweep.stop(now); this.longSweep = null; }
     const cutoff = wakeAt === null ? now : (frozenOutputTime ?? this.audibleTime(now)) - WAKE_FLUSH;
     if (wakeAt !== null && this.queuedNotes.some(note => note.t >= cutoff && note.t < now)) {
       const gain = this.wakeGain.gain;
@@ -5402,6 +5403,8 @@ export class Engine {
   sweep(t, dur, amt, profile, loop = false) {
     if (this.hardTechno) return this.tonalSweep(t, dur, amt);
     const s = profile?.tone ? this.ctx.createOscillator() : this.noiseSrc(t, dur + 0.05, loop);
+    // A looping riser runs for many bars, so Stop cuts it instead of letting it rise on its own.
+    if (loop) this.longSweep = s;
     const bp = this.filter('bandpass', profile?.low || 500, profile ? 0.7 : 2), g = this.gain(0);
     if (profile?.tone) {
       s.type = 'triangle'; s.frequency.setValueAtTime(profile.low, t);
