@@ -797,12 +797,14 @@ function metallicBuf(mul, sr) {
 // Which hit of its bar this is for a voice, so round-robins and drift follow the bar and step:
 // an edit in one bar leaves every later bar's takes alone. Without a transport step, a running count.
 export function hitKey(e, voice) {
-  if (e.step == null) { const n = (e.hitN ||= {})[voice] = (e.hitN[voice] || 0) + 1; return { n, bar: null, i: n - 1 }; }
-  const bar = Math.floor(e.step / 16), at = (e.hitAt ||= {}), h = at[voice], i = h?.bar === bar ? h.i + 1 : 0;
-  at[voice] = { bar, i };
+  if (e.step == null) { const n = (e.hitN ||= {})[voice] = (e.hitN[voice] || 0) + 1; return { n, bar: null, step: n, i: n - 1 }; }
+  const step = Math.floor(e.step), bar = Math.floor(step / 16), at = (e.hitAt ||= {}), h = at[voice];
+  // A step at or before the voice's last one in this bar is a new pass (restart, rerender), so the count starts over.
+  const on = h?.bar === bar && step >= h.step, sub = on && step === h.step ? h.sub + 1 : 0, i = on ? h.i + 1 : 0;
+  at[voice] = { bar, step, sub, i };
   let salt = 0;
   for (const c of voice) salt = (salt * 31 + c.charCodeAt(0)) % 1009;
-  return { n: bar * 64 + i + 1 + salt * 16384, bar, i };
+  return { n: bar * 64 + (step % 16) * 4 + Math.min(sub, 3) + 1 + salt * 16384, bar, step, i };
 }
 
 export class Engine {
@@ -1976,13 +1978,13 @@ export class Engine {
 
   // `lift` brings up softly recorded parts in a mix with machine drums.
   sampledHit(kit, id, t, v, lift = 1) {
-    const { n: all, bar: hitBar } = hitKey(this, id), rrs = (this.rrs ||= {});
+    const { n: all, bar: hitBar, step: hitStep } = hitKey(this, id), rrs = (this.rrs ||= {});
     const pitch = hash(all, 7) - 0.5, drift = 1 + pitch * 0.012;
     // Four takes round-robin the way a sampler does it: a random one, never the take just played in this bar.
     const take = (key, n) => {
-      const last = rrs[key]?.bar === hitBar ? rrs[key].k : null;
+      const prev = rrs[key], last = prev?.bar === hitBar && prev.step <= hitStep ? prev.k : null;
       const k = last == null ? Math.floor(hash(all, 11) * n) : (last + 1 + Math.floor(hash(all, 11) * (n - 1))) % n;
-      rrs[key] = { bar: hitBar, k };
+      rrs[key] = { bar: hitBar, step: hitStep, k };
       return k + 1;
     };
     if (id === 'kick') {
@@ -6043,6 +6045,7 @@ export class Sequencer {
 
   startAt(abs, t) {
     this.e.voxPrev = undefined;
+    this.e.hitAt = this.e.rrs = null;
     this.jazzWindTempo = null;
     const chain = this.s.chainOn ? parseChain(this.s.chain) : [];
     this.songBars = chain.length; this.chainArr = chain;

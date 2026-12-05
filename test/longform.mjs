@@ -517,5 +517,8 @@ const hitsPerBar = (log, from, bars) => log.filter((L) => L.k === 'trigger' && L
   const e = Object.create(Engine.prototype), keys = [];
   for (const step of [0, 4, 8, 16, 20]) { e.step = step; keys.push(hitKey(e, 'shaker').i); }
   assert.deepEqual(keys, [0, 1, 2, 0, 1], 'shaker hit index does not restart each bar');
+  e.step = 0; assert.equal(hitKey(e, 'shaker').i, 0, 'playing bar 0 again starts the shaker count over');
+  const ride = (steps) => { const r = Object.create(Engine.prototype); return steps.map((step) => { r.step = step; return hitKey(r, 'ride').n; }); };
+  assert.equal(ride([32, 36, 20, 40]).at(-1), ride([32, 36, 40]).at(-1), 'rerendering an earlier bar changes a later bar\'s ride key');
   console.log('long-form round-robin passed: an edit in one bar leaves later cymbal takes, drift and shaker alternation alone');
 }
