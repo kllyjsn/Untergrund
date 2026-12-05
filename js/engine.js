@@ -1768,9 +1768,20 @@ export class Engine {
 
   // ---------- voices ----------
 
+  // Which hit of its bar this is for a voice, so round-robins and drift follow the bar and step:
+  // an edit in one bar leaves every later bar's takes alone. Without a transport step, a running count.
+  hitKey(voice) {
+    if (this.step == null) { const n = (this.hitN ||= {})[voice] = (this.hitN[voice] || 0) + 1; return { n, bar: null, i: n - 1 }; }
+    const bar = Math.floor(this.step / 16), at = (this.hitAt ||= {}), h = at[voice], i = h?.bar === bar ? h.i + 1 : 0;
+    at[voice] = { bar, i };
+    let salt = 0;
+    for (const c of voice) salt = (salt * 31 + c.charCodeAt(0)) % 1009;
+    return { n: bar * 64 + i + 1 + salt * 16384, bar, i };
+  }
+
   hand(t, v, p, out, bongo) {
     // Congas/bongos: two drums (low/high) alternating, open tones and slaps.
-    const c = this.ctx, n = this.handN = (this.handN || 0) + 1;
+    const c = this.ctx, n = this.hitKey(bongo ? 'bongo' : 'conga').n;
     const high = hash(n, 7) < 0.55, slap = v > 0.85 || hash(n, 9) < p.noise * 0.6;
     const f = (bongo ? 420 : 200) * Math.sqrt(p.tune / 240) * (high ? 1.45 : 1);
     const dec = Math.max(0.04, p.decay * (bongo ? 0.5 : 1.1) * (slap ? 0.45 : 1));
@@ -1789,7 +1800,7 @@ export class Engine {
   }
   shaker(t, v, p, out) {
     // Shaker: band-passed noise with a soft attack; off-beat hits lean in.
-    const n = this.shakN = (this.shakN || 0) + 1, len = Math.max(0.03, p.decay * 0.5);
+    const n = this.hitKey('shaker').i + 1, len = Math.max(0.03, p.decay * 0.5);
     const src = this.noiseSrc(t, len + 0.02);
     const hp = this.filter('highpass', Math.min(9000, 2500 + p.tune * 6), 0.6), lp = this.filter('lowpass', 11000, 0.5);
     const g = this.gain(0), lvl = v * (n % 2 ? 0.55 : 0.42) * (0.6 + p.noise * 0.8);
@@ -1965,10 +1976,15 @@ export class Engine {
 
   // `lift` brings up softly recorded parts in a mix with machine drums.
   sampledHit(kit, id, t, v, lift = 1) {
-    const all = (this.rr = (this.rr || 0) + 1), rrs = (this.rrs ||= {});
+    const { n: all, bar: hitBar } = this.hitKey(id), rrs = (this.rrs ||= {});
     const pitch = hash(all, 7) - 0.5, drift = 1 + pitch * 0.012;
-    // Four takes round-robin the way a sampler does it: a random one, never the take just played.
-    const take = (key, n) => { const last = rrs[key], k = last == null ? Math.floor(hash(all, 11) * n) : (last + 1 + Math.floor(hash(all, 11) * (n - 1))) % n; rrs[key] = k; return k + 1; };
+    // Four takes round-robin the way a sampler does it: a random one, never the take just played in this bar.
+    const take = (key, n) => {
+      const last = rrs[key]?.bar === hitBar ? rrs[key].k : null;
+      const k = last == null ? Math.floor(hash(all, 11) * n) : (last + 1 + Math.floor(hash(all, 11) * (n - 1))) % n;
+      rrs[key] = { bar: hitBar, k };
+      return k + 1;
+    };
     if (id === 'kick') {
       const layer = v > 0.82 ? 4 : v > 0.62 ? 3 : 2;
       this.liveHit(kit, `kick_v${layer}_${take(`kick${layer}`, layer === 3 ? 2 : 4)}`, 'kick', t, 0.95 * v ** 1.2, drift);

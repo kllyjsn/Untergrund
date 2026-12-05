@@ -495,3 +495,27 @@ const hitsPerBar = (log, from, bars) => log.filter((L) => L.k === 'trigger' && L
   assert.deepEqual(hats(sanitize(JSON.parse(JSON.stringify(s)))), hats(s), 'sanitize flattens the hat crescendo');
   console.log('long-form hat crescendo survives sanitize');
 }
+
+// Round-robin takes and drift follow the bar and step: extra hats in one bar leave every later bar's cymbals alone.
+{
+  const { Engine } = await import('../js/engine.js');
+  const play = (extra) => {
+    const log = [], e = Object.create(Engine.prototype);
+    Object.assign(e, { state: { params: { ch: { tone: 3600 }, oh: { decay: 0.4 } }, master: { kit: 2 }, artist: { style: 'deephouse' } }, playingPattern: null,
+      liveHit: (kit, name, id, t, gain, rate) => log.push({ bar: e.step >> 4, hit: `${e.step}:${name}:${rate.toFixed(6)}` }) });
+    for (let step = 0; step < 64; step++) {
+      e.step = step;
+      if (step % 4 === 2 || (extra && step >> 4 === 1 && step % 2 === 0)) e.sampledHit({}, 'ch', step * 0.125, 0.8);
+      if (step % 8 === 6) e.sampledHit({}, 'oh', step * 0.125, 0.9);
+      if (step % 4 === 0) e.sampledHit({}, 'ride', step * 0.125, 0.7);
+    }
+    return log;
+  };
+  const later = (log) => log.filter((x) => x.bar >= 2).map((x) => x.hit);
+  assert.deepEqual(later(play(true)), later(play(false)), 'extra hats in bar 1 change later cymbal takes or drift');
+  assert.ok(new Set(play(false).filter((x) => x.hit.includes('hh_')).map((x) => x.hit.split(':')[1])).size > 1, 'hats never round-robin');
+  const e = Object.create(Engine.prototype), keys = [];
+  for (const step of [0, 4, 8, 16, 20]) { e.step = step; keys.push(e.hitKey('shaker').i); }
+  assert.deepEqual(keys, [0, 1, 2, 0, 1], 'shaker hit index does not restart each bar');
+  console.log('long-form round-robin passed: an edit in one bar leaves later cymbal takes, drift and shaker alternation alone');
+}
