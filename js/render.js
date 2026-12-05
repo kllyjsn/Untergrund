@@ -42,7 +42,7 @@ export async function renderBars(state, bars, { sampleRate = 48000, tail, startB
   onEngine?.(engine);
   const cursor = (e) => {
     const seq = new Sequencer(e, snap);
-    if (startBar && chain.length && !sc) { seq.chainPos = startBar; seq.cur = chain[(startBar - 1) % chain.length]; }
+    if (startBar && chain.length && !sc) { seq.chainPos = startBar; seq.cur = chain[(startBar - 1) % chain.length]; e.hitCount = seq.barHits(first); }
     return seq;
   };
   const seq = cursor(engine);

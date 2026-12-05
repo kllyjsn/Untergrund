@@ -519,7 +519,7 @@ const hitsPerBar = (log, from, bars) => log.filter((L) => L.k === 'trigger' && L
   // Through the real sequencer: a Club refill (rewind mid-bar) and a restart on every step of a bar land on a straight
   // render's triggers, takes, drift and keys (Deep House, Breaks, Jazz-Funk).
   const { freshSong } = await import('../js/state.js');
-  const { countHit } = await import('../js/engine.js');
+  const { countHit, parseChain } = await import('../js/engine.js');
   const run = (song, style, passes) => {
     const out = new Map();
     let abs = 0;
@@ -571,6 +571,15 @@ const hitsPerBar = (log, from, bars) => log.filter((L) => L.k === 'trigger' && L
       assert.deepEqual(after(restart, at), after(straight, at), `${style}: a restart on step ${i} of transition bar ${q} differs from straight playback`);
       const refill = run(song, style, (seq, tick) => { tick(seq, 0, at + 6); seq.rewind(at, at * 0.125); tick(seq, at, end); });
       assert.deepEqual(after(refill, at), after(straight, at), `${style}: a Club refill on step ${i} of transition bar ${q} differs from straight playback`);
+    }
+    // A clip rendered from inside a phrase (renderBars' startBar) replays the phrase's earlier hits too.
+    for (const at of [16 * q, 16 * (q + 1)]) {
+      const clip = run(song, style, (seq, tick) => {
+        const chain = parseChain(song.chain);
+        seq.chainPos = at / 16; seq.cur = chain[(at / 16 - 1) % chain.length]; seq.e.hitCount = seq.barHits(at);
+        tick(seq, at, end);
+      });
+      assert.deepEqual(after(clip, at), after(straight, at), `${style}: a clip from bar ${at / 16} differs from straight playback`);
     }
   }
   // Adjacent kicks in a bar never share a take, however the row is spaced (R&B seed 42 played kick_v3_2 on steps 0, 3
