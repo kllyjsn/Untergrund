@@ -829,6 +829,7 @@ export const thueMorse = (s) => { let p = 0; for (; s; s &= s - 1) p ^= 1; retur
 // Four takes over a bar's 16 steps with no repeat 1, 2, 4 or 8 steps apart: 16ths, 8ths, beats and backbeats all rotate.
 // Take for hit `i` of a four-take layer's `c` hits in `bar`. Each bar's last hit plays a take fixed by the bar alone, and
 // the bar walks back to it, so its first take misses the bar before's last: bar lines double only on phrase lines.
+// Hits beyond the forecast `c` (a live pattern switch or roll) walk on past it, so they never repeat the take before.
 export function barTake(bar, key, n, i, c) {
   const ph = bar - (bar % PHRASE), b = bar - ph, seed = ph * 64 + voiceSalt(key) * 16384;
   if (n === 2) return ((Math.floor(hash(seed, 13) * 2) + b + i - c + 1) % 2 + 2) % 2 + 1;
@@ -2052,7 +2053,7 @@ export class Engine {
     const take = (key, n, keyOf) => {
       if (idx == null) return rrTake(bar, slot, sub, key, n);
       const mine = (pv) => !keyOf || keyOf(pv) === key, i = vs ? vs.slice(0, idx).filter(mine).length : idx, c = tot?.filter(mine).length;
-      if (n === 4 && c > i) return barTake(bar, key, n, i, c);
+      if (n === 4 && tot) return barTake(bar, key, n, i, c);
       return rrTake(bar - (bar % PHRASE), slot, sub, key, n, pvs.filter(mine).length + i);
     };
     if (id === 'kick') {
