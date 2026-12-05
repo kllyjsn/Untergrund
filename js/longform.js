@@ -218,7 +218,11 @@ export function developSong(pats, S, { keep = [], strict = false, chorusBuilds =
       add(B, end(s), end(s), rollTake(B));
     }
     // A long breakdown builds: the kick comes back for its last 4 bars before the fill.
-    if (chorusBuilds && s.k === 'b' && s.bars >= 16) add(pats[5], end(s) - 4, end(s) - 1, { steps: { kick: clone(G.steps.kick) } });
+    if (chorusBuilds && s.k === 'b' && s.bars >= 16) {
+      // Its chords carry on into the second half, so the build starts from the breakdown's bed, not from a gap.
+      if (pats[4].prog) add(pats[5], s.at + (s.bars >> 1) - 1, end(s) - 5, { prog: clone(pats[4].prog) });
+      add(pats[5], end(s) - 4, end(s) - 1, { steps: { kick: clone(G.steps.kick) } });
+    }
     if (chorusBuilds && s.k === 'b' && i + 1 === last && pats[5].prog) {
       add(pats[3], end(s), end(s), { prog: clone(pats[5].prog) });
     }

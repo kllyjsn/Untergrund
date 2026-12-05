@@ -5984,6 +5984,8 @@ const feelOf = (s) => (s.feel && Object.hasOwn(FEELS, s.feel) ? FEELS[s.feel] : 
 const feelVel = (f, v) => { const [lo, hi] = f.mel.vel; return v < 0.68 ? (v * lo) / 0.68 : lo + (hi - lo) * Math.min(1, (v - 0.68) / 0.3); };
 // Low-pass the mix starts from as a pre-chorus (or a club build) opens up into its peak.
 const PRE_HZ = 4500, BUILD_HZ = 3000;
+// A long breakdown's riser: noise opening 500 Hz to 8 kHz on a curve, so it is heard from its first bars.
+export const RISER = { low: 500, high: 8000, curve: 2.2 };
 
 // Step-length multiplier (1 = metronome) at step i16 of chain bar pos. A song genre breathes a little over each 4-bar
 // phrase and broadens into a new section (classical.js tempoMap at low depth, deeper for calmer feelings), and the
@@ -6113,10 +6115,10 @@ export class Sequencer {
         // A long Deep House breakdown (15 bars plus its fill) builds through its second half: a riser climbs into the chorus.
         if (houseArc && brk(this.cur) && !brk(prev)) {
           let k = 0; while (k < n && brk(chain[(p + k) % n])) k++;
-          const run = k + (chain[(p + k) % n] === 'D' ? 1 : 0);
+          const run = k + (chain[(p + k) % n] === 3 ? 1 : 0);
           if (run >= 16) {
             const span = (run >> 1) + 1;
-            this.e.sweep?.(t + (run - span) * 16 * this.e.stepDur, span * 16 * this.e.stepDur, Math.max(arr, 0.75), undefined, true);
+            this.e.sweep?.(t + (run - span) * 16 * this.e.stepDur, span * 16 * this.e.stepDur, Math.max(arr, 0.75), RISER, true);
           }
         }
       }
