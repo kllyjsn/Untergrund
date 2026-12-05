@@ -1667,6 +1667,7 @@ export function sanitize(s) {
     else if (p.score && FORMS[p.score.form]) e.score = { form: p.score.form, seed: Number.isFinite(+p.score.seed) ? +p.score.seed | 0 : 1, mode: p.score.mode === 'm' ? 'm' : 'M', ...(MODELS[p.score.composer] ? { composer: p.score.composer } : {}) };
     if (p.lift) e.lift = Math.max(0, Math.min(3, p.lift | 0));
     if (p.verseSwell === true) e.verseSwell = true;
+    if (p.bare === true) e.bare = true;
     if (['verse', 'pre', 'chorus', 'bridge'].includes(p.sec)) e.sec = p.sec;
     const progLimit = e.jazz?.bossaPart ? 16 : 8;
     if (Array.isArray(p.prog) && p.prog.length) e.prog = cleanProg(p.prog, progLimit);

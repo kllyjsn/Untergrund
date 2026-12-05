@@ -413,6 +413,11 @@ const REGGAETON_GUITAR_HOOK_EQ = [
   [2958.34, 18.65, -18.9], [3085.16, 75.05, -20.79],
 ];
 const DEEP_KEYS_GAIN = 4.2, DEEP_KEYS_STAB_UNDER = 0.35, DEEP_KEYS_CLAP_CARVE = -20, DEEP_KEYS_CLAP_BODY = 5.5, DEEP_KEYS_CLAP_AIR = 2, DEEP_KEYS_ATTACK_LIFT = dbGain(3), DEEP_KEYS_HAT_LIFT = dbGain(2), DEEP_KEYS_FELT = 1.0, DEEP_KEYS_FELT_SOFT = 0.3;
+// Deep House intro tease: the riff's call over the intro's last 8 bars, low-passed and quiet, opening toward the entry.
+const DEEP_TEASE_BARS = 8, DEEP_TEASE_DB = [-5, -1], DEEP_TEASE_HZ = [2500, 8000];
+// The sparse intro leaves the piano sample's ringing partials bare (the 4ths of D5 to G5, 2.37-3.16 kHz, already notched
+// for the full riff): the tease notches them deeper.
+const DEEP_TEASE_NOTCH = [2373, 2512, 2668, 2824, 2992, 3158].map((hz) => [hz, 25, -12]);
 const LOFI_TAPEKEYS_ONSET = 0.18, LOFI_TAPEKEYS_CLAP_CARVE = -12;
 // Deep House's clap, hats and shaker carry the groove's snap and the top of the mix, so they ride above their faders.
 // The Studio's selected genre, for untagged patterns in projects with no song style; js/main.js sets it, so exports get it too.
@@ -4459,6 +4464,8 @@ export class Engine {
         let top = m; while (top > BAND_PLAY.piano.hi + 0.5) top -= 12;
         // Right-hand octaves, as house pianists play a riff, with a hammer that is bright for its first few ms
         // and a puff of felt noise: the attack reads on small speakers without leaving a sustained resonant line.
+        const tease = expression.tease;
+        if (tease != null) v *= dbGain(DEEP_TEASE_DB[0] + (DEEP_TEASE_DB[1] - DEEP_TEASE_DB[0]) * tease);
         const hammer = this.filter('peaking', 3500, 0.7);
         hammer.gain.setValueAtTime(15, t); hammer.gain.setTargetAtTime(0, t + 0.02, 0.015);
         // A note whose attack a clap lands inside gets its first 20 ms 3 dB up (2 dB when only a hat lands there), easing into the body
@@ -4466,12 +4473,14 @@ export class Engine {
         const lift = this.gain(1), hits = this.maskOnsets?.filter(([at]) => at >= t - 0.005 && at <= t + 0.03) || [];
         const up = hits.some(([, clap]) => clap) ? DEEP_KEYS_ATTACK_LIFT : hits.length ? DEEP_KEYS_HAT_LIFT : 1;
         if (up > 1) { lift.gain.setValueAtTime(up, t); lift.gain.setTargetAtTime(1, t + 0.02, 0.008); }
-        hammer.connect(lift).connect(pres.get(out));
+        const tone = tease == null ? lift : this.filter('lowpass', DEEP_TEASE_HZ[0] * (DEEP_TEASE_HZ[1] / DEEP_TEASE_HZ[0]) ** tease, 0.5);
+        if (tone !== lift) DEEP_TEASE_NOTCH.reduce((a, [hz, q, db]) => { const n = this.filter('peaking', hz, q); n.gain.value = db; return a.connect(n); }, tone).connect(lift);
+        hammer.connect(tone); lift.connect(pres.get(out));
         const nz = this.noiseSrc(t, 0.06), bp = this.filter('bandpass', 3000, 0.7), ng = this.gain(0);
         // The felt swells over 6 ms, so it fills the attack's first 30 ms without a hard edge, and softer notes get more of it.
         const felt = DEEP_KEYS_FELT + DEEP_KEYS_FELT_SOFT * Math.min(1, Math.max(0, (0.85 - v) / 0.35));
         this.adEnv(ng.gain, t, v * 0.5 * felt, 0.006, 0.05);
-        nz.connect(bp).connect(ng).connect(lift);
+        nz.connect(bp).connect(ng).connect(tone);
         this.recordedNote(set, t, v * DEEP_KEYS_GAIN * 0.5, top + 12, len, hammer, 0, null, v);
         return this.recordedNote(set, t, v * DEEP_KEYS_GAIN, m, len, hammer, 0, 'piano', v);
       }
@@ -6118,6 +6127,15 @@ export class Sequencer {
     this.liftFrom = i > 0 && chain.slice(0, i).includes(6) ? i : -1;
   }
 
+  // Deep House opens on drums alone; over the opening intro's last bars the riff's call comes in, 0 at the start
+  // of the tease rising to 1 at the entry. null: no tease, also when the hook is out of the song ("no melody") or a plan rests it in the intro (`bare`).
+  introTease(pat, pos, i16) {
+    if (pat.hm || pat.hook?.v !== 'deepkeys' || this.e.playbackStyle !== 'deephouse' || !this.songBars || this.cur !== 0) return null;
+    if (pos !== this.runPos || this.runLen < DEEP_TEASE_BARS + 4 || pat.bare || !this.s.patterns.some((p) => p.hm)) return null;
+    const at = this.runPos - (this.runLen - DEEP_TEASE_BARS);
+    return at < 0 ? null : (at + i16 / 16) / DEEP_TEASE_BARS;
+  }
+
   deepHouseArc() {
     const pats = this.s.patterns;
     return (this.e.playbackStyle ?? this.s.artist?.style) === 'deephouse' &&
@@ -6309,7 +6327,7 @@ export class Sequencer {
     const roller = rp >= 0 && i16 >= fillAt && pat.steps.snare.some(Boolean) ? 'snare' : 'clap';
     const grid = { abs, tt, bar, i16, vary, rp, pos, n, fillAt, roller, pk, band, sung, hum: s.master.humanize || 0, liveKit: Math.round(s.master.kit || 0) === 1, hp };
     const hitContext = editable ? { e, cur: this.cur, runLen: this.runLen, smooth: this.smooth, build: this.build } : null;
-    const hm = pat.hm || 0, scale = SCALES[s.scale]?.notes || SCALES.minor.notes;
+    const tease = this.introTease(pat, pos, i16), hm = pat.hm || (tease == null ? 0 : 1), scale = SCALES[s.scale]?.notes || SCALES.minor.notes;
     const hk = sung ? null : pat.hook && !pat.hook.h && this.songBars ? (pat.sec === 'pre' ? this.climb(pat.hook, bar % 4, scale) : this.motif(pat.hook, motifPlan(bar, this.songBars, this.cur, pat.hook.s.filter(Boolean).length), scale)) : pat.hook;
     const leadOn = !s.mutes.stab && (!anySolo || s.solos.stab), busy = sung ? this.songBars && leadOn && sung.busy[i16] : this.songBars && hk && hm && leadOn && hookBusy(hk, abs % 32, hm);
     // A clap under a piano riff note the lead actually plays clears the band where the note's hammer speaks.
@@ -6422,7 +6440,7 @@ export class Sequencer {
       e.fillEnd = null;
       this.licked = bar;
     }
-    if (this.songBars && hk && hm && leadOn && !held && !alone) this.interplay(pat, hk, abs, bar, tt, sd, busy, anySolo, !!hk.s[abs % 32]);
+    if (this.songBars && hk && hm && tease == null && leadOn && !held && !alone) this.interplay(pat, hk, abs, bar, tt, sd, busy, anySolo, !!hk.s[abs % 32]);
     if (this.songBars && sung?.part && leadOn && !held && !alone) this.interplay(pat, pat.hook, abs, bar, tt, sd, busy, anySolo, sung.notes.some((o) => o.at === i16));
     if (sung && leadOn) this.sing(sung, i16, bar, tt, sd, scale, pat.peak, !!alone);
     if (sung && leadOn && !alone && pocketOf(s.master)?.walk && roots?.hook !== 'fiddle') this.answer(sung, i16, bar, tt, sd);
@@ -6443,6 +6461,7 @@ export class Sequencer {
         const ht = tt + lean + (s.master.humanize || 0) * 0.008 + (e.hardTechno ? Math.min(0.06, sd * 0.6) : 0);
         let expression = Object.hasOwn(WIND_HOOK, hk.v)
           ? { ...x, take: windTake(hk.s, hi, 0, Math.floor(abs / 32)) } : x;
+        if (tease != null) expression = { ...expression, tease };
         // Country: the Telecaster sings the verse and chorus; the harmonica takes the intro and carries the breakdown.
       if ([0, 4, 5].includes(this.cur)) expression = { ...expression, harp: 1, ...(this.cur && { brk: 1 }) };
         let harmonyRegister = {};

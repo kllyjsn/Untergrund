@@ -1434,7 +1434,7 @@ export function applyEdits(state, edits, { seed = 1, style } = {}) {
               if (p.hook) p.hm = 2;
             } else for (const id of ids.filter((x) => x !== 'kick')) thin(p, id, Math.min(0.85, 0.3 * Math.abs(a)), seed, pi);
           } else if (op === 'hook') {
-            if (p.hook) p.hm = e.value ? 2 : 0;
+            if (p.hook) { p.hm = e.value ? 2 : 0; if (e.value) delete p.bare; else p.bare = true; }
           } else if (op === 'octave') {
             const d = Math.max(-2, Math.min(2, Math.round(a))) || 1;
             if (tr.includes('acid')) p.steps.acid = p.steps.acid.map((x) => (x.on ? { ...x, n: Math.max(-24, Math.min(24, x.n + 12 * d)) } : x));
