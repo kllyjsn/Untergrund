@@ -495,3 +495,177 @@ const hitsPerBar = (log, from, bars) => log.filter((L) => L.k === 'trigger' && L
   assert.deepEqual(hats(sanitize(JSON.parse(JSON.stringify(s)))), hats(s), 'sanitize flattens the hat crescendo');
   console.log('long-form hat crescendo survives sanitize');
 }
+
+// Round-robin takes and drift follow the bar and step: extra hats in one bar leave every later bar's cymbals alone.
+{
+  const { Engine, hitKey } = await import('../js/engine.js');
+  const play = (extra) => {
+    const log = [], e = Object.create(Engine.prototype);
+    Object.assign(e, { state: { params: { ch: { tone: 3600 }, oh: { decay: 0.4 } }, master: { kit: 2 }, artist: { style: 'deephouse' } }, playingPattern: null,
+      liveHit: (kit, name, id, t, gain, rate) => log.push({ bar: e.step >> 4, hit: `${e.step}:${name}:${rate.toFixed(6)}` }) });
+    for (let step = 0; step < 64; step++) {
+      e.step = step;
+      if (step % 4 === 2 || (extra && step >> 4 === 1 && step % 2 === 0)) e.sampledHit({}, 'ch', step * 0.125, 0.8);
+      if (step % 8 === 6) e.sampledHit({}, 'oh', step * 0.125, 0.9);
+      if (step % 4 === 0) e.sampledHit({}, 'ride', step * 0.125, 0.7);
+    }
+    return log;
+  };
+  const later = (log) => log.filter((x) => x.bar >= 2).map((x) => x.hit);
+  assert.deepEqual(later(play(true)), later(play(false)), 'extra hats in bar 1 change later cymbal takes or drift');
+  assert.ok(new Set(play(false).filter((x) => x.hit.includes('hh_')).map((x) => x.hit.split(':')[1])).size > 1, 'hats never round-robin');
+  const { Sequencer, thueMorse } = await import('../js/engine.js');
+  assert.deepEqual([0, 2, 4, 6, 8, 10, 12, 14].map((i) => 1 - thueMorse(i)), [1, 0, 0, 1, 0, 1, 1, 0], 'shaker levels follow the step, never three alike');
+  // Through the real sequencer: a Club refill (rewind mid-bar) and a restart on every step of a bar land on a straight
+  // render's triggers, takes, drift and keys (Deep House, Breaks, Jazz-Funk).
+  const { freshSong } = await import('../js/state.js');
+  const { countHit, parseChain } = await import('../js/engine.js');
+  const run = (song, style, passes) => {
+    const out = new Map();
+    let abs = 0;
+    const o = { stepDur: 0.125, harm: null, playbackStyle: style, state: song, playingPattern: null };
+    const e = new Proxy(o, {
+      get: (t, k) => (k in t ? t[k] : (...a) => {
+        if (k === 'liveHit') out.get(abs).push(`${a[1]}:${a[5].toFixed(6)}`);
+        if (k !== 'trigger') return;
+        o.curHit = countHit(e, a[0], a[2]);
+        out.get(abs).push(`${a[0]}@${a[1].toFixed(4)}:${(+a[2]).toFixed(4)}`);
+        if (['kick', 'snare', 'ch', 'oh', 'ride'].includes(a[0])) Engine.prototype.sampledHit.call(e, {}, a[0], a[1], a[2], 3.5);
+        else out.get(abs).push(`${a[0]}:${hitKey(e, a[0] === 'perc' ? 'shaker' : a[0]).n}`);
+        o.curHit = null;
+      }),
+      set: (t, k, v) => ((t[k] = v), true)
+    });
+    passes(new Sequencer(e, song), (seq, from, to, each) => { for (abs = from; abs < to; abs++) { out.set(abs, []); seq.tick(abs, abs * 0.125); each?.(seq, abs); } });
+    return out;
+  };
+  const after = (m, from) => [...m].filter(([at]) => at >= from).map(([at, hits]) => `${at} ${hits.join(' ')}`);
+  for (const [style, seed, bar] of [['deephouse', 72851, 13], ['breaks', 7, 9], ['jazzfunk', 3, 6]]) {
+    const song = freshSong(style, seed), end = 16 * (bar + 3);
+    const straight = run(song, style, (seq, tick) => tick(seq, 0, end));
+    assert.ok(after(straight, 0).join('').includes('kick'), `${style} plays kicks`);
+    const back = 16 * bar - 10;
+    const refill = run(song, style, (seq, tick) => { tick(seq, 0, 16 * bar + 9); seq.rewind(back, back * 0.125); tick(seq, back, end); });
+    assert.deepEqual(after(refill, back), after(straight, back), `${style}: a Club refill changes later hits`);
+    for (let i = 0; i < 16; i++) {
+      const at = 16 * bar + i;
+      const restart = run(song, style, (seq, tick) => { seq.startAt(at, at * 0.125); tick(seq, at, end); });
+      assert.deepEqual(after(restart, at), after(straight, at), `${style}: a restart on step ${i} differs from straight playback`);
+    }
+  }
+  // At a section transition (the bar before a drop and the drop's first bar), a restart or a Club refill on every step
+  // lands on straight playback: dropNext and the previous section come from the chain, not from the bar before.
+  for (const [style, seed] of [['deephouse', 72851], ['breaks', 7], ['ukg', 5]]) {
+    const song = freshSong(style, seed);
+    let q = -1;
+    run(song, style, (seq) => {
+      seq.startAt(0, 0);
+      const chain = seq.chainArr;
+      for (let i = 4; i < chain.length - 1 && q < 0; i++) if (seq.dropFlags(i, chain)[1]) q = i;
+    });
+    assert.ok(q > 0, `${style} has a drop`);
+    const end = 16 * (q + 3), straight = run(song, style, (seq, tick) => tick(seq, 0, end));
+    for (let i = 0; i < 32; i++) {
+      const at = 16 * q + i;
+      const restart = run(song, style, (seq, tick) => { seq.startAt(at, at * 0.125); tick(seq, at, end); });
+      assert.deepEqual(after(restart, at), after(straight, at), `${style}: a restart on step ${i} of transition bar ${q} differs from straight playback`);
+      const refill = run(song, style, (seq, tick) => { tick(seq, 0, at + 6); seq.rewind(at, at * 0.125); tick(seq, at, end); });
+      assert.deepEqual(after(refill, at), after(straight, at), `${style}: a Club refill on step ${i} of transition bar ${q} differs from straight playback`);
+    }
+    // A clip rendered from inside a phrase (renderBars' startBar) replays the phrase's earlier hits too.
+    for (const at of [16 * q, 16 * (q + 1)]) {
+      const clip = run(song, style, (seq, tick) => {
+        const chain = parseChain(song.chain);
+        seq.chainPos = at / 16; seq.cur = chain[(at / 16 - 1) % chain.length]; seq.e.hitCount = seq.barHits(at);
+        tick(seq, at, end);
+      });
+      assert.deepEqual(after(clip, at), after(straight, at), `${style}: a clip from bar ${at / 16} differs from straight playback`);
+    }
+  }
+  // A fresh start on every step of a pre-drop bar (Breaks seed 7 bar 63, UKG seed 5 bar 91) lands on straight playback,
+  // pre-drop silence included.
+  for (const [style, seed, q] of [['breaks', 7, 63], ['ukg', 5, 91]]) {
+    const song = freshSong(style, seed), end = 16 * (q + 2), straight = run(song, style, (seq, tick) => tick(seq, 0, end));
+    for (let i = 0; i < 16; i++) {
+      const at = 16 * q + i, restart = run(song, style, (seq, tick) => { seq.startAt(at, at * 0.125); tick(seq, at, end); });
+      assert.deepEqual(after(restart, at), after(straight, at), `${style}: a restart on step ${i} of pre-drop bar ${q} differs from straight playback`);
+    }
+  }
+  // An extra closed hat in Deep House bar 41 leaves bar 42 on, takes included, exactly as it was.
+  {
+    const song = freshSong('deephouse', 72851), end = 16 * 48, straight = run(song, 'deephouse', (seq, tick) => tick(seq, 0, end));
+    const edited = run(song, 'deephouse', (seq, tick) => tick(seq, 0, end, (q, at) => { if (at === 16 * 41 + 3) q.e.trigger('ch', at * 0.125, 0.7); }));
+    assert.notDeepEqual(after(edited, 16 * 41), after(straight, 16 * 41), 'the extra hat in bar 41 never plays');
+    assert.deepEqual(after(edited, 16 * 42), after(straight, 16 * 42), 'an extra hat in bar 41 changes later bars');
+    // A four-take layer (the hard kick) is bar-local too; a two-take layer (the middle kick, a snare pair) reaches only to its
+    // phrase's end, so an edit in bar 41 leaves bar 48 on identical on every layer.
+    const hard = run(song, 'deephouse', (seq, tick) => tick(seq, 0, end, (q, at) => { if (at === 16 * 41 + 7) q.e.trigger('kick', at * 0.125, 0.95); }));
+    assert.deepEqual(after(hard, 16 * 42), after(straight, 16 * 42), 'an extra hard kick in bar 41 changes later bars');
+    const end2 = 16 * 56, straight2 = run(song, 'deephouse', (seq, tick) => tick(seq, 0, end2));
+    const two = run(song, 'deephouse', (seq, tick) => tick(seq, 0, end2, (q, at) => {
+      if (at === 16 * 41 + 7) { q.e.trigger('kick', at * 0.125, 0.7); q.e.trigger('snare', at * 0.125, 0.8); q.e.trigger('ch', at * 0.125, 0.7); }
+    }));
+    assert.deepEqual(after(two, 16 * 48), after(straight2, 16 * 48), 'an edit in bar 41 reaches past its phrase');
+  }
+  // Without a chain, the whole-bar forecast that four-take layers and open hats pick from follows a queued pattern switch.
+  {
+    const song = { ...freshSong('ukg', 5), chainOn: false }, seen = [];
+    const to = song.patterns.findIndex((p, i) => i !== song.current && JSON.stringify(p) !== JSON.stringify(song.patterns[song.current]));
+    run(song, 'ukg', (seq, tick) => tick(seq, 0, 48, (q, at) => {
+      if (at === 31) q.queued = to;
+      if (at === 47) seen.push(Object.fromEntries(Object.entries(q.e.hitCount.v).map(([k, v]) => [k, v.length])), Object.fromEntries(Object.entries(q.e.barTotal.v).map(([k, v]) => [k, v.length])));
+    }));
+    assert.ok(to >= 0, 'UKG has a second pattern');
+    assert.deepEqual(seen[1], seen[0], 'the bar forecast misses a queued pattern switch');
+    // A mid-bar start on a newly selected pattern (MIDI Continue) forecasts that pattern, not the one playing before.
+    const counts = (h) => Object.fromEntries(Object.entries(h.v).map(([k, v]) => [k, v.length]));
+    const bar2 = (i) => { let c; run({ ...song, current: i }, 'ukg', (seq, tick) => tick(seq, 0, 48, (q, at) => { if (at === 47) c = counts(q.e.hitCount); })); return JSON.stringify(c); };
+    const other = song.patterns.findIndex((p, i) => i !== song.current && bar2(i) !== bar2(song.current));
+    assert.ok(other >= 0, 'UKG has a pattern with different hit counts');
+    for (const at of [36, 41]) {
+      const got = [];
+      run({ ...song, current: other }, 'ukg', (seq, tick) => {
+        seq.cur = song.current; seq.startAt(at, at * 0.125);
+        tick(seq, at, 48, (q, s2) => { if (s2 === 47) got.push(counts(q.e.hitCount), counts(q.e.barTotal)); });
+      });
+      assert.deepEqual(got[1], got[0], `a mid-bar start on step ${at} forecasts the pattern playing before`);
+    }
+  }
+  // An extra open or half-open hat in UKG bar 41 or 77 leaves the next bar on identical.
+  {
+    const song = freshSong('ukg', 5), end = 16 * 80, straight = run(song, 'ukg', (seq, tick) => tick(seq, 0, end));
+    for (const bar of [41, 77]) for (const v of [0.9, 0.5]) {
+      const edited = run(song, 'ukg', (seq, tick) => tick(seq, 0, end, (q, at) => { if (at === 16 * bar + 5) q.e.trigger('oh', at * 0.125, v); }));
+      assert.deepEqual(after(edited, 16 * (bar + 1)), after(straight, 16 * (bar + 1)), `an extra ${v > 0.7 ? 'open' : 'half-open'} hat in UKG bar ${bar} changes later bars`);
+    }
+  }
+  // Adjacent kicks in a bar never share a take, however the row is spaced (R&B seed 42 played kick_v3_2 on steps 0, 3
+  // and 10 when takes followed the step).
+  {
+    const rnb = freshSong('rnb', 42), hits = [];
+    let bar = 0;
+    const o = { stepDur: 0.125, harm: null, playbackStyle: 'rnb', state: rnb, playingPattern: null };
+    const e = new Proxy(o, {
+      get: (t, k) => (k in t ? t[k] : (...a) => {
+        if (k === 'liveHit' && a[1].startsWith('kick')) hits.push([bar, a[1]]);
+        if (k === 'trigger') { o.curHit = countHit(e, a[0], a[2]); if (a[0] === 'kick') Engine.prototype.sampledHit.call(e, {}, 'kick', a[1], a[2], 1); o.curHit = null; }
+      }),
+      set: (t, k, v) => ((t[k] = v), true)
+    });
+    const seq = new Sequencer(e, rnb);
+    for (let abs = 0; abs < 16 * 32; abs++) { bar = abs >> 4; seq.tick(abs, abs * 0.125); }
+    const layer = (n) => n.replace(/_\d+$/, ''), kinds = {};
+    for (const [, n] of hits) (kinds[layer(n)] ||= new Set()).add(n);
+    const last = {};
+    let pairs = 0, repeats = 0;
+    for (const [b, n] of hits) {
+      if (kinds[layer(n)].size < 2) continue;
+      if (last[layer(n)]?.[0] === b) { pairs++; repeats += last[layer(n)][1] === n; }
+      last[layer(n)] = [b, n];
+    }
+    assert.deepEqual(hits.filter(([b]) => b === 0).slice(0, 3).map(([, n]) => n).filter((n, i, a) => i && n === a[i - 1]), [], 'bar 0 kicks repeat a take');
+    assert.ok(pairs > 30, 'R&B plays kicks on one layer within a bar');
+    assert.ok(hits.every(([b, n], i) => !i || hits[i - 1][0] !== b || hits[i - 1][1] !== n), 'adjacent kicks in one bar repeat a take');
+  }
+  console.log('long-form round-robin passed: a bar edit, a Club refill and a mid-bar restart leave later takes, drift and shaker levels alone');
+}

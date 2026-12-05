@@ -794,6 +794,74 @@ function metallicBuf(mul, sr) {
   return buf;
 }
 
+// Which hit of its bar this is for a voice, so round-robins and drift follow the bar and step:
+// an edit in one bar leaves every later bar's takes alone. Without a transport step, a running count.
+// Round-robin position as a pure function of the bar, the step in it and the voice, so a restart, rewind or Club
+// refill lands on the same takes. Only hits on one step (rolls) count up, within that tick.
+export function hitKey(e, voice) {
+  if (e.step == null) {
+    const n = (e.hitN ||= {})[voice] = (e.hitN[voice] || 0) + 1;
+    return { n, bar: Math.floor(n / 16), slot: n % 16, sub: 0 };
+  }
+  const step = Math.floor(e.step), bar = Math.floor(step / 16), slot = step - bar * 16, tick = e.tickN ?? step;
+  const at = (e.hitAt ||= {}), h = at[voice], sub = h?.tick === tick && h.step === step ? h.sub + 1 : 0;
+  at[voice] = { tick, step, sub };
+  return { n: bar * 64 + slot * 4 + Math.min(sub, 3) + 1 + voiceSalt(voice) * 16384, bar, slot, sub };
+}
+// A voice's hits so far in this transport bar (`n`, `v`) and in the earlier bars of its 8-bar phrase (`pv`); `trigger`
+// counts each one, and a restart replays the phrase up to its step.
+export const PHRASE = 8;
+export function countHit(e, id, v) {
+  const bar = Math.floor(e.step / 16), h = e.hitCount;
+  let c = h;
+  if (h?.bar !== bar) {
+    const pv = {};
+    if (h && Math.floor(h.bar / PHRASE) === Math.floor(bar / PHRASE) && h.bar < bar)
+      for (const k of new Set([...Object.keys(h.pv || {}), ...Object.keys(h.v)])) pv[k] = [...(h.pv?.[k] || []), ...(h.v[k] || [])];
+    c = e.hitCount = { bar, n: {}, v: {}, pv };
+  }
+  (c.v[id] ||= []).push(v);
+  return (c.n[id] = (c.n[id] ?? -1) + 1);
+}
+const voiceSalt = (voice) => { let salt = 0; for (const c of voice) salt = (salt * 31 + c.charCodeAt(0)) % 1009; return salt; };
+// Thue-Morse: a two-way alternation that never plays the same side three times running on any 2^k grid.
+export const thueMorse = (s) => { let p = 0; for (; s; s &= s - 1) p ^= 1; return p; };
+// Four takes over a bar's 16 steps with no repeat 1, 2, 4 or 8 steps apart: 16ths, 8ths, beats and backbeats all rotate.
+// Take for hit `i` of a four-take layer's `c` hits in `bar`. Each bar's last hit plays a take fixed by the bar alone, and
+// the bar walks back to it, so its first take misses the bar before's last: bar lines double only on phrase lines.
+// Hits beyond the forecast `c` (a live pattern switch or roll) walk on past it, so they never repeat the take before.
+export function barTake(bar, key, n, i, c) {
+  const ph = bar - (bar % PHRASE), b = bar - ph, seed = ph * 64 + voiceSalt(key) * 16384;
+  if (n === 2) return ((Math.floor(hash(seed, 13) * 2) + b + i - c + 1) % 2 + 2) % 2 + 1;
+  const order = [0, 1, 2, 3];
+  for (let j = 3; j > 0; j--) { const r = Math.floor(hash(seed + j, 11) * (j + 1)); [order[j], order[r]] = [order[r], order[j]]; }
+  const at = (x) => order[FOUR_TAKES[((x % 16) + 16) % 16]], prev = b ? at(b - 1) : -1;
+  let k = at(b - (c - 1 - i));
+  if (i === 0 && c > 1 && k === prev) { const next = at(b - c + 2); k = order.find((x) => x !== prev && x !== next); }
+  return k + 1;
+}
+const FOUR_TAKES = [0, 1, 2, 0, 3, 2, 1, 3, 2, 0, 3, 2, 1, 3, 0, 1];
+// The take for one hit. `idx` is the voice's hit count in this bar: two takes alternate and four follow FOUR_TAKES by
+// hit, so adjacent hits never share a take. With no count (a direct call), takes go by step, two on Thue-Morse.
+export function rrTake(bar, slot, sub, key, n, idx = null) {
+  const seed = bar * 64 + voiceSalt(key) * 16384, pos = idx ?? slot;
+  let k;
+  if (n === 2) k = (Math.floor(hash(seed, 13) * 2) + (idx ?? thueMorse(slot))) % 2;
+  else if (n === 4) {
+    const order = [0, 1, 2, 3];
+    for (let i = 3; i > 0; i--) { const j = Math.floor(hash(seed + i, 11) * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
+    k = order[FOUR_TAKES[pos % 16]];
+  } else {
+    const t = [];
+    for (let s = 0; s <= slot; s++) {
+      const free = [...Array(n).keys()].filter((x) => x !== t[s - 1] && x !== t[s - 2]);
+      t.push(free[Math.floor(hash(seed + s * 4, 11) * free.length)]);
+    }
+    k = t[slot];
+  }
+  return ((k + (idx == null ? sub : 0)) % n) + 1;
+}
+
 export class Engine {
   get playbackStyle() { return rootsFor(this.state, this.playingPattern)?.style ?? this.replay808Style ?? this.state.artist?.style; }
   // The style whose level trims apply: a Studio pattern carries its own genre, whatever song the project came from;
@@ -1727,6 +1795,14 @@ export class Engine {
   }
 
   trigger(id, t, v, underHarp = false) {
+    const play = Engine.prototype.playVoice;
+    if (this.inHit || this.step == null) return play.call(this, id, t, v, underHarp);
+    this.curHit = countHit(this, id, v);
+    this.inHit = true;
+    try { return play.call(this, id, t, v, underHarp); } finally { this.inHit = false; this.curHit = null; }
+  }
+
+  playVoice(id, t, v, underHarp = false) {
     if (id === 'clap' || id === 'ch' || id === 'oh') { const at = (this.maskOnsets ||= []); at.push([t, id === 'clap']); if (at.length > 8) at.shift(); }
     const kitMode = Math.round(this.state.master.kit || 0);
     if (kitMode === 1 && id === 'kick' && this.state.artist?.style === 'breaks') return this.kick(t, v);
@@ -1770,7 +1846,7 @@ export class Engine {
 
   hand(t, v, p, out, bongo) {
     // Congas/bongos: two drums (low/high) alternating, open tones and slaps.
-    const c = this.ctx, n = this.handN = (this.handN || 0) + 1;
+    const c = this.ctx, n = hitKey(this, bongo ? 'bongo' : 'conga').n;
     const high = hash(n, 7) < 0.55, slap = v > 0.85 || hash(n, 9) < p.noise * 0.6;
     const f = (bongo ? 420 : 200) * Math.sqrt(p.tune / 240) * (high ? 1.45 : 1);
     const dec = Math.max(0.04, p.decay * (bongo ? 0.5 : 1.1) * (slap ? 0.45 : 1));
@@ -1789,7 +1865,7 @@ export class Engine {
   }
   shaker(t, v, p, out) {
     // Shaker: band-passed noise with a soft attack; off-beat hits lean in.
-    const n = this.shakN = (this.shakN || 0) + 1, len = Math.max(0.03, p.decay * 0.5);
+    const { slot } = hitKey(this, 'shaker'), n = this.curHit != null ? this.curHit + 1 : 1 - thueMorse(slot), len = Math.max(0.03, p.decay * 0.5);
     const src = this.noiseSrc(t, len + 0.02);
     const hp = this.filter('highpass', Math.min(9000, 2500 + p.tune * 6), 0.6), lp = this.filter('lowpass', 11000, 0.5);
     const g = this.gain(0), lvl = v * (n % 2 ? 0.55 : 0.42) * (0.6 + p.noise * 0.8);
@@ -1965,13 +2041,27 @@ export class Engine {
 
   // `lift` brings up softly recorded parts in a mix with machine drums.
   sampledHit(kit, id, t, v, lift = 1) {
-    const all = (this.rr = (this.rr || 0) + 1), rrs = (this.rrs ||= {});
+    const { n: all, bar, slot, sub } = hitKey(this, id), idx = this.step == null ? null : this.curHit ?? null;
     const pitch = hash(all, 7) - 0.5, drift = 1 + pitch * 0.012;
-    // Four takes round-robin the way a sampler does it: a random one, never the take just played.
-    const take = (key, n) => { const last = rrs[key], k = last == null ? Math.floor(hash(all, 11) * n) : (last + 1 + Math.floor(hash(all, 11) * (n - 1))) % n; rrs[key] = k; return k + 1; };
+    // With `keyOf`, a layer's takes alternate over that layer's own hits in the bar, sorted by their trigger velocities.
+    const vs = idx == null ? null : this.hitCount?.v?.[id];
+    // The take contract. Four-take layers (closed hats, kick soft and hard) and the open and half-open hats key on their bar's
+    // own hits, so an edit in bar N leaves bar N + 1 identical: four takes walk back from a take fixed by the bar (`barTake`);
+    // the open hats' two alternate from where the bar's own hits would have left the bar before. The other two-take layers
+    // (kick middle, snare pairs, ride) carry on through the 8-bar phrase, so a bar line rarely doubles, and an edit can
+    // change those layers only up to the end of its phrase.
+    const tot = idx == null || this.barTotal?.bar !== bar ? null : this.barTotal.v[id] || [];
+    const pvs = idx == null ? null : this.hitCount?.bar === bar ? this.hitCount.pv?.[id] || [] : [];
+    const take = (key, n, keyOf, local = false) => {
+      if (idx == null) return rrTake(bar, slot, sub, key, n);
+      const mine = (pv) => !keyOf || keyOf(pv) === key, i = vs ? vs.slice(0, idx).filter(mine).length : idx, c = tot?.filter(mine).length;
+      if (n === 4 && tot) return barTake(bar, key, n, i, c);
+      if (local && tot) return rrTake(bar - (bar % PHRASE), slot, sub, key, n, i + (bar % PHRASE) * c);
+      return rrTake(bar - (bar % PHRASE), slot, sub, key, n, pvs.filter(mine).length + i);
+    };
     if (id === 'kick') {
       const layer = v > 0.82 ? 4 : v > 0.62 ? 3 : 2;
-      this.liveHit(kit, `kick_v${layer}_${take(`kick${layer}`, layer === 3 ? 2 : 4)}`, 'kick', t, 0.95 * v ** 1.2, drift);
+      this.liveHit(kit, `kick_v${layer}_${take(`kick${layer}`, layer === 3 ? 2 : 4, (pv) => `kick${pv > 0.82 ? 4 : pv > 0.62 ? 3 : 2}`)}`, 'kick', t, 0.95 * v ** 1.2, drift);
       this.duckAt(t, v * 0.7);
       return true;
     }
@@ -2008,16 +2098,16 @@ export class Engine {
       // A darker TONE is a lighter touch: the hardest stick layer ticks like a clank under soft keys.
       const touch = Math.min(1, this.state.params.ch.tone / LIVE_REF.ch.tone);
       const layer = Math.max(1, Math.min(4, Math.ceil(touch < 1 ? 4 * v ** 1.5 * touch : v * 4)));
-      this.liveHit(kit, `hh_v${layer}_${take(`hh${layer}`, 4)}`, 'ch', t, 0.32 * lift * v ** 1.5 * dbGain(JAZZ_MIX[jazzStyle(this.state, this.playingPattern)]?.hat || 0), drift);
+      this.liveHit(kit, `hh_v${layer}_${take(`hh${layer}`, 4, (pv) => `hh${Math.max(1, Math.min(4, Math.ceil(touch < 1 ? 4 * pv ** 1.5 * touch : pv * 4)))}`)}`, 'ch', t, 0.32 * lift * v ** 1.5 * dbGain(JAZZ_MIX[jazzStyle(this.state, this.playingPattern)]?.hat || 0), drift);
       return true;
     }
     if (id === 'oh') {
-      this.liveHit(kit, (v > 0.7 ? 'hh_open' : 'hh_half') + (take(v > 0.7 ? 'open' : 'half', 2) === 2 ? '_2' : ''), 'oh', t, 0.3 * lift * v, drift, 0.15 + this.state.params.oh.decay * 0.9);
+      this.liveHit(kit, (v > 0.7 ? 'hh_open' : 'hh_half') + (take(v > 0.7 ? 'open' : 'half', 2, (pv) => (pv > 0.7 ? 'open' : 'half'), true) === 2 ? '_2' : ''), 'oh', t, 0.3 * lift * v, drift, 0.15 + this.state.params.oh.decay * 0.9);
       return true;
     }
     if (id === 'ride') {
       const layer = v > 0.85 ? 3 : v > 0.55 ? 2 : 1;
-      const name = layer === 2 ? `ride_v2_${take('ride2', 2)}` : `ride_v${layer}_1`;
+      const name = layer === 2 ? `ride_v2_${take('ride2', 2, (pv) => (pv > 0.85 ? 'ride3' : pv > 0.55 ? 'ride2' : 'ride1'))}` : `ride_v${layer}_1`;
       this.liveHit(kit, name, 'ride', t, 0.3 * lift * v ** 1.3 * dbGain(JAZZ_MIX[jazzStyle(this.state, this.playingPattern)]?.ride || 0), drift);
       return true;
     }
@@ -6033,29 +6123,71 @@ export class Sequencer {
     this.chainEntries = cleanChainEntries(this.s.chain, this.s.chainEntries);
     const bar = Math.floor(abs / 16), offset = abs % 16;
     const pos = chain.length ? bar % chain.length : -1;
-    this.cur = pos >= 0 ? chain[pos] : this.s.current;
+    this.e.hitCount = this.barHits(abs);
+    // On a bar line the next advanceBar enters this bar, so the section it leaves is the bar before's.
+    this.cur = pos >= 0 ? chain[(offset || !bar ? bar : bar - 1) % chain.length] : this.s.current;
     this.chainPos = bar + (offset ? 1 : 0);
     this.origin = 0;
     this.queued = null;
+    // The whole bar's forecast, once `cur` is the pattern this start plays.
+    if (offset && this.e.silentCount !== true) this.e.barTotal = this.barHits(abs - offset + 16, abs - offset, true);
     this.acidPrevSlide = false;
     this.finished = false;
+    if (pos >= 0) {
+      // The section run this bar sits in, as advanceBar sets it, so a mid-bar start plays its fills like straight playback.
+      let a = pos, b = pos;
+      while (a > 0 && chain[a - 1] === this.cur) a--;
+      while (b < chain.length - 1 && chain[b + 1] === this.cur) b++;
+      this.runPos = pos - a; this.runLen = b - a + 1;
+      this.planFestival(chain);
+      [this.dropNow, this.dropNext] = offset ? this.dropFlags(bar, chain) : [this.dropNow, bar ? this.dropFlags(bar - 1, chain)[1] : false];
+    }
     if (offset && pos >= 0 && this.s.patterns[this.cur]?.jazz?.bossaPart) {
       this.chainPos = bar;
+      if (bar) this.cur = chain[(bar - 1) % chain.length];
       this.advanceBar(bar * 16, t, offset);
       return;
     }
     if (offset && pos >= 0 && !(this.s.ending && chain.length >= 16 && bar >= chain.length)) {
-      if (this.deepHouseArc()) {
-        this.updateLift(chain);
-        this.deepHouseLevel(t, chain, pos, offset);
-      } else this.verseFillSwell(t, chain, pos, offset);
+      // Every style's lift (a pre-drop bar's silence included), not only Deep House's.
+      this.updateLift(chain);
+      if (this.deepHouseArc()) this.deepHouseLevel(t, chain, pos, offset);
+      else this.verseFillSwell(t, chain, pos, offset);
     }
+  }
+
+  // Each voice's hits from `from` up to `step`, counted on a silent copy of the sequencer: by default the bar's so far and
+  // its phrase's earlier bars (`pv`); with `whole`, one whole bar from its first step.
+  barHits(step, from = step - (step % (16 * PHRASE)), whole = false) {
+    const e = this.e, o = { step: from, silentCount: true, hitCount: { bar: Math.floor(from / 16), n: {}, v: {}, pv: {} } };
+    if (step !== from) {
+      const quiet = new Proxy(o, {
+        get: (x, k) => {
+          if (k in x) return x[k];
+          if (k === 'trigger') return (id, t, v) => { countHit(x, id, v); };
+          const own = Object.getOwnPropertyDescriptor(Engine.prototype, k);
+          if (typeof own?.value === 'function') return () => undefined;
+          try { const v = e[k]; return typeof v === 'function' ? () => undefined : v; } catch { return undefined; }
+        },
+        set: (x, k, v) => ((x[k] = v), true)
+      });
+      const seq = new Sequencer(quiet, this.s);
+      seq.startAt(from, 0);
+      // Without a chain, a whole-bar forecast plays the pattern the bar will actually play, a queued switch included.
+      if (whole && !this.s.chainOn) seq.cur = this.queued ?? this.cur;
+      for (let s = from; s < step; s++) seq.tick(s, s * (e.stepDur || 0.125));
+    }
+    if (whole) return { bar: Math.floor(from / 16), n: o.hitCount.n, v: o.hitCount.v };
+    if (o.hitCount.bar !== Math.floor(step / 16)) { o.step = step; countHit(o, '', 0); delete o.hitCount.v['']; delete o.hitCount.n['']; }
+    return o.hitCount;
   }
 
   rewind(abs, t) {
     const step = abs - this.origin, bar = Math.floor(step / 16);
     while (this.jazzWindTempo?.length > 1 && this.jazzWindTempo.at(-1).step >= step) this.jazzWindTempo.pop();
     this.chainPos = bar;
+    if (bar && this.chainArr?.length) this.cur = this.chainArr[(bar - 1) % this.chainArr.length];
+    this.e.hitCount = this.barHits(step);
     if (step % 16 !== 0) this.advanceBar(bar * 16, t, step % 16);
   }
 
@@ -6082,16 +6214,14 @@ export class Sequencer {
   // Song form: C and G are drops, E and F breakdowns, D and H one-bar fills/switches
   advanceBar(abs, t, offset = 0) {
     if (abs % 16 !== 0) return;
+    // The whole bar's hits per voice, which four-take layers pick from.
+    if (this.e.silentCount !== true) this.e.barTotal = this.barHits(abs + 16, abs, true);
     const chain = this.s.chainOn ? parseChain(this.s.chain) : [];
     const style = this.e.playbackStyle ?? this.s.artist?.style;
     const seed = this.e.playbackSeed ?? this.s.artist?.seed;
-    const buildKey = `${this.s.chainOn}:${this.s.chain}:${style}:${this.s.params.stab.voice}:${seed}`;
-    if (this.festivalKey !== buildKey) {
-      this.festivalKey = buildKey;
-      this.festivalPlan = this.s.chainOn ? festivalBuilds(chain.map((i) => 'ABCDEFGH'[i]).join(''), style, this.s.params.stab.voice, seed) : [];
-    }
+    this.planFestival(chain, style, seed);
     const arr = this.s.master.arr || 0;
-    this.dropNow = !!this.dropNext; this.dropNext = false;
+    this.dropNow = chain.length && this.chainPos ? this.dropFlags(this.chainPos - 1, chain)[1] : !!this.dropNext; this.dropNext = false;
     this.songBars = chain.length; this.chainArr = chain;
     this.chainEntries = cleanChainEntries(this.s.chain, this.s.chainEntries);
     this.updateLift(chain);
@@ -6107,7 +6237,7 @@ export class Sequencer {
       const houseArc = this.deepHouseArc();
       const peak = (x) => x === 6 || (x === 2 && !houseArc), brk = (x) => x === 4 || x === 5, fill = this.cur === 3 || this.cur === 7;
       if (arr) {
-        this.dropNext = peak(chain[(p + 1) % n]) && !peak(this.cur) && !(fill && peak(prev));
+        this.dropNext = this.dropFlags(this.chainPos - 1, chain)[1];
         if (!this.breakFilterPlanned && arr >= 0.75 && brk(this.cur) && !brk(prev)) {
           let k = 0; while (k < n && brk(chain[(p + k) % n])) k++;
           this.e.breakSweep(t, k * 16 * this.e.stepDur, SMOOTH.has(style));
@@ -6138,6 +6268,26 @@ export class Sequencer {
     this.level(t, 0);
     this.e.breakOpen(t);
     if (this.queued !== null) { this.cur = this.queued; this.queued = null; }
+  }
+
+  planFestival(chain, style = this.e.playbackStyle ?? this.s.artist?.style, seed = this.e.playbackSeed ?? this.s.artist?.seed) {
+    const buildKey = `${this.s.chainOn}:${this.s.chain}:${style}:${this.s.params.stab.voice}:${seed}`;
+    if (this.festivalKey === buildKey) return;
+    this.festivalKey = buildKey;
+    this.festivalPlan = this.s.chainOn ? festivalBuilds(chain.map((i) => 'ABCDEFGH'[i]).join(''), style, this.s.params.stab.voice, seed) : [];
+  }
+
+  // [dropNow, dropNext] for song bar `q`, from the chain alone, so a restart inside a bar lands on straight playback's.
+  dropFlags(q, chain) {
+    const n = chain.length, p = q % n, arr = this.s.master.arr || 0;
+    if (this.festivalPlan?.length) return [!!arr && this.festivalPlan.some((b) => b.drop === p), !!arr && this.festivalPlan.some((b) => b.drop === p + 1)];
+    const houseArc = this.deepHouseArc(), peak = (x) => x === 6 || (x === 2 && !houseArc);
+    const next = (r) => {
+      if (!arr || r < 0) return false;
+      const cur = chain[r % n], prev = r ? chain[(r - 1) % n] : -1;
+      return peak(chain[(r % n + 1) % n]) && !peak(cur) && !((cur === 3 || cur === 7) && peak(prev));
+    };
+    return [next(q - 1), next(q)];
   }
 
   updateLift(chain) {
@@ -6259,7 +6409,7 @@ export class Sequencer {
     const bar = Math.floor(abs / 16), vary = s.master.vary || 0;
     const prevHarm = e.harm;
     e.harm = pat.prog?.length ? pat.prog[bar % pat.prog.length] : null;
-    e.step = abs;
+    e.step = abs; e.tickN = (e.tickN || 0) + 1;
     e.stabPat = pat.steps.stab; e.stabLen = pat.len.stab || 16;
     e.wide = pat.sec === 'chorus';
     e.brk = [4, 5].includes(this.cur);
