@@ -514,11 +514,34 @@ const hitsPerBar = (log, from, bars) => log.filter((L) => L.k === 'trigger' && L
   const later = (log) => log.filter((x) => x.bar >= 2).map((x) => x.hit);
   assert.deepEqual(later(play(true)), later(play(false)), 'extra hats in bar 1 change later cymbal takes or drift');
   assert.ok(new Set(play(false).filter((x) => x.hit.includes('hh_')).map((x) => x.hit.split(':')[1])).size > 1, 'hats never round-robin');
-  const e = Object.create(Engine.prototype), keys = [];
-  for (const step of [0, 4, 8, 16, 20]) { e.step = step; keys.push(hitKey(e, 'shaker').i); }
-  assert.deepEqual(keys, [0, 1, 2, 0, 1], 'shaker hit index does not restart each bar');
-  e.step = 0; assert.equal(hitKey(e, 'shaker').i, 0, 'playing bar 0 again starts the shaker count over');
-  const ride = (steps) => { const r = Object.create(Engine.prototype); return steps.map((step) => { r.step = step; return hitKey(r, 'ride').n; }); };
-  assert.equal(ride([32, 36, 20, 40]).at(-1), ride([32, 36, 40]).at(-1), 'rerendering an earlier bar changes a later bar\'s ride key');
-  console.log('long-form round-robin passed: an edit in one bar leaves later cymbal takes, drift and shaker alternation alone');
+  const { Sequencer, thueMorse } = await import('../js/engine.js');
+  assert.deepEqual([0, 2, 4, 6, 8, 10, 12, 14].map((i) => 1 - thueMorse(i)), [1, 0, 0, 1, 0, 1, 1, 0], 'shaker levels follow the step, never three alike');
+  // Through the real sequencer: a Club refill (rewind mid-bar) and a mid-bar restart land on a straight render's takes, drift and keys.
+  const { freshSong } = await import('../js/state.js');
+  const song = freshSong('deephouse', 72851), end = 16 * 24;
+  const run = (passes) => {
+    const out = new Map();
+    let abs = 0;
+    const o = { stepDur: 0.125, harm: null, playbackStyle: 'deephouse', state: song, playingPattern: null };
+    const e = new Proxy(o, {
+      get: (t, k) => (k in t ? t[k] : (...a) => {
+        if (k === 'liveHit') out.get(abs).push(`${a[1]}:${a[5].toFixed(6)}`);
+        if (k !== 'trigger') return;
+        if (!out.has(abs)) out.set(abs, []);
+        if (['ch', 'oh', 'ride'].includes(a[0])) Engine.prototype.sampledHit.call(e, {}, a[0], a[1], a[2], 3.5);
+        else out.get(abs).push(`${a[0]}:${hitKey(e, a[0] === 'perc' ? 'shaker' : a[0]).n}`);
+      }),
+      set: (t, k, v) => ((t[k] = v), true)
+    });
+    passes(new Sequencer(e, song), null, e, (seq, from, to) => { for (abs = from; abs < to; abs++) { out.set(abs, []); seq.tick(abs, abs * 0.125); } });
+    return out;
+  };
+  const straight = run((seq, _, __, tick) => tick(seq, 0, end));
+  const refill = run((seq, _, __, tick) => { tick(seq, 0, 16 * 12 + 9); seq.rewind(16 * 11 + 6, (16 * 11 + 6) * 0.125); tick(seq, 16 * 11 + 6, end); });
+  const restart = run((seq, _, __, tick) => { seq.startAt(16 * 13 + 5, (16 * 13 + 5) * 0.125); tick(seq, 16 * 13 + 5, end); });
+  const after = (m, from) => [...m].filter(([at]) => at >= from).map(([at, hits]) => `${at} ${hits.join(' ')}`);
+  assert.ok(after(straight, 0).join('').includes('hh_'), 'the hybrid hats play');
+  assert.deepEqual(after(refill, 16 * 11 + 6), after(straight, 16 * 11 + 6), 'a Club refill re-rolls takes, drift or keys');
+  assert.deepEqual(after(restart, 16 * 13 + 5), after(straight, 16 * 13 + 5), 'a mid-bar restart lands on different takes, drift or keys');
+  console.log('long-form round-robin passed: a bar edit, a Club refill and a mid-bar restart leave later takes, drift and shaker levels alone');
 }

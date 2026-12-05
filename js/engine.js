@@ -796,15 +796,41 @@ function metallicBuf(mul, sr) {
 
 // Which hit of its bar this is for a voice, so round-robins and drift follow the bar and step:
 // an edit in one bar leaves every later bar's takes alone. Without a transport step, a running count.
+// Round-robin position as a pure function of the bar, the step in it and the voice, so a restart, rewind or Club
+// refill lands on the same takes. Only hits on one step (rolls) count up, within that tick.
 export function hitKey(e, voice) {
-  if (e.step == null) { const n = (e.hitN ||= {})[voice] = (e.hitN[voice] || 0) + 1; return { n, bar: null, step: n, i: n - 1 }; }
-  const step = Math.floor(e.step), bar = Math.floor(step / 16), at = (e.hitAt ||= {}), h = at[voice];
-  // A step at or before the voice's last one in this bar is a new pass (restart, rerender), so the count starts over.
-  const on = h?.bar === bar && step >= h.step, sub = on && step === h.step ? h.sub + 1 : 0, i = on ? h.i + 1 : 0;
-  at[voice] = { bar, step, sub, i };
-  let salt = 0;
-  for (const c of voice) salt = (salt * 31 + c.charCodeAt(0)) % 1009;
-  return { n: bar * 64 + (step % 16) * 4 + Math.min(sub, 3) + 1 + salt * 16384, bar, step, i };
+  if (e.step == null) {
+    const n = (e.hitN ||= {})[voice] = (e.hitN[voice] || 0) + 1;
+    return { n, bar: Math.floor(n / 16), slot: n % 16, sub: 0 };
+  }
+  const step = Math.floor(e.step), bar = Math.floor(step / 16), slot = step - bar * 16, tick = e.tickN ?? step;
+  const at = (e.hitAt ||= {}), h = at[voice], sub = h?.tick === tick && h.step === step ? h.sub + 1 : 0;
+  at[voice] = { tick, step, sub };
+  return { n: bar * 64 + slot * 4 + Math.min(sub, 3) + 1 + voiceSalt(voice) * 16384, bar, slot, sub };
+}
+const voiceSalt = (voice) => { let salt = 0; for (const c of voice) salt = (salt * 31 + c.charCodeAt(0)) % 1009; return salt; };
+// Thue-Morse: a two-way alternation that never plays the same side three times running on any 2^k grid.
+export const thueMorse = (s) => { let p = 0; for (; s; s &= s - 1) p ^= 1; return p; };
+// Four takes over a bar's 16 steps with no repeat 1, 2, 4 or 8 steps apart: 16ths, 8ths, beats and backbeats all rotate.
+const FOUR_TAKES = [0, 1, 2, 0, 3, 2, 1, 3, 2, 0, 3, 2, 1, 3, 0, 1];
+// The take for one step of a bar. Two takes follow Thue-Morse from a seeded side; four follow FOUR_TAKES in a seeded order.
+export function rrTake(bar, slot, sub, key, n) {
+  const seed = bar * 64 + voiceSalt(key) * 16384;
+  let k;
+  if (n === 2) k = (Math.floor(hash(seed, 13) * 2) + thueMorse(slot)) % 2;
+  else if (n === 4) {
+    const order = [0, 1, 2, 3];
+    for (let i = 3; i > 0; i--) { const j = Math.floor(hash(seed + i, 11) * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
+    k = order[FOUR_TAKES[slot]];
+  } else {
+    const t = [];
+    for (let s = 0; s <= slot; s++) {
+      const free = [...Array(n).keys()].filter((x) => x !== t[s - 1] && x !== t[s - 2]);
+      t.push(free[Math.floor(hash(seed + s * 4, 11) * free.length)]);
+    }
+    k = t[slot];
+  }
+  return ((k + sub) % n) + 1;
 }
 
 export class Engine {
@@ -1802,7 +1828,7 @@ export class Engine {
   }
   shaker(t, v, p, out) {
     // Shaker: band-passed noise with a soft attack; off-beat hits lean in.
-    const n = hitKey(this, 'shaker').i + 1, len = Math.max(0.03, p.decay * 0.5);
+    const n = 1 - thueMorse(hitKey(this, 'shaker').slot), len = Math.max(0.03, p.decay * 0.5);
     const src = this.noiseSrc(t, len + 0.02);
     const hp = this.filter('highpass', Math.min(9000, 2500 + p.tune * 6), 0.6), lp = this.filter('lowpass', 11000, 0.5);
     const g = this.gain(0), lvl = v * (n % 2 ? 0.55 : 0.42) * (0.6 + p.noise * 0.8);
@@ -1978,15 +2004,9 @@ export class Engine {
 
   // `lift` brings up softly recorded parts in a mix with machine drums.
   sampledHit(kit, id, t, v, lift = 1) {
-    const { n: all, bar: hitBar, step: hitStep } = hitKey(this, id), rrs = (this.rrs ||= {});
+    const { n: all, bar, slot, sub } = hitKey(this, id);
     const pitch = hash(all, 7) - 0.5, drift = 1 + pitch * 0.012;
-    // Four takes round-robin the way a sampler does it: a random one, never the take just played in this bar.
-    const take = (key, n) => {
-      const prev = rrs[key], last = prev?.bar === hitBar && prev.step <= hitStep ? prev.k : null;
-      const k = last == null ? Math.floor(hash(all, 11) * n) : (last + 1 + Math.floor(hash(all, 11) * (n - 1))) % n;
-      rrs[key] = { bar: hitBar, step: hitStep, k };
-      return k + 1;
-    };
+    const take = (key, n) => rrTake(bar, slot, sub, key, n);
     if (id === 'kick') {
       const layer = v > 0.82 ? 4 : v > 0.62 ? 3 : 2;
       this.liveHit(kit, `kick_v${layer}_${take(`kick${layer}`, layer === 3 ? 2 : 4)}`, 'kick', t, 0.95 * v ** 1.2, drift);
@@ -6045,7 +6065,6 @@ export class Sequencer {
 
   startAt(abs, t) {
     this.e.voxPrev = undefined;
-    this.e.hitAt = this.e.rrs = null;
     this.jazzWindTempo = null;
     const chain = this.s.chainOn ? parseChain(this.s.chain) : [];
     this.songBars = chain.length; this.chainArr = chain;
@@ -6278,7 +6297,7 @@ export class Sequencer {
     const bar = Math.floor(abs / 16), vary = s.master.vary || 0;
     const prevHarm = e.harm;
     e.harm = pat.prog?.length ? pat.prog[bar % pat.prog.length] : null;
-    e.step = abs;
+    e.step = abs; e.tickN = (e.tickN || 0) + 1;
     e.stabPat = pat.steps.stab; e.stabLen = pat.len.stab || 16;
     e.wide = pat.sec === 'chorus';
     e.brk = [4, 5].includes(this.cur);
