@@ -1006,3 +1006,24 @@ if (drill) {
 } else {
   console.log('audio quality metrics: kick window test skipped (Chrome unavailable)');
 }
+
+// A piano riff outside Deep House renders exactly as on main dff67e5, before the Deep House riff carve (#490): no cymbal or
+// chord dip is inserted and only claps and hats lift its attacks. Regenerate the hash only for an intended UKG sound change.
+const riffOutsideDeepHouse = await withChrome((run) => run(`(async () => {
+  const q = await import('/test/audio-quality-page.js');
+  const { withStableAudioSums } = await import('/test/stable-audio-sums.js');
+  const s = q.song('ukg', 5);
+  for (const p of s.patterns) if (p.hook) p.hook.v = 'deepkeys';
+  let engine, notes = 0;
+  const onEngine = (e) => { engine = e; const hook = e.hook; e.hook = (...a) => { notes++; return hook.apply(e, a); }; };
+  const buf = await withStableAudioSums(() => q.render(s, 32, 36, { tail: 0.5, onEngine }));
+  const pcm = new Float32Array(buf.length * 2); pcm.set(buf.getChannelData(0)); pcm.set(buf.getChannelData(1), buf.length);
+  const sha = [...new Uint8Array(await crypto.subtle.digest('SHA-256', pcm.buffer))].map((b) => b.toString(16).padStart(2, '0')).join('');
+  return { sha, notes, carved: Object.values(engine.ch).some((c) => c.riffCarve) || !!engine.chordCarves };
+})()`));
+if (riffOutsideDeepHouse) {
+  assert.ok(riffOutsideDeepHouse.notes > 0, 'UKG riff plays in the window');
+  assert.equal(riffOutsideDeepHouse.carved, false, 'no riff carve outside Deep House');
+  assert.equal(riffOutsideDeepHouse.sha, '097ec11ed0f7a61b05b61de4cff24140e999c6a54820be25b2fab311c4f1a845', 'UKG with a deepkeys riff renders bit-identical to main');
+  console.log('riff carve: UKG with a deepkeys riff renders bit-identical to main');
+}
