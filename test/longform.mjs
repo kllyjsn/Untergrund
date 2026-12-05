@@ -487,3 +487,11 @@ const hitsPerBar = (log, from, bars) => log.filter((L) => L.k === 'trigger' && L
   assert.ok(long >= 2 && fired === long, `riser fired on ${fired} of ${long} long breakdowns`);
   console.log(`long-form breakdown riser scheduling passed: ${fired} long breakdowns schedule a riser into the chorus`);
 }
+
+// A reopened project keeps the long breakdown's hat crescendo velocities.
+{
+  const s = freshSong('deephouse', 7021), hats = (song) => song.patterns[5].at.flatMap((a) => a.steps?.ch || []).filter((v) => v > 0 && v < 1);
+  assert.ok(hats(s).length > 0, 'deephouse/7021 has no hat crescendo');
+  assert.deepEqual(hats(sanitize(JSON.parse(JSON.stringify(s)))), hats(s), 'sanitize flattens the hat crescendo');
+  console.log('long-form hat crescendo survives sanitize');
+}

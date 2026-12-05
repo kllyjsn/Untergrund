@@ -143,6 +143,8 @@ const clone = (o) => JSON.parse(JSON.stringify(o));
 const on = (row) => Array.isArray(row) && row.some((v) => v && (typeof v !== 'object' || v.on));
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const OFF8 = () => Array.from({ length: STEPS }, (_, j) => (j % 4 === 2 ? 1 : 0));
+// A long breakdown's closed-hat crescendo over the 8 bars before its fill, per bar: [density rung, velocity]; rung 4 is 16ths.
+const HAT_LADDER = [[0, 0.6], [0, 0.74], [0, 0.74], [0, 0.82], [0, 0.82], [0, 0.82], [0, 0.78], [0, 0.78]];
 const SHAKE = () => Array.from({ length: STEPS }, (_, j) => (j % 2 ? 1 : 0));
 
 // The second (and third) verse brings in the busiest kit part the chorus has and the first verse held back.
@@ -220,8 +222,17 @@ export function developSong(pats, S, { keep = [], strict = false, chorusBuilds =
     // A long breakdown builds: the kick comes back for its last 4 bars before the fill.
     if (chorusBuilds && s.k === 'b' && s.bars >= 16) {
       // Its chords carry on into the second half, so the build starts from the breakdown's bed, not from a gap.
-      if (pats[4].prog) add(pats[5], s.at + (s.bars >> 1) - 1, end(s) - 5, { prog: clone(pats[4].prog) });
+      const carry = s.at + (s.bars >> 1) - 1;
+      if (pats[4].prog) add(pats[5], carry, end(s) - 5, { prog: clone(pats[4].prog) });
       add(pats[5], end(s) - 4, end(s) - 1, { steps: { kick: clone(G.steps.kick) } });
+      // The closed hat it drops at the halfway point comes back as a crescendo, denser and louder every bar into the chorus.
+      const half = end(s) - HAT_LADDER.length, e = pats[4].steps.ch || ZERO();
+      const rows = [e, e.map((v, j) => v || j % 4 === 2), e.map((v, j) => v || j % 2 === 0), e.map((v, j) => v || j % 2 === 0 || j >= 8)];
+      HAT_LADDER.forEach(([r, vel], k) => {
+        const steps = { ch: rows[Math.min(r, 3)].map((v, j) => (r > 3 || v ? vel : 0)) };
+        if (half + k >= end(s) - 4) steps.kick = clone(G.steps.kick);
+        add(pats[5], half + k, half + k, { steps, ...(pats[4].prog && half + k >= carry && half + k <= end(s) - 5 ? { prog: clone(pats[4].prog) } : {}) });
+      });
     }
     if (chorusBuilds && s.k === 'b' && i + 1 === last && pats[5].prog) {
       add(pats[3], end(s), end(s), { prog: clone(pats[5].prog) });
