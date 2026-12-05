@@ -498,7 +498,7 @@ const hitsPerBar = (log, from, bars) => log.filter((L) => L.k === 'trigger' && L
 
 // Round-robin takes and drift follow the bar and step: extra hats in one bar leave every later bar's cymbals alone.
 {
-  const { Engine } = await import('../js/engine.js');
+  const { Engine, hitKey } = await import('../js/engine.js');
   const play = (extra) => {
     const log = [], e = Object.create(Engine.prototype);
     Object.assign(e, { state: { params: { ch: { tone: 3600 }, oh: { decay: 0.4 } }, master: { kit: 2 }, artist: { style: 'deephouse' } }, playingPattern: null,
@@ -515,7 +515,7 @@ const hitsPerBar = (log, from, bars) => log.filter((L) => L.k === 'trigger' && L
   assert.deepEqual(later(play(true)), later(play(false)), 'extra hats in bar 1 change later cymbal takes or drift');
   assert.ok(new Set(play(false).filter((x) => x.hit.includes('hh_')).map((x) => x.hit.split(':')[1])).size > 1, 'hats never round-robin');
   const e = Object.create(Engine.prototype), keys = [];
-  for (const step of [0, 4, 8, 16, 20]) { e.step = step; keys.push(e.hitKey('shaker').i); }
+  for (const step of [0, 4, 8, 16, 20]) { e.step = step; keys.push(hitKey(e, 'shaker').i); }
   assert.deepEqual(keys, [0, 1, 2, 0, 1], 'shaker hit index does not restart each bar');
   console.log('long-form round-robin passed: an edit in one bar leaves later cymbal takes, drift and shaker alternation alone');
 }

@@ -904,7 +904,7 @@ const feeds = (source, dest) => source === dest || dest.inputs.some((input) => f
   assert.ok(seen.every(([id, , t, v], i) => id === 'snare' && t === i + 2 && v > 1), 'recorded backbeat keeps timing and lift');
   const takes = seen.map(([, take]) => take);
   assert.equal(new Set(takes).size, 4, 'hard strokes use four recordings');
-  assert.ok(takes.every((take, i) => take !== takes[i - 1]), 'consecutive strokes in the same layer stay distinct');
+  assert.ok(takes.filter((take, i) => take === takes[i - 1]).length <= 8, 'a stroke on a new bar repeats the last take about 1 time in 4');
   const rates = seen.map(([, , , , rate]) => rate);
   assert.ok(rates.every((rate) => Math.abs(rate - 1) <= 0.013));
   assert.ok(new Set(rates).size > new Set(takes).size, 'pitch varies even when a take repeats');
@@ -918,6 +918,10 @@ const feeds = (source, dest) => source === dest || dest.inputs.some((input) => f
     'the strike changes playback level as well as tone');
   assert.ok(Math.max(...levels) < 0.85 * 2.5 * 0.9 ** 1.4,
     'shaped accents never boost the unshaped attack');
+  seen.length = 0;
+  for (let i = 0; i < 8; i++) { part.step = 512 + i * 16 + 4; hit('snare', 40 + i); part.step += 8; hit('snare', 40.5 + i); }
+  const inBar = seen.map(([, take]) => take);
+  assert.ok(inBar.every((take, i) => i % 2 === 0 || take !== inBar[i - 1]), 'strokes in the same bar and layer stay distinct');
   seen.length = 0;
   for (let t = 20; t < 28; t++) {
     hit('kick', t);
