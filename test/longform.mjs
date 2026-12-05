@@ -528,7 +528,7 @@ const hitsPerBar = (log, from, bars) => log.filter((L) => L.k === 'trigger' && L
       get: (t, k) => (k in t ? t[k] : (...a) => {
         if (k === 'liveHit') out.get(abs).push(`${a[1]}:${a[5].toFixed(6)}`);
         if (k !== 'trigger') return;
-        o.curHit = countHit(e, a[0]);
+        o.curHit = countHit(e, a[0], a[2]);
         out.get(abs).push(`${a[0]}@${a[1].toFixed(4)}:${(+a[2]).toFixed(4)}`);
         if (['kick', 'snare', 'ch', 'oh', 'ride'].includes(a[0])) Engine.prototype.sampledHit.call(e, {}, a[0], a[1], a[2], 3.5);
         else out.get(abs).push(`${a[0]}:${hitKey(e, a[0] === 'perc' ? 'shaker' : a[0]).n}`);
@@ -562,7 +562,7 @@ const hitsPerBar = (log, from, bars) => log.filter((L) => L.k === 'trigger' && L
     const e = new Proxy(o, {
       get: (t, k) => (k in t ? t[k] : (...a) => {
         if (k === 'liveHit' && a[1].startsWith('kick')) hits.push([bar, a[1]]);
-        if (k === 'trigger') { o.curHit = countHit(e, a[0]); if (a[0] === 'kick') Engine.prototype.sampledHit.call(e, {}, 'kick', a[1], a[2], 1); o.curHit = null; }
+        if (k === 'trigger') { o.curHit = countHit(e, a[0], a[2]); if (a[0] === 'kick') Engine.prototype.sampledHit.call(e, {}, 'kick', a[1], a[2], 1); o.curHit = null; }
       }),
       set: (t, k, v) => ((t[k] = v), true)
     });

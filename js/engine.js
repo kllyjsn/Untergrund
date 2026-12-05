@@ -809,8 +809,9 @@ export function hitKey(e, voice) {
   return { n: bar * 64 + slot * 4 + Math.min(sub, 3) + 1 + voiceSalt(voice) * 16384, bar, slot, sub };
 }
 // A voice's hits so far in this transport bar; `trigger` counts each one, and a mid-bar start replays the count.
-export function countHit(e, id) {
-  const bar = Math.floor(e.step / 16), c = e.hitCount?.bar === bar ? e.hitCount : (e.hitCount = { bar, n: {} });
+export function countHit(e, id, v) {
+  const bar = Math.floor(e.step / 16), c = e.hitCount?.bar === bar ? e.hitCount : (e.hitCount = { bar, n: {}, v: {} });
+  (c.v[id] ||= []).push(v);
   return (c.n[id] = (c.n[id] ?? -1) + 1);
 }
 const voiceSalt = (voice) => { let salt = 0; for (const c of voice) salt = (salt * 31 + c.charCodeAt(0)) % 1009; return salt; };
@@ -1772,10 +1773,11 @@ export class Engine {
   }
 
   trigger(id, t, v, underHarp = false) {
-    if (this.inHit || this.step == null) return this.playVoice(id, t, v, underHarp);
-    this.curHit = countHit(this, id);
+    const play = Engine.prototype.playVoice;
+    if (this.inHit || this.step == null) return play.call(this, id, t, v, underHarp);
+    this.curHit = countHit(this, id, v);
     this.inHit = true;
-    try { return this.playVoice(id, t, v, underHarp); } finally { this.inHit = false; this.curHit = null; }
+    try { return play.call(this, id, t, v, underHarp); } finally { this.inHit = false; this.curHit = null; }
   }
 
   playVoice(id, t, v, underHarp = false) {
@@ -2019,10 +2021,12 @@ export class Engine {
   sampledHit(kit, id, t, v, lift = 1) {
     const { n: all, bar, slot, sub } = hitKey(this, id), idx = this.step == null ? null : this.curHit ?? null;
     const pitch = hash(all, 7) - 0.5, drift = 1 + pitch * 0.012;
-    const take = (key, n) => rrTake(bar, slot, sub, key, n, idx);
+    // With `keyOf`, a layer's takes alternate over that layer's own hits in the bar, sorted by their trigger velocities.
+    const vs = idx == null ? null : this.hitCount?.v?.[id];
+    const take = (key, n, keyOf) => rrTake(bar, slot, sub, key, n, keyOf && vs ? vs.slice(0, idx).filter((pv) => keyOf(pv) === key).length : idx);
     if (id === 'kick') {
       const layer = v > 0.82 ? 4 : v > 0.62 ? 3 : 2;
-      this.liveHit(kit, `kick_v${layer}_${take(`kick${layer}`, layer === 3 ? 2 : 4)}`, 'kick', t, 0.95 * v ** 1.2, drift);
+      this.liveHit(kit, `kick_v${layer}_${take(`kick${layer}`, layer === 3 ? 2 : 4, (pv) => `kick${pv > 0.82 ? 4 : pv > 0.62 ? 3 : 2}`)}`, 'kick', t, 0.95 * v ** 1.2, drift);
       this.duckAt(t, v * 0.7);
       return true;
     }
@@ -2059,16 +2063,16 @@ export class Engine {
       // A darker TONE is a lighter touch: the hardest stick layer ticks like a clank under soft keys.
       const touch = Math.min(1, this.state.params.ch.tone / LIVE_REF.ch.tone);
       const layer = Math.max(1, Math.min(4, Math.ceil(touch < 1 ? 4 * v ** 1.5 * touch : v * 4)));
-      this.liveHit(kit, `hh_v${layer}_${take(`hh${layer}`, 4)}`, 'ch', t, 0.32 * lift * v ** 1.5 * dbGain(JAZZ_MIX[jazzStyle(this.state, this.playingPattern)]?.hat || 0), drift);
+      this.liveHit(kit, `hh_v${layer}_${take(`hh${layer}`, 4, (pv) => `hh${Math.max(1, Math.min(4, Math.ceil(touch < 1 ? 4 * pv ** 1.5 * touch : pv * 4)))}`)}`, 'ch', t, 0.32 * lift * v ** 1.5 * dbGain(JAZZ_MIX[jazzStyle(this.state, this.playingPattern)]?.hat || 0), drift);
       return true;
     }
     if (id === 'oh') {
-      this.liveHit(kit, (v > 0.7 ? 'hh_open' : 'hh_half') + (take(v > 0.7 ? 'open' : 'half', 2) === 2 ? '_2' : ''), 'oh', t, 0.3 * lift * v, drift, 0.15 + this.state.params.oh.decay * 0.9);
+      this.liveHit(kit, (v > 0.7 ? 'hh_open' : 'hh_half') + (take(v > 0.7 ? 'open' : 'half', 2, (pv) => (pv > 0.7 ? 'open' : 'half')) === 2 ? '_2' : ''), 'oh', t, 0.3 * lift * v, drift, 0.15 + this.state.params.oh.decay * 0.9);
       return true;
     }
     if (id === 'ride') {
       const layer = v > 0.85 ? 3 : v > 0.55 ? 2 : 1;
-      const name = layer === 2 ? `ride_v2_${take('ride2', 2)}` : `ride_v${layer}_1`;
+      const name = layer === 2 ? `ride_v2_${take('ride2', 2, (pv) => (pv > 0.85 ? 'ride3' : pv > 0.55 ? 'ride2' : 'ride1'))}` : `ride_v${layer}_1`;
       this.liveHit(kit, name, 'ride', t, 0.3 * lift * v ** 1.3 * dbGain(JAZZ_MIX[jazzStyle(this.state, this.playingPattern)]?.ride || 0), drift);
       return true;
     }
@@ -6100,12 +6104,12 @@ export class Sequencer {
 
   // Each voice's hits in this bar before `step`, counted on a silent copy of the sequencer.
   barHits(step, abs) {
-    const from = step - (step % 16), e = this.e, o = { step: from, hitCount: { bar: Math.floor(from / 16), n: {} } };
+    const from = step - (step % 16), e = this.e, o = { step: from, hitCount: { bar: Math.floor(from / 16), n: {}, v: {} } };
     if (step !== from) {
       const quiet = new Proxy(o, {
         get: (x, k) => {
           if (k in x) return x[k];
-          if (k === 'trigger') return (id) => { countHit(x, id); };
+          if (k === 'trigger') return (id, t, v) => { countHit(x, id, v); };
           const own = Object.getOwnPropertyDescriptor(Engine.prototype, k);
           if (typeof own?.value === 'function') return () => undefined;
           try { const v = e[k]; return typeof v === 'function' ? () => undefined : v; } catch { return undefined; }
@@ -6116,7 +6120,7 @@ export class Sequencer {
       seq.startAt(from, 0);
       for (let s = from; s < step; s++) seq.tick(s, s * (e.stepDur || 0.125));
     }
-    return { bar: Math.floor(abs / 16), n: o.hitCount.n };
+    return { bar: Math.floor(abs / 16), n: o.hitCount.n, v: o.hitCount.v };
   }
 
   rewind(abs, t) {
