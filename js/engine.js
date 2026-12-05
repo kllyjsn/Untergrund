@@ -1828,7 +1828,7 @@ export class Engine {
   }
 
   playVoice(id, t, v, underHarp = false) {
-    if (RIFF_MASKERS.has(id)) { const at = (this.maskOnsets ||= []); at.push([t, id === 'clap', RIFF_RINGERS.has(id)]); if (at.length > 24) at.shift(); }
+    if (RIFF_MASKERS.has(id) && (this.state.params[id]?.level ?? 1) > 0) { const at = (this.maskOnsets ||= []); at.push([t, id === 'clap', RIFF_RINGERS.has(id)]); if (at.length > 24) at.shift(); }
     const kitMode = Math.round(this.state.master.kit || 0);
     if (kitMode === 1 && id === 'kick' && this.state.artist?.style === 'breaks') return this.kick(t, v);
     if (kitMode === KIT_BACKBEAT && id === 'kick') this.backbeatKickAt = t;
