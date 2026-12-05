@@ -1619,6 +1619,8 @@ export function sanitize(s) {
   out.orchMute = Object.fromEntries(SECTIONS.map((k) => [k, !!s.orchMute?.[k]]));
   const cl = (v, lo, hi) => Math.max(lo, Math.min(hi, Number.isFinite(+v) ? +v : lo));
   const cleanTrack = (id, arr) => pad16(arr).map((v, j) => {
+    // A closed hat keeps a written velocity below 1 (the Deep House breakdown crescendo).
+    if (id === 'ch' && +v > 0 && +v < 1) return +v;
     if (id !== 'acid') return s.artist?.style === 'hardtechno' ? cl(v, 0, 2) : v === 2 ? 2 : v ? 1 : 0;
     const step = arr[j] || {};
     return {
