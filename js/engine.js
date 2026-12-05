@@ -2829,7 +2829,8 @@ export class Engine {
     return (ch.riffCarve = f);
   }
 
-  // Stop drops the dips already queued for riff onsets; a style other than Deep House plays without the filters at all.
+  // Stop drops the dips already queued for riff onsets. A style other than Deep House plays its cymbals without the filters;
+  // the flat chord carves only carry Deep House chords, so their tails ring out.
   releaseRiffCarves(remove) {
     for (const f of [...HOOK_CARVED.map((id) => this.ch?.[id]?.riffCarve), ...(this.chordCarves?.values() || [])]) if (f) { f.gain.cancelScheduledValues(0); f.gain.value = 0; }
     this.maskOnsets = [];
@@ -2839,8 +2840,6 @@ export class Engine {
       if (!f) continue;
       ch.level.disconnect(f); f.disconnect(); ch.level.connect(ch.carve || ch.pan); ch.riffCarve = null;
     }
-    for (const f of this.chordCarves?.values() || []) f.disconnect();
-    this.chordCarves = null;
   }
 
   rhodesKeys(t, v, iv, root, p, out) {
@@ -6284,7 +6283,7 @@ export class Sequencer {
     if (this.e.silentCount !== true) this.e.barTotal = this.barHits(abs + 16, abs, true);
     const chain = this.s.chainOn ? parseChain(this.s.chain) : [];
     const style = this.e.playbackStyle ?? this.s.artist?.style;
-    if (style !== 'deephouse' && (this.e.chordCarves || HOOK_CARVED.some((id) => this.e.ch?.[id]?.riffCarve))) this.e.releaseRiffCarves?.(true);
+    if (style !== 'deephouse' && HOOK_CARVED.some((id) => this.e.ch?.[id]?.riffCarve)) this.e.releaseRiffCarves?.(true);
     const seed = this.e.playbackSeed ?? this.s.artist?.seed;
     this.planFestival(chain, style, seed);
     const arr = this.s.master.arr || 0;

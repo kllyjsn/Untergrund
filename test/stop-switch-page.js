@@ -50,6 +50,6 @@ export async function stopSwitch({ dhSeed = 11, dhFrom = 80, dhSteps = 59, ukgSe
     const buf = await ctx.startRendering(), from = Math.floor(T0 * fs), n = buf.length - from;
     const pcm = new Float32Array(n * 2); pcm.set(buf.getChannelData(0).subarray(from)); pcm.set(buf.getChannelData(1).subarray(from), n);
     const sha = [...new Uint8Array(await crypto.subtle.digest('SHA-256', pcm.buffer))].map((b) => b.toString(16).padStart(2, '0')).join('');
-    return { sha, seconds: n / fs, dhNotes, queued, ukgNotes, carved: ['oh', 'ride', 'perc'].some((id) => e.ch[id].riffCarve) || !!e.chordCarves };
+    return { sha, seconds: n / fs, dhNotes, queued, ukgNotes, carved: ['oh', 'ride', 'perc'].some((id) => e.ch[id].riffCarve) };
   });
 }
