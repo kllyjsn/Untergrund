@@ -2045,15 +2045,18 @@ export class Engine {
     const pitch = hash(all, 7) - 0.5, drift = 1 + pitch * 0.012;
     // With `keyOf`, a layer's takes alternate over that layer's own hits in the bar, sorted by their trigger velocities.
     const vs = idx == null ? null : this.hitCount?.v?.[id];
-    // The take contract. Four-take layers (hats, open hats, kick soft and hard) key on their bar's own hits (`barTake`), so an
-    // edit in bar N leaves bar N + 1 identical. Two-take layers (kick middle, snare pairs, ride) carry on through the 8-bar
-    // phrase, so a bar line rarely doubles, and an edit can change those layers only up to the end of its phrase.
+    // The take contract. Four-take layers (closed hats, kick soft and hard) and the open and half-open hats key on their bar's
+    // own hits, so an edit in bar N leaves bar N + 1 identical: four takes walk back from a take fixed by the bar (`barTake`);
+    // the open hats' two alternate from where the bar's own hits would have left the bar before. The other two-take layers
+    // (kick middle, snare pairs, ride) carry on through the 8-bar phrase, so a bar line rarely doubles, and an edit can
+    // change those layers only up to the end of its phrase.
     const tot = idx == null || this.barTotal?.bar !== bar ? null : this.barTotal.v[id] || [];
     const pvs = idx == null ? null : this.hitCount?.bar === bar ? this.hitCount.pv?.[id] || [] : [];
-    const take = (key, n, keyOf) => {
+    const take = (key, n, keyOf, local = false) => {
       if (idx == null) return rrTake(bar, slot, sub, key, n);
       const mine = (pv) => !keyOf || keyOf(pv) === key, i = vs ? vs.slice(0, idx).filter(mine).length : idx, c = tot?.filter(mine).length;
       if (n === 4 && tot) return barTake(bar, key, n, i, c);
+      if (local && tot) return rrTake(bar - (bar % PHRASE), slot, sub, key, n, i + (bar % PHRASE) * c);
       return rrTake(bar - (bar % PHRASE), slot, sub, key, n, pvs.filter(mine).length + i);
     };
     if (id === 'kick') {
@@ -2099,7 +2102,7 @@ export class Engine {
       return true;
     }
     if (id === 'oh') {
-      this.liveHit(kit, (v > 0.7 ? 'hh_open' : 'hh_half') + (take(v > 0.7 ? 'open' : 'half', 2, (pv) => (pv > 0.7 ? 'open' : 'half')) === 2 ? '_2' : ''), 'oh', t, 0.3 * lift * v, drift, 0.15 + this.state.params.oh.decay * 0.9);
+      this.liveHit(kit, (v > 0.7 ? 'hh_open' : 'hh_half') + (take(v > 0.7 ? 'open' : 'half', 2, (pv) => (pv > 0.7 ? 'open' : 'half'), true) === 2 ? '_2' : ''), 'oh', t, 0.3 * lift * v, drift, 0.15 + this.state.params.oh.decay * 0.9);
       return true;
     }
     if (id === 'ride') {

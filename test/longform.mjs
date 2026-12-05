@@ -607,6 +607,14 @@ const hitsPerBar = (log, from, bars) => log.filter((L) => L.k === 'trigger' && L
     }));
     assert.deepEqual(after(two, 16 * 48), after(straight2, 16 * 48), 'an edit in bar 41 reaches past its phrase');
   }
+  // An extra open or half-open hat in UKG bar 41 or 77 leaves the next bar on identical.
+  {
+    const song = freshSong('ukg', 5), end = 16 * 80, straight = run(song, 'ukg', (seq, tick) => tick(seq, 0, end));
+    for (const bar of [41, 77]) for (const v of [0.9, 0.5]) {
+      const edited = run(song, 'ukg', (seq, tick) => tick(seq, 0, end, (q, at) => { if (at === 16 * bar + 5) q.e.trigger('oh', at * 0.125, v); }));
+      assert.deepEqual(after(edited, 16 * (bar + 1)), after(straight, 16 * (bar + 1)), `an extra ${v > 0.7 ? 'open' : 'half-open'} hat in UKG bar ${bar} changes later bars`);
+    }
+  }
   // Adjacent kicks in a bar never share a take, however the row is spaced (R&B seed 42 played kick_v3_2 on steps 0, 3
   // and 10 when takes followed the step).
   {
