@@ -8,6 +8,8 @@ import { STYLES } from '../js/state.js';
 import { assignSides, validateBlindKey, validateNullIsolation, verifyHalf } from './blind-sides.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+// Decoded f32 stereo PCM of a whole pair, long windows included (128 bars at 60 BPM is about 400 MB).
+const PCM_BUFFER = 1024 * 1024 * 1024;
 const git = (...args) => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8' }).trim();
 // A pack style is a genre id with optional suffixes: `~dk` plays every hook (section variants too) as the piano riff, `~f<bar>`
 // fixes the window's first bar, and any other `~name` is an alias for a second pair of the same genre.
@@ -181,7 +183,7 @@ export function assertNullMatches(difference, style) {
 }
 function compareFiles(original, revised, threshold) {
   const decode = (file) => {
-    const bytes = execFileSync('ffmpeg', ['-v', 'error', '-i', file, '-ar', '48000', '-ac', '2', '-f', 'f32le', 'pipe:1'], { maxBuffer: 64 * 1024 * 1024 });
+    const bytes = execFileSync('ffmpeg', ['-v', 'error', '-i', file, '-ar', '48000', '-ac', '2', '-f', 'f32le', 'pipe:1'], { maxBuffer: PCM_BUFFER });
     const samples = new Float32Array(bytes.length / 4);
     for (let i = 0; i < samples.length; i++) samples[i] = bytes.readFloatLE(i * 4);
     return samples;
@@ -235,7 +237,7 @@ export function acquirePackLock(file = join(tmpdir(), 'untergrund-blind-pack.loc
   throw new Error('Cannot take the blind pack lock');
 }
 function decodePcm(file) {
-  const bytes = execFileSync('ffmpeg', ['-v', 'error', '-i', file, '-ar', '48000', '-ac', '2', '-f', 'f32le', 'pipe:1'], { maxBuffer: 256 * 1024 * 1024 });
+  const bytes = execFileSync('ffmpeg', ['-v', 'error', '-i', file, '-ar', '48000', '-ac', '2', '-f', 'f32le', 'pipe:1'], { maxBuffer: PCM_BUFFER });
   return new Float32Array(bytes.buffer, bytes.byteOffset, bytes.length / 4);
 }
 export function edgeFadeFilter(seconds = 0.01) {
@@ -253,7 +255,7 @@ export function encodeBlindPair(first, second, output, codec = output.endsWith('
   } catch { throw new Error('Blind pair encoding FAIL'); }
 }
 export function auditBlindPair(pair, file, matched, temp) {
-  const decode = (input) => execFileSync('ffmpeg', ['-v', 'error', '-i', input, '-ar', '48000', '-ac', '2', '-f', 'f32le', 'pipe:1'], { maxBuffer: 128 * 1024 * 1024 });
+  const decode = (input) => execFileSync('ffmpeg', ['-v', 'error', '-i', input, '-ar', '48000', '-ac', '2', '-f', 'f32le', 'pipe:1'], { maxBuffer: PCM_BUFFER });
   const frames = Object.fromEntries(['original', 'revised'].map((version) => [version, decode(matched[version]).length / 8]));
   const candidates = { first: {}, second: {} }, references = {}, separatorFrames = Math.round(1.56 * 48000);
   for (const version of ['original', 'revised']) {
