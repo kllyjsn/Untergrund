@@ -6095,10 +6095,23 @@ export class Sequencer {
     this.queued = null;
     this.acidPrevSlide = false;
     this.finished = false;
-    // A mid-bar start enters its bar the way a rewind does, so the section's run, level and fills match straight playback.
-    if (offset && pos >= 0 && !(this.s.ending && chain.length >= 16 && bar >= chain.length)) {
+    if (pos >= 0) {
+      // The section run this bar sits in, as advanceBar sets it, so a mid-bar start plays its fills like straight playback.
+      let a = pos, b = pos;
+      while (a > 0 && chain[a - 1] === this.cur) a--;
+      while (b < chain.length - 1 && chain[b + 1] === this.cur) b++;
+      this.runPos = pos - a; this.runLen = b - a + 1;
+    }
+    if (offset && pos >= 0 && this.s.patterns[this.cur]?.jazz?.bossaPart) {
       this.chainPos = bar;
       this.advanceBar(bar * 16, t, offset);
+      return;
+    }
+    if (offset && pos >= 0 && !(this.s.ending && chain.length >= 16 && bar >= chain.length)) {
+      if (this.deepHouseArc()) {
+        this.updateLift(chain);
+        this.deepHouseLevel(t, chain, pos, offset);
+      } else this.verseFillSwell(t, chain, pos, offset);
     }
   }
 
