@@ -6110,9 +6110,10 @@ export class Sequencer {
         // A long Deep House breakdown (15 bars plus its fill) builds through its second half: a riser climbs into the chorus.
         if (houseArc && brk(this.cur) && !brk(prev)) {
           let k = 0; while (k < n && brk(chain[(p + k) % n])) k++;
-          if (k >= 15) {
-            const span = ((k + 1) >> 1) + 1;
-            this.e.sweep?.(t + (k + 1 - span) * 16 * this.e.stepDur, span * 16 * this.e.stepDur, Math.max(arr, 0.75), undefined, true);
+          const run = k + (chain[(p + k) % n] === 'D' ? 1 : 0);
+          if (run >= 16) {
+            const span = (run >> 1) + 1;
+            this.e.sweep?.(t + (run - span) * 16 * this.e.stepDur, span * 16 * this.e.stepDur, Math.max(arr, 0.75), undefined, true);
           }
         }
       }
