@@ -543,5 +543,32 @@ const hitsPerBar = (log, from, bars) => log.filter((L) => L.k === 'trigger' && L
   assert.ok(after(straight, 0).join('').includes('hh_'), 'the hybrid hats play');
   assert.deepEqual(after(refill, 16 * 11 + 6), after(straight, 16 * 11 + 6), 'a Club refill re-rolls takes, drift or keys');
   assert.deepEqual(after(restart, 16 * 13 + 5), after(straight, 16 * 13 + 5), 'a mid-bar restart lands on different takes, drift or keys');
+  // Recorded kicks alternate takes by their place in the pattern row, however it is spaced (R&B seed 42 played
+  // kick_v3_2 on steps 0, 3 and 10 when takes followed the step).
+  {
+    const rnb = freshSong('rnb', 42), hits = [];
+    let bar = 0;
+    const o = { stepDur: 0.125, harm: null, playbackStyle: 'rnb', state: rnb, playingPattern: null };
+    const e = new Proxy(o, {
+      get: (t, k) => (k in t ? t[k] : (...a) => {
+        if (k === 'liveHit' && a[1].startsWith('kick')) hits.push([bar, a[1]]);
+        if (k === 'trigger' && a[0] === 'kick') Engine.prototype.sampledHit.call(e, {}, 'kick', a[1], a[2], 1);
+      }),
+      set: (t, k, v) => ((t[k] = v), true)
+    });
+    const seq = new Sequencer(e, rnb);
+    for (let abs = 0; abs < 16 * 32; abs++) { bar = abs >> 4; seq.tick(abs, abs * 0.125); }
+    const layer = (n) => n.replace(/_\d+$/, ''), kinds = {};
+    for (const [, n] of hits) (kinds[layer(n)] ||= new Set()).add(n);
+    const last = {};
+    let pairs = 0, repeats = 0;
+    for (const [b, n] of hits) {
+      if (kinds[layer(n)].size < 2) continue;
+      if (last[layer(n)]?.[0] === b) { pairs++; repeats += last[layer(n)][1] === n; }
+      last[layer(n)] = [b, n];
+    }
+    assert.deepEqual(hits.filter(([b]) => b === 0).slice(0, 3).map(([, n]) => n).filter((n, i, a) => i && n === a[i - 1]), [], 'bar 0 kicks repeat a take');
+    assert.ok(pairs > 30 && repeats / pairs < 0.25, `kicks in one bar and layer repeat a take ${repeats} of ${pairs} times`);
+  }
   console.log('long-form round-robin passed: a bar edit, a Club refill and a mid-bar restart leave later takes, drift and shaker levels alone');
 }

@@ -813,15 +813,17 @@ const voiceSalt = (voice) => { let salt = 0; for (const c of voice) salt = (salt
 export const thueMorse = (s) => { let p = 0; for (; s; s &= s - 1) p ^= 1; return p; };
 // Four takes over a bar's 16 steps with no repeat 1, 2, 4 or 8 steps apart: 16ths, 8ths, beats and backbeats all rotate.
 const FOUR_TAKES = [0, 1, 2, 0, 3, 2, 1, 3, 2, 0, 3, 2, 1, 3, 0, 1];
-// The take for one step of a bar. Two takes follow Thue-Morse from a seeded side; four follow FOUR_TAKES in a seeded order.
-export function rrTake(bar, slot, sub, key, n) {
-  const seed = bar * 64 + voiceSalt(key) * 16384;
+// The take for one step of a bar. `idx` is the hit's place among the pattern row's hits in this bar, when the row plays
+// this step: two takes then alternate and four follow FOUR_TAKES by hit. Off-pattern hits (rolls, fills) go by step,
+// two takes on Thue-Morse from a seeded side.
+export function rrTake(bar, slot, sub, key, n, idx = null) {
+  const seed = bar * 64 + voiceSalt(key) * 16384, pos = idx ?? slot;
   let k;
-  if (n === 2) k = (Math.floor(hash(seed, 13) * 2) + thueMorse(slot)) % 2;
+  if (n === 2) k = (Math.floor(hash(seed, 13) * 2) + (idx ?? thueMorse(slot))) % 2;
   else if (n === 4) {
     const order = [0, 1, 2, 3];
     for (let i = 3; i > 0; i--) { const j = Math.floor(hash(seed + i, 11) * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
-    k = order[FOUR_TAKES[slot]];
+    k = order[FOUR_TAKES[pos % 16]];
   } else {
     const t = [];
     for (let s = 0; s <= slot; s++) {
@@ -2004,9 +2006,10 @@ export class Engine {
 
   // `lift` brings up softly recorded parts in a mix with machine drums.
   sampledHit(kit, id, t, v, lift = 1) {
-    const { n: all, bar, slot, sub } = hitKey(this, id);
+    const { n: all, bar, slot, sub } = hitKey(this, id), row = this.step == null ? null : this.playingPattern?.steps?.[id];
+    const idx = row?.[slot] ? row.slice(0, slot).filter(Boolean).length : null;
     const pitch = hash(all, 7) - 0.5, drift = 1 + pitch * 0.012;
-    const take = (key, n) => rrTake(bar, slot, sub, key, n);
+    const take = (key, n) => rrTake(bar, slot, sub, key, n, idx);
     if (id === 'kick') {
       const layer = v > 0.82 ? 4 : v > 0.62 ? 3 : 2;
       this.liveHit(kit, `kick_v${layer}_${take(`kick${layer}`, layer === 3 ? 2 : 4)}`, 'kick', t, 0.95 * v ** 1.2, drift);
