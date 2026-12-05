@@ -412,6 +412,8 @@ const REGGAETON_GUITAR_HOOK_EQ = [
   [2643.88, 33.41, -12.32], [2792, 32, -21],
   [2958.34, 18.65, -18.9], [3085.16, 75.05, -20.79],
 ];
+// A Deep House clap with no riff note over it dips its 2-5 kHz body by 3 dB after the first 15 ms, so the snap stays.
+const DEEP_CLAP_DIP = -3, DEEP_CLAP_SNAP = 0.015;
 const DEEP_KEYS_GAIN = 4.2, DEEP_KEYS_STAB_UNDER = 0.35, DEEP_KEYS_CLAP_CARVE = -20, DEEP_KEYS_CLAP_BODY = 5.5, DEEP_KEYS_CLAP_AIR = 2, DEEP_KEYS_ATTACK_LIFT = dbGain(3), DEEP_KEYS_HAT_LIFT = dbGain(2), DEEP_KEYS_FELT = 1.0, DEEP_KEYS_FELT_SOFT = 0.3;
 // Deep House intro tease: the riff's call over the intro's last 8 bars, low-passed and quiet, opening toward the entry.
 const DEEP_TEASE_BARS = 8, DEEP_TEASE_DB = [-5, -1], DEEP_TEASE_HZ = [2500, 8000];
@@ -2184,6 +2186,10 @@ export class Engine {
       const carve = this.filter('peaking', 3200, 0.6), body = this.filter('peaking', 900, 0.8), air = this.filter('highshelf', 5000);
       carve.gain.value = DEEP_KEYS_CLAP_CARVE; body.gain.value = DEEP_KEYS_CLAP_BODY; air.gain.value = DEEP_KEYS_CLAP_AIR;
       pre = hp.connect(carve).connect(body).connect(air);
+    } else if (sampled) {
+      const dip = this.filter('peaking', 3200, 0.6);
+      dip.gain.setValueAtTime(0, t + DEEP_CLAP_SNAP); dip.gain.setTargetAtTime(DEEP_CLAP_DIP, t + DEEP_CLAP_SNAP, 0.004);
+      pre = hp.connect(dip);
     }
     n.connect(bp).connect(hp); pre.connect(g).connect(out);
     this.retire(n, g);
