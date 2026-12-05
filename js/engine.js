@@ -6088,7 +6088,7 @@ export class Sequencer {
     this.chainEntries = cleanChainEntries(this.s.chain, this.s.chainEntries);
     const bar = Math.floor(abs / 16), offset = abs % 16;
     const pos = chain.length ? bar % chain.length : -1;
-    this.e.hitCount = this.barHits(abs, abs);
+    this.e.hitCount = this.barHits(abs);
     this.cur = pos >= 0 ? chain[pos] : this.s.current;
     this.chainPos = bar + (offset ? 1 : 0);
     this.origin = 0;
@@ -6116,7 +6116,7 @@ export class Sequencer {
   }
 
   // Each voice's hits in this bar before `step`, counted on a silent copy of the sequencer.
-  barHits(step, abs) {
+  barHits(step) {
     const from = step - (step % 16), e = this.e, o = { step: from, hitCount: { bar: Math.floor(from / 16), n: {}, v: {} } };
     if (step !== from) {
       const quiet = new Proxy(o, {
@@ -6133,14 +6133,14 @@ export class Sequencer {
       seq.startAt(from, 0);
       for (let s = from; s < step; s++) seq.tick(s, s * (e.stepDur || 0.125));
     }
-    return { bar: Math.floor(abs / 16), n: o.hitCount.n, v: o.hitCount.v };
+    return { bar: Math.floor(step / 16), n: o.hitCount.n, v: o.hitCount.v };
   }
 
   rewind(abs, t) {
     const step = abs - this.origin, bar = Math.floor(step / 16);
     while (this.jazzWindTempo?.length > 1 && this.jazzWindTempo.at(-1).step >= step) this.jazzWindTempo.pop();
     this.chainPos = bar;
-    this.e.hitCount = this.barHits(step, abs);
+    this.e.hitCount = this.barHits(step);
     if (step % 16 !== 0) this.advanceBar(bar * 16, t, step % 16);
   }
 
