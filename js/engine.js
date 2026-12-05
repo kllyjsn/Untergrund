@@ -235,7 +235,8 @@ function hatWobble(state, layer, slot, all) {
   const sd = HAT_WOBBLE_DB[layer];
   if (!sd || slot == null) return 0;
   const feel = Math.min(1, (state?.swing || 0) / 0.3 + (state?.master?.swing8 || 0));
-  const beat = slot % 4 === 0 ? 1 : slot % 2 === 0 ? 0 : -1, noise = (hash(all, 53) - 0.5) * Math.sqrt(12);
+  // The draw is a coin, up or down by one SD: the same spread as a uniform draw, with no loud outliers to eat the headroom.
+  const beat = slot % 4 === 0 ? 1 : slot % 2 === 0 ? 0 : -1, noise = hash(all, 53) < 0.5 ? -1 : 1;
   return sd * (0.25 * beat * (0.5 + 0.5 * feel) + 0.97 * noise);
 }
 const BACKBEAT_ATTACK_TRIM = [0, -0.25, 0.45, -0.05];
