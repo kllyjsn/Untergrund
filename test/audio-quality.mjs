@@ -1027,3 +1027,14 @@ if (riffOutsideDeepHouse) {
   assert.equal(riffOutsideDeepHouse.sha, '097ec11ed0f7a61b05b61de4cff24140e999c6a54820be25b2fab311c4f1a845', 'UKG with a deepkeys riff renders bit-identical to main');
   console.log('riff carve: UKG with a deepkeys riff renders bit-identical to main');
 }
+
+// Deep House plays its riff, Stop lands while a queued onset's cymbal dip is still pending, the set switches to UKG with a
+// deepkeys riff and Play starts 20 ms later: the whole UKG section (over 8 s) matches main dff67e5, so no carve or its
+// release survives Stop or the style switch.
+const stopThenSwitch = await withChrome((run) => run(`import('/test/stop-switch-page.js').then((m) => m.stopSwitch())`));
+if (stopThenSwitch) {
+  assert.ok(stopThenSwitch.queued > 0 && stopThenSwitch.ukgNotes > 0 && stopThenSwitch.seconds > 8);
+  assert.equal(stopThenSwitch.carved, false, 'riff carves stay in the graph after Stop and a switch to UKG');
+  assert.equal(stopThenSwitch.sha, '1b0153bdcae7414b4dd283fcaad891e980f2935614d0019b4055ce3420acde65', 'UKG after Stop on a Deep House riff differs from main');
+  console.log('riff carve: UKG straight after a stopped Deep House riff renders bit-identical to main');
+}
