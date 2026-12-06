@@ -1127,7 +1127,8 @@ const tick = await withChrome((run) => run(`import('/test/first-tick-page.js').t
   const HB = { a: 'hardtechno', aSeed: 11, aFrom: 32, switches: [[8, 'breaks', 1234]] }, HS = { ...HB, aFrom: 16, switches: [[4, 'breaks', 1234]] };
   const leave = {};
   for (const [k, o, pause] of [['break', HB, 0.1], ['section', HS, 0.1], ['edge', HB, 0.001]]) {
-    leave[k] = { ref: await m.firstTick(o), paused: await m.firstTick({ ...o, pause }), pausedNoHold: await m.firstTick({ ...o, pause, noHold: true }) };
+    const ref = k === 'edge' ? leave.break.ref : await m.firstTick(o);
+    leave[k] = { ref, paused: await m.firstTick({ ...o, pause }), pausedNoHold: await m.firstTick({ ...o, pause, noHold: true }) };
   }
   return { ...res, leave };
 })`));
