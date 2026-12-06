@@ -1104,6 +1104,29 @@ if (drops) {
   console.log(`hard techno break after a switch: opens from ${ht.native.reads[2.5].toFixed(0)} Hz, same without cancelAndHoldAtTime`);
 }
 
+// Generate Next into Hard Techno: the first tick's section gain, bell and channel levels ride the 4 ms downbeat fade
+// (no frame carries over a tenth of a change, nothing strays outside it), and a Pause before the downbeat keeps the
+// outgoing song's values, with or without cancelAndHoldAtTime.
+const tick = await withChrome((run) => run(`import('/test/first-tick-page.js').then(async (m) => {
+  const into = (a, aSeed, aFrom, more = {}) => ({ a, aSeed, aFrom, switches: [[2, 'hardtechno', 11]], ...more });
+  return {
+    breaks: await m.firstTick(into('breaks', 1234, 16)), deephouse: await m.firstTick(into('deephouse', 11, 72)),
+    paused: await m.firstTick(into('breaks', 1234, 16, { pause: 0.1 })), pausedNoHold: await m.firstTick(into('breaks', 1234, 16, { pause: 0.1, noHold: true })),
+    again: await m.firstTick({ a: 'breaks', aSeed: 1234, aFrom: 16, switches: [[2, 'hardtechno', 11], [4, 'breaks', 1234], [6, 'hardtechno', 11]] }) };
+})`));
+if (tick) {
+  for (const k of ['breaks', 'deephouse']) for (const [n, v] of Object.entries(tick[k])) {
+    assert(v.stepShare <= 0.1, `${k} -> hardtechno: ${n} takes ${v.stepShare} of its change in one frame ${JSON.stringify(v)}`);
+    assert(v.stray <= 1e-4, `${k} -> hardtechno: ${n} strays ${v.stray} outside its fade ${JSON.stringify(v)}`);
+  }
+  for (const k of ['paused', 'pausedNoHold']) for (const [n, v] of Object.entries(tick[k])) assert(v.moved <= 1e-6, `${k}: ${n} moves ${v.moved} after the downbeat ${JSON.stringify(v)}`);
+  // Expected fail until the stale Hard Techno level record is cleared: a second switch in on the same engine starts from
+  // the first visit's levels, not a fresh switch's. When this assertion trips, make it a normal one.
+  const stale = Object.entries(tick.again).filter(([n, v]) => Math.abs(v.after - tick.breaks[n].after) > 1e-3).map(([n]) => n);
+  assert(stale.length, 'a second switch into Hard Techno now lands like a fresh one: the stale level record is fixed, turn this into a normal assertion');
+  console.log(`hard techno first tick: fades on the downbeat, a Pause keeps the outgoing values; expected fail: a second switch in differs on ${stale.join(', ')}`);
+}
+
 const barSwitch = await withChrome((run) => run(`import('/test/stop-switch-page.js').then(async (m) => ({
   carve: await m.barSwitch(), bare: await m.barSwitch({ bare: true }),
   full: await m.barSwitch({ quiet: false }), kept: await m.barSwitch({ quiet: false, keep: true }) }))`));
