@@ -887,6 +887,7 @@ export function rrTake(bar, slot, sub, key, n, idx = null) {
 }
 
 export class Engine {
+  static HANDOFF_XFADE = 0.003;
   get playbackStyle() { return rootsFor(this.state, this.playingPattern)?.style ?? this.replay808Style ?? this.state.artist?.style; }
   // The style whose level trims apply: a Studio pattern carries its own genre, whatever song the project came from;
   // an untagged pattern with no song style takes the Studio's selected genre.
@@ -960,7 +961,7 @@ export class Engine {
     sideHP.connect(this.widthL).connect(this.widthOut, 0, 0); sideHP.connect(this.widthR).connect(this.widthOut, 0, 1);
     this.glue = this.comp(-14, 2.5, 8, 0.015, 0.16);
     this.satIn = this.gain(1 / SAT_HEADROOM);
-    this.sat = c.createWaveShaper(); this.sat.oversample = '4x';
+    this.sat = c.createWaveShaper(); this.sat.oversample = '4x'; this.satOut = this.gain(1);
     this.warm = this.filter('lowpass', 20000, 0.5);
     this.master = this.gain(0.85);
     this.limIn = this.gain(0.5);
@@ -1008,7 +1009,7 @@ export class Engine {
     this.preMaster = this.gain(1);
     this.mix.connect(this.bandDuck).connect(this.preMaster);
     this.preMaster.connect(this.djHP).connect(this.djLP).connect(this.arrLP).connect(this.toneLow).connect(this.toneMud).connect(this.tonePres).connect(this.toneAir).connect(this.widthIn);
-    this.widthOut.connect(this.glue).connect(this.satIn).connect(this.sat)
+    this.widthOut.connect(this.glue).connect(this.satIn).connect(this.sat).connect(this.satOut)
       .connect(this.warm).connect(this.master).connect(this.limIn).connect(this.limiter).connect(this.limTrim).connect(this.secPreGain).connect(this.clip).connect(this.secGain).connect(this.singTrim).connect(this.festivalGate);
     if (this.queuedNotes) {
       this.wakeGain = this.gain();
@@ -1179,13 +1180,13 @@ export class Engine {
     a.vca = this.gain(0);
     a.hp = this.filter('highpass', 28);
     a.pre = this.gain(0.55);
-    a.shaper = c.createWaveShaper(); a.shaper.oversample = '4x';
+    a.shaper = c.createWaveShaper(); a.shaper.oversample = '4x'; a.shaperOut = this.gain(1);
     a.tame = this.filter('lowpass', 9500, 0.5);
     a.post = this.gain(1);
     a.env = c.createConstantSource(); a.env.offset.value = 0;
     a.o1.connect(a.g1).connect(a.f1);
     a.o2.connect(a.g2).connect(a.f1);
-    a.f1.connect(a.f2).connect(a.vca).connect(a.hp).connect(a.pre).connect(a.shaper).connect(a.tame).connect(a.post).connect(this.ch.acid.input);
+    a.f1.connect(a.f2).connect(a.vca).connect(a.hp).connect(a.pre).connect(a.shaper).connect(a.shaperOut).connect(a.tame).connect(a.post).connect(this.ch.acid.input);
     a.env.connect(a.f1.detune);
     a.env.connect(a.f2.detune);
     this.startContinuous(a.o1); this.startContinuous(a.o2); this.startContinuous(a.env);
@@ -1245,13 +1246,34 @@ export class Engine {
     } finally { this.state = state; this.jamAt = previous; this.schedulingJam = false; }
   }
 
+  // During a song handoff a new curve takes over on the incoming downbeat: the old and new shapers run side by side and a
+  // short crossfade swaps them, so the outgoing song keeps its own saturation up to the downbeat and its tails don't click.
+  shaperAt(owner, key, outKey, from, to, curve) {
+    const c = this.ctx, at = this.at, old = owner[key], out = owner[outKey], next = c.createWaveShaper(), x = Engine.HANDOFF_XFADE;
+    this.retireShapers();
+    next.oversample = old.oversample; next.curve = curve;
+    const inGain = this.gain(0);
+    from.connect(next).connect(inGain).connect(to);
+    out.gain.setValueAtTime(1, at); inGain.gain.setValueAtTime(0, at);
+    if (x > 0) { out.gain.linearRampToValueAtTime(0, at + x); inGain.gain.linearRampToValueAtTime(1, at + x); }
+    else { out.gain.setValueAtTime(0, at); inGain.gain.setValueAtTime(1, at); }
+    owner[key] = next; owner[outKey] = inGain;
+    (this.handoffShapers ||= []).push({ from, old, out, done: at + x + 0.05 });
+  }
+
+  retireShapers() {
+    const now = this.ctx.currentTime;
+    this.handoffShapers = (this.handoffShapers || []).filter((s) => {
+      if (s.done > now) return true;
+      s.from.disconnect(s.old); s.old.disconnect(); s.out.disconnect();
+      return false;
+    });
+  }
+
   scheduleJamDrive(v) {
     const a = this.acidNodes, c = this.ctx, now = c.currentTime, at = this.jamAt;
     if (!this.jamDrives) {
-      const gain = c.createGain();
-      a.pre.disconnect(a.shaper); a.shaper.disconnect(a.tame);
-      a.pre.connect(a.shaper).connect(gain).connect(a.tame);
-      this.jamDrives = [{ at: -Infinity, shaper: a.shaper, gain }];
+      this.jamDrives = [{ at: -Infinity, shaper: a.shaper, gain: a.shaperOut }];
     }
     for (const p of this.jamDrives.filter(p => p.at >= at)) {
       a.pre.disconnect(p.shaper); p.shaper.disconnect(); p.gain.disconnect();
@@ -1276,7 +1298,7 @@ export class Engine {
       p.gain.gain.setValueAtTime(1, p.at);
       previous = p;
     }
-    a.shaper = shaper;
+    a.shaper = shaper; a.shaperOut = gain;
   }
 
   cancelJamParams() {
@@ -1287,7 +1309,7 @@ export class Engine {
       for (const p of this.jamDrives) {
         a.pre.disconnect(p.shaper); p.shaper.disconnect(); p.gain.disconnect();
       }
-      a.pre.connect(a.shaper).connect(a.tame);
+      a.pre.connect(a.shaper).connect(a.shaperOut = this.gain(1)).connect(a.tame);
       this.jamDrives = null;
     }
     this.jamParams.clear();
@@ -1346,8 +1368,9 @@ export class Engine {
   applyOutputTrim(immediate = false, time) {
     const voice = Math.round(this.state.params.stab.voice), festival = this.playbackStyle === 'trap' && (voice === 0 || voice === 2);
     if (!festival && this.festivalGate) {
-      this.festivalGate.gain.cancelScheduledValues(this.ctx.currentTime);
-      this.festivalGate.gain.setValueAtTime(1, this.ctx.currentTime);
+      const at = Math.max(this.ctx.currentTime, this.at || 0);
+      this.festivalGate.gain.cancelScheduledValues(at);
+      this.festivalGate.gain.setValueAtTime(1, at);
     }
     const mix = JAZZ_MIX[jazzStyle(this.state, this.playingPattern)];
     const trim = this.minimal ? 0.32 : this.playbackStyle === 'trap' ? TRAP_OUTPUT_DB[voice] ?? 0 : jazzStyle(this.state, this.playingPattern) === 'bossa' ? voice === 7 ? mix.pianoOutput : voice === 8 ? mix.guitarOutput : mix.output : mix?.output ?? STYLE_OUTPUT_DB[this.playbackStyle] ?? 0;
@@ -1368,9 +1391,19 @@ export class Engine {
 
   // The genre's mastering EQ and stereo width; the width lifts only the side above 300 Hz, so the mono fold-down is unchanged.
   applyTone() {
-    this.tonePres.type = this.hardTechno ? 'peaking' : 'highshelf';
-    this.tonePres.frequency.value = this.hardTechno ? 3200 : 2400;
-    this.tonePres.Q.value = this.hardTechno ? 0.8 : 0.7;
+    const type = this.hardTechno ? 'peaking' : 'highshelf', c = this.ctx, at = this.at > c.currentTime ? this.at : 0;
+    // A rollback (Pause before the downbeat) or a newer handoff re-applies the tone, so a swap still waiting is dropped.
+    clearTimeout(this.toneTypeTimer); this.toneTypeTimer = null;
+    if (this.tonePres.type !== type) {
+      // A filter type can't be scheduled: live, it swaps when the downbeat sounds, as the strip IR does.
+      if (at && !(typeof OfflineAudioContext !== 'undefined' && c instanceof OfflineAudioContext)) {
+        this.toneTypeTimer = setTimeout(() => { this.toneTypeTimer = null; this.tonePres.type = type; }, (at - c.currentTime) * 1000);
+      } else this.tonePres.type = type;
+    }
+    for (const [prm, v] of [[this.tonePres.frequency, this.hardTechno ? 3200 : 2400], [this.tonePres.Q, this.hardTechno ? 0.8 : 0.7]]) {
+      if (this.cancelScheduledParams) prm.cancelScheduledValues(c.currentTime);
+      if (at) prm.setValueAtTime(v, at); else prm.value = v;
+    }
     const [low, mud, pres, air, width] = MASTER_TONE[this.state.artist?.style] || [0, 0, 0, 0, 0];
     this.setTo(this.toneLow.gain, low, true); this.setTo(this.toneMud.gain, mud, true);
     if (this.hardLevels) this.tonePres.gain.cancelScheduledValues(this.at || this.ctx.currentTime);
@@ -1483,6 +1516,7 @@ export class Engine {
           for (const p of this.jamDrives) p.shaper.curve = driveCurve(v * .75);
           a.post.gain.cancelScheduledValues(this.ctx.currentTime);
         }
+        else if (this.at > this.ctx.currentTime && !this.jamDrives) this.shaperAt(a, 'shaper', 'shaperOut', a.pre, a.tame, driveCurve(v * 0.75));
         else a.shaper.curve = driveCurve(v * 0.75);
         this.setTo(a.post.gain, 1.05 / (1 + v * 1.1), immediate);
       }
@@ -1503,7 +1537,8 @@ export class Engine {
       this.setTo(this.djHP.Q, q, immediate); this.setTo(this.djLP.Q, q, immediate);
     } else if (id === 'drive') {
       // A smooth style with no drive gets a straight line through the saturator's headroom: even its gentlest curve intermodulates held chords.
-      this.sat.curve = !v && SMOOTH.has(this.playbackStyle) ? new Float32Array([-SAT_HEADROOM, SAT_HEADROOM]) : satCurve(v);
+      const curve = !v && SMOOTH.has(this.playbackStyle) ? new Float32Array([-SAT_HEADROOM, SAT_HEADROOM]) : satCurve(v);
+      if (this.at > this.ctx.currentTime) this.shaperAt(this, 'sat', 'satOut', this.satIn, this.warm, curve); else this.sat.curve = curve;
     } else if (id === 'volume') this.setTo(this.master.gain, v, immediate);
     else if (id === 'room') this.setTo(this.roomOut.gain, (v || 0) * 0.9, immediate);
     else if (id === 'warmth') this.setTo(this.warm.frequency, 20000 * Math.pow(0.22, v || 0), immediate);
@@ -1526,7 +1561,8 @@ export class Engine {
     const steps = DELAY_TIMES[Math.round(this.state.master.dlyTime)].steps;
     const t = Math.min(3.9, steps * this.stepDur);
     if (this.dubEcho) this.setTo(this.dubEcho.delay.delayTime, t, immediate);
-    if (immediate) { this.dL.delayTime.value = t; this.dR.delayTime.value = t; }
+    if (immediate && this.at > this.ctx.currentTime) for (const p of [this.dL.delayTime, this.dR.delayTime]) { p.cancelScheduledValues(this.at); p.setValueAtTime(t, this.at); }
+    else if (immediate) { this.dL.delayTime.value = t; this.dR.delayTime.value = t; }
     else {
       const now = Math.max(this.ctx.currentTime, this.at || 0);
       this.dL.delayTime.setTargetAtTime(t, now, 0.08);

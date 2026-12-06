@@ -1042,6 +1042,18 @@ if (stopThenSwitch) {
 // Generate Next lands UKG with a deepkeys riff on a downbeat after a Deep House riff, through Sequencer.advanceBar with the
 // scheduler 0.1 s ahead: the cymbal carves leave the graph at the switch, the UKG section (over 8 s) matches a render where
 // Deep House never inserted one, and the release leaves Deep House's audio before the downbeat untouched.
+// Generate Next: the outgoing song plays to its last sample unchanged while the incoming song's settings wait for the downbeat.
+const handoffs = await withChrome((run) => run(`import('/test/handoff-lookahead-page.js').then(async (m) => ({
+  'Deep House -> UKG': await m.handoff({ a: 'deephouse', aSeed: 11, aFrom: 80, b: 'ukg', bSeed: 9359 }),
+  'UKG -> Deep House': await m.handoff({ a: 'ukg', aSeed: 9359, aFrom: 40, b: 'deephouse', bSeed: 11 }),
+  'Breaks -> UKG': await m.handoff({ a: 'breaks', aSeed: 1234, aFrom: 40, b: 'ukg', bSeed: 9359 }) }))`));
+if (handoffs) {
+  for (const [pair, r] of Object.entries(handoffs)) {
+    console.log(`Generate Next ${pair}: worst 10 ms block before the downbeat ${r.worst} dBr against continuous playback`);
+    assert(r.worst <= -60, `Generate Next ${pair} changes the outgoing song before the downbeat: ${r.blocks.join(' ')}`);
+  }
+}
+
 const barSwitch = await withChrome((run) => run(`import('/test/stop-switch-page.js').then(async (m) => ({
   carve: await m.barSwitch(), bare: await m.barSwitch({ bare: true }),
   full: await m.barSwitch({ quiet: false }), kept: await m.barSwitch({ quiet: false, keep: true }) }))`));
@@ -1050,7 +1062,8 @@ if (barSwitch) {
   assert.ok(carve.carvedAtSwitch && carve.ukgNotes > 0 && carve.seconds > 8, 'Deep House inserts its carves and UKG plays its riff');
   assert.equal(carve.carved, false, 'riff carves stay in the graph after a bar-boundary switch to UKG');
   assert.equal(carve.after, bare.after, 'UKG after a bar-boundary switch differs from a Deep House set that never carved');
-  assert.equal(carve.after, 'edc760a8fe9a8e4873e3f44572a079a1ccc8a966023603301705490f6a4c0252', 'UKG after a bar-boundary switch differs from main');
+  // Pinned after the handoff moved Deep House's echo re-time from the queued switch to the downbeat.
+  assert.equal(carve.after, '0c98f78af93b0a78bcdbcf9674cb488ed573f7fc2d06c6098b25b016557e26b9', 'UKG after a bar-boundary switch differs from its pinned render');
   assert.equal(full.before, kept.before, 'the carve release changes Deep House before the downbeat');
   console.log('riff carve: a bar-boundary switch to UKG removes the carves and leaves both sides of the downbeat intact');
 }
