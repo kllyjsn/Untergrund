@@ -1,4 +1,4 @@
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -224,25 +224,20 @@ export function blockNull(first, again, sampleRate = 48000, channels = 2, second
 }
 export const REPRODUCE_DB = -60;
 // One pack renders at a time: a second run waits for no one, it stops. The lock file appears with its PID already in it (a hard
-// link of a written file), and a dead holder's lock is claimed by renaming it away, which only one run can do.
+// link of a written file), so creating it is the only step that can race, and only one run wins it. A lock left by a dead run
+// fails closed: no run takes it over, and the error names the file to remove once no pack is running.
 const pidIn = (file) => { try { return Number(readFileSync(file, 'utf8')); } catch { return 0; } };
 const alive = (pid) => { try { process.kill(pid, 0); return pid > 0; } catch { return false; } };
 export function acquirePackLock(file = join(tmpdir(), 'untergrund-blind-pack.lock')) {
-  const mine = `${file}.${process.pid}`, busy = (pid) => new Error(`Another blind pack is rendering (pid ${pid}); packs must not share the machine`);
+  const mine = `${file}.${process.pid}`;
   writeFileSync(mine, String(process.pid), { flag: 'wx', mode: 0o600 });
-  try {
-    for (let attempt = 0; attempt < 3; attempt++) {
-      try { linkSync(mine, file); return () => { if (pidIn(file) === process.pid) rmSync(file, { force: true }); }; } catch (e) { if (e.code !== 'EEXIST') throw e; }
-      const pid = pidIn(file);
-      if (alive(pid)) throw busy(pid);
-      const stale = `${file}.stale.${process.pid}`;
-      try { renameSync(file, stale); } catch (e) { if (e.code === 'ENOENT') continue; throw e; }
-      const taken = pidIn(stale);
-      if (taken !== pid && alive(taken)) { try { linkSync(stale, file); } catch {} rmSync(stale, { force: true }); throw busy(taken); }
-      rmSync(stale, { force: true });
-    }
+  try { linkSync(mine, file); } catch (e) {
+    if (e.code !== 'EEXIST') throw e;
+    const pid = pidIn(file);
+    if (alive(pid)) throw new Error(`Another blind pack is rendering (pid ${pid}); packs must not share the machine`);
+    throw new Error(`Stale blind pack lock from pid ${pid || 'unknown'}: remove ${file} once no pack is running`);
   } finally { rmSync(mine, { force: true }); }
-  throw new Error('Cannot take the blind pack lock');
+  return () => { if (pidIn(file) === process.pid) rmSync(file, { force: true }); };
 }
 function decodePcm(file) {
   const bytes = execFileSync('ffmpeg', ['-v', 'error', '-i', file, '-ar', '48000', '-ac', '2', '-f', 'f32le', 'pipe:1'], { maxBuffer: PCM_BUFFER });
