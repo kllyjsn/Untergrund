@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { baseStyle, isStyle, fixedBar, forcesRiff, blockNull, acquirePackLock, halfScript, REPRODUCE_DB, baseSelection, detectStyles, hash, random, shuffle, main, seedOverrides, parseMergedPR, excerptWithFrom, checkBarWindow, selectStyles, edgeFadeFilter, baselineOverrides, planPairs, pcmDifference, assertNullMatches, selectExcerptWindow, ratingSheet } from '../scripts/blind-pack.mjs';
@@ -150,7 +150,17 @@ assert.throws(() => acquirePackLock(lockFile), /Another blind pack/);
 release();
 acquirePackLock(lockFile)();
 execFileSync('sh', ['-c', `echo 999999999 > ${lockFile}`]);
-acquirePackLock(lockFile)();
+assert.throws(() => acquirePackLock(lockFile), /Stale blind pack lock from pid 999999999/);
+assert.throws(() => acquirePackLock(lockFile), /Stale/, 'a stale lock stays failed closed');
+rmSync(lockFile);
+// Three runs at once: exactly one takes a free lock, and none takes a stale one.
+const race = (file) => {
+  const child = `import('${new URL('../scripts/blind-pack.mjs', import.meta.url).href}').then(async (m) => { let r; try { const release = m.acquirePackLock(${JSON.stringify(file)}); await new Promise((d) => setTimeout(d, 1500)); release(); r = 'got'; } catch (e) { r = /Stale/.test(e.message) ? 'stale' : 'busy'; } console.log(r); })`;
+  return Promise.all([0, 1, 2].map(() => new Promise((done) => { let out = ''; const c = spawn(process.execPath, ['--input-type=module', '-e', child]); c.stdout.on('data', (d) => { out += d; }); c.on('close', () => done(out.trim())); })));
+};
+assert.deepEqual((await race(lockFile)).sort(), ['busy', 'busy', 'got']);
+writeFileSync(lockFile, '999999999');
+assert.deepEqual(await race(lockFile), ['stale', 'stale', 'stale']);
 await assert.rejects(main(['--seed', 'NaN']), /Seed must/);
 await assert.rejects(main(['--bars', '0']), /Invalid bars/);
 await assert.rejects(main(['--unknown', 'x']), /Invalid option/);
