@@ -62,8 +62,9 @@ export const forceRiff = (s) => { for (const p of s.patterns) for (const h of [p
 // sees the new style. `bare` keeps Deep House from ever inserting a riff carve, for the reference render; `keep` skips the
 // carve release and `stay` never switches, to check what the release leaves before the downbeat. `noHold` drops
 // cancelAndHoldAtTime (Firefox); `pause` / `stop` press Pause (the rollback, then panic) or Stop that many seconds before the
-// downbeat. Every automation call on a carve filter's gain after the switch is logged, with the audio time it was made at.
-export async function barSwitch({ dhSeed = 11, dhFrom = 80, dhBars = 2, ukgSeed = 9359, ukgSeconds = 8.5, lead = 0.1, quiet = true, bare = false, stay = false, keep = false, noHold = false, pause = null, stop = null } = {}) {
+// downbeat. `stale` (with `stay`) releases the carves for that bar of the Deep House set, which carries on, as a chain bar back from another
+// style does when advanceBar still reads the previous bar's style. Every automation call on a carve filter's gain after the switch is logged, with the audio time it was made at.
+export async function barSwitch({ dhSeed = 11, dhFrom = 80, dhBars = 2, ukgSeed = 9359, ukgSeconds = 8.5, lead = 0.1, quiet = true, bare = false, stay = false, keep = false, noHold = false, pause = null, stop = null, stale = false } = {}) {
   const dh = song('deephouse', dhSeed), uk = forceRiff(song('ukg', ukgSeed));
   if (quiet) {
     for (const p of dh.patterns) for (const id of QUIET) if (p.steps?.[id]) p.steps[id] = p.steps[id].map(() => 0);
@@ -92,6 +93,10 @@ export async function barSwitch({ dhSeed = 11, dhFrom = 80, dhBars = 2, ukgSeed 
     const hook = e.hook;
     e.hook = function (...a) { if (ukg) ukgNotes++; else dhNotes++; return hook.apply(this, a); };
     const seq = new Sequencer(e, dh); place(seq, dh, dhFrom);
+    if (stale !== false) {
+      const advance = seq.advanceBar;
+      seq.advanceBar = function (a, at, ...r) { advance.call(this, a, at, ...r); if (a === (dhFrom + stale) * 16) e.releaseRiffCarves(true, at); };
+    }
     let abs = dhFrom * 16, t = START;
     const end = (dhFrom * 16 + steps) + Math.ceil(ukgSeconds / sdU), q = 128 / fs;
     const land = () => {

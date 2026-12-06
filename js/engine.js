@@ -4731,6 +4731,8 @@ export class Engine {
         // by about 45 ms, so it speaks over the hit; notes with nothing in their attack stay as played.
         const carve = (g, db) => { g.setTargetAtTime(db, t - 0.006, 0.002); g.setTargetAtTime(0, t + 0.03, 0.01); };
         const deep = this.playbackStyle === 'deephouse';
+        // Deep House riffing again (a chain bar back from another style) keeps its carves rather than the pending release.
+        if (deep && this.carveSwap) this.unswapCarves();
         if (deep) for (const id of HOOK_CARVED) { const f = this.riffCarveFor(id); if (f) carve(f.gain, HOOK_CARVE_DB); }
         const lift = this.gain(1), hits = this.maskOnsets?.filter(([at, , rings, id, heard]) => (deep ? heard : CLAP_HAT.has(id))
           && at >= t - (deep && rings ? 0.12 : 0.005) && at <= t + 0.03) || [];

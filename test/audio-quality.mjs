@@ -1182,7 +1182,8 @@ const carveLeads = await withChrome((run) => run(`import('/test/stop-switch-page
     r[lead + (noHold ? ' s, no hold' : ' s')] = { full: await m.barSwitch({ ...o, lead, noHold }), kept: await m.barSwitch({ ...o, lead, noHold, keep: true }) };
   }
   return { r, pause: await m.barSwitch({ ...o, lead: 0.42, pause: 0.1 }), pauseNoHold: await m.barSwitch({ ...o, lead: 0.42, pause: 0.1, noHold: true }),
-    stop: await m.barSwitch({ ...o, lead: 0.42, stop: 0.1 }) };
+    stop: await m.barSwitch({ ...o, lead: 0.42, stop: 0.1 }),
+    stay: await m.barSwitch({ ...o, lead: 0.42, stay: true }), stale: await m.barSwitch({ ...o, lead: 0.42, stay: true, stale: 1 }) };
 })`));
 if (carveLeads) {
   for (const [k, { full, kept }] of Object.entries(carveLeads.r)) {
@@ -1198,6 +1199,8 @@ if (carveLeads) {
   }
   const s = carveLeads.stop;
   assert.ok(s.zeroed && s.carved && !s.swapLeft, 'Stop before the downbeat does not flatten the carves at once');
+  const { stay, stale } = carveLeads;
+  assert.ok(stale.carved && !stale.swapLeft && stale.before === stay.before && stale.after === stay.after, 'Deep House riffing on after a pending carve release loses its dips');
   console.log('riff carve: at every lead the outgoing bar keeps its dips, the carves go flat on the downbeat, a Pause keeps them, Stop flattens them at once');
 }
 
