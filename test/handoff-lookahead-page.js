@@ -119,8 +119,8 @@ export async function hardBreakOpen(fallback) {
 }
 
 // Continuous playback at the 0.12, 0.42 and 1.5 s scheduler leads (`noHold` drops cancelAndHoldAtTime): the worst 10 ms block
-// of each against 0.12 s over the last `w` seconds before the window's last bar line.
-export async function leadMatch({ noHold = false, w = 6, ...o }) {
+// of each against 0.12 s over the whole window, skipping blocks quieter than -100 dBFS (the silence before the first note).
+export async function leadMatch({ noHold = false, ...o }) {
   const P = AudioParam.prototype, hold = P.cancelAndHoldAtTime, fs = 48000, n = Math.round(0.01 * fs), bufs = {};
   if (noHold) P.cancelAndHoldAtTime = undefined;
   try { for (const lead of [0.12, 0.42, 1.5]) bufs[lead] = await render({ ...o, b: o.a, bSeed: o.aSeed, lead, stay: true }); }
@@ -128,10 +128,10 @@ export async function leadMatch({ noHold = false, w = 6, ...o }) {
   const { buf: ref, cut } = bufs[0.12], out = {};
   for (const lead of [0.42, 1.5]) {
     const { buf } = bufs[lead]; let worst = -Infinity;
-    for (let i = cut - Math.round(w * 100) * n; i < cut; i += n) {
+    for (let i = 0; i + n <= cut; i += n) {
       let e = 0, d = 0;
       for (let c = 0; c < 2; c++) { const s = ref.getChannelData(c), y = buf.getChannelData(c); for (let j = i; j < i + n; j++) { e += s[j] * s[j]; d += (s[j] - y[j]) ** 2; } }
-      if (d) worst = Math.max(worst, 10 * Math.log10(d / Math.max(e, 1e-12)));
+      if (d && e > 2 * n * 1e-10) worst = Math.max(worst, 10 * Math.log10(d / e));
     }
     out[lead] = worst === -Infinity ? null : +worst.toFixed(1);
   }
