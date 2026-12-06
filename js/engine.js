@@ -1392,12 +1392,18 @@ export class Engine {
   // The genre's mastering EQ and stereo width; the width lifts only the side above 300 Hz, so the mono fold-down is unchanged.
   applyTone() {
     const type = this.hardTechno ? 'peaking' : 'highshelf', c = this.ctx, at = this.at > c.currentTime ? this.at : 0;
+    // A rollback (Pause before the downbeat) or a newer handoff re-applies the tone, so a swap still waiting is dropped.
+    clearTimeout(this.toneTypeTimer); this.toneTypeTimer = null;
     if (this.tonePres.type !== type) {
       // A filter type can't be scheduled: live, it swaps when the downbeat sounds, as the strip IR does.
-      if (at && !(typeof OfflineAudioContext !== 'undefined' && c instanceof OfflineAudioContext)) setTimeout(() => { this.tonePres.type = type; }, (at - c.currentTime) * 1000);
-      else this.tonePres.type = type;
+      if (at && !(typeof OfflineAudioContext !== 'undefined' && c instanceof OfflineAudioContext)) {
+        this.toneTypeTimer = setTimeout(() => { this.toneTypeTimer = null; this.tonePres.type = type; }, (at - c.currentTime) * 1000);
+      } else this.tonePres.type = type;
     }
-    for (const [prm, v] of [[this.tonePres.frequency, this.hardTechno ? 3200 : 2400], [this.tonePres.Q, this.hardTechno ? 0.8 : 0.7]]) if (at) prm.setValueAtTime(v, at); else prm.value = v;
+    for (const [prm, v] of [[this.tonePres.frequency, this.hardTechno ? 3200 : 2400], [this.tonePres.Q, this.hardTechno ? 0.8 : 0.7]]) {
+      if (this.cancelScheduledParams) prm.cancelScheduledValues(c.currentTime);
+      if (at) prm.setValueAtTime(v, at); else prm.value = v;
+    }
     const [low, mud, pres, air, width] = MASTER_TONE[this.state.artist?.style] || [0, 0, 0, 0, 0];
     this.setTo(this.toneLow.gain, low, true); this.setTo(this.toneMud.gain, mud, true);
     if (this.hardLevels) this.tonePres.gain.cancelScheduledValues(this.at || this.ctx.currentTime);
