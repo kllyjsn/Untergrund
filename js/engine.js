@@ -1206,6 +1206,7 @@ export class Engine {
 
   // ---------- params ----------
   setTo(param, v, immediate) {
+    if (this.heldParams?.has(param)) return;
     if (this.cancelScheduledParams) param.cancelScheduledValues(this.ctx.currentTime);
     // this.at: a song handoff schedules the whole mix change onto its downbeat
     if (this.jamAt != null) {
@@ -1346,10 +1347,17 @@ export class Engine {
           if (gain.cancelAndHoldAtTime) gain.cancelAndHoldAtTime(this.handoffBeat - 1 / this.ctx.sampleRate);
           else { const v = gain.value; gain.cancelScheduledValues(this.handoffBeat); gain.setValueAtTime(v, this.handoffBeat); }
         }
+        const beat = this.handoffBeat;
         this.handoffBeat = null;
         const h = this.hardSaved;
         if (h) ({ levels: this.hardLevels, fade: this.hardFade, at: this.hardFadeAt, owned: this.hardOwned } = h);
         this.hardSaved = null;
+        // Hard Techno's section owns the track levels and the bell: they play out its fade like the section gains,
+        // instead of jumping to the raw state levels.
+        if (this.hardOwned) {
+          this.heldParams = new Set([this.tonePeak.gain, ...TRACK_IDS.map(id => this.ch[id].level.gain)]);
+          for (const p of this.heldParams) this.holdAt(p, beat - 1 / this.ctx.sampleRate, this.hardFade, this.hardFadeAt);
+        }
       }
       const stage = sectionStage(this.playbackStyle);
       if (this.secStage !== stage) {
@@ -1374,7 +1382,7 @@ export class Engine {
       this.applyTone();
       this.applyPaletteWidth();
       this.applyStrips();
-    } finally { this.cancelScheduledParams = previous; }
+    } finally { this.cancelScheduledParams = previous; this.heldParams = null; }
   }
 
   applyPaletteWidth() {
@@ -1426,7 +1434,7 @@ export class Engine {
   applyTone() {
     const [low, mud, pres, air, width] = MASTER_TONE[this.state.artist?.style] || [0, 0, 0, 0, 0];
     this.setTo(this.toneLow.gain, low, true); this.setTo(this.toneMud.gain, mud, true);
-    if (this.hardOwned) this.tonePeak.gain.cancelScheduledValues(this.at || this.ctx.currentTime);
+    if (this.hardOwned && !this.heldParams) this.tonePeak.gain.cancelScheduledValues(this.at || this.ctx.currentTime);
     this.setTo(this.tonePres.gain, pres, true); this.setTo(this.toneAir.gain, air, true);
     this.setTo((this.hardTechno ? this.toneShelf : this.tonePeak).gain, 0, true);
     this.setTo(this.widthL.gain, width, true); this.setTo(this.widthR.gain, -width, true);

@@ -1112,7 +1112,7 @@ const tick = await withChrome((run) => run(`import('/test/first-tick-page.js').t
   const B = { a: 'breaks', aSeed: 1234, aFrom: 16 }, HT = [2, 'hardtechno', 11];
   const into = (a, aSeed, aFrom, more = {}) => ({ a, aSeed, aFrom, switches: [HT], ...more });
   const out = (more = {}) => ({ ...B, switches: [HT, [4, 'breaks', 1234]], ...more });
-  return {
+  const res = {
     breaks: await m.firstTick(into('breaks', 1234, 16)), deephouse: await m.firstTick(into('deephouse', 11, 72)),
     staleTrim: await m.firstTick(into('breaks', 1234, 16, { staleTrim: 'country' })),
     paused: await m.firstTick(into('breaks', 1234, 16, { pause: 0.1 })), pausedNoHold: await m.firstTick(into('breaks', 1234, 16, { pause: 0.1, noHold: true })),
@@ -1123,6 +1123,14 @@ const tick = await withChrome((run) => run(`import('/test/first-tick-page.js').t
     outNoHold: await m.firstTick(out({ noHold: true })), againNoHold: await m.firstTick({ ...B, switches: [HT, [4, 'breaks', 1234], [6, 'hardtechno', 11]], noHold: true }),
     rampIn: await m.firstTick(into('breaks', 1234, 16, { ramp: 0.5 })), rampInNoHold: await m.firstTick(into('breaks', 1234, 16, { ramp: 0.5, noHold: true })),
     rampOut: await m.firstTick(out({ ramp: 1.5 })) };
+  // Pause while leaving Hard Techno: in a break (bar 40), in a profiled section (bar 20), and a frame before the downbeat.
+  const HB = { a: 'hardtechno', aSeed: 11, aFrom: 32, switches: [[8, 'breaks', 1234]] }, HS = { ...HB, aFrom: 16, switches: [[4, 'breaks', 1234]] };
+  const leave = {};
+  for (const [k, o, pause] of [['break', HB, 0.1], ['section', HS, 0.1], ['edge', HB, 0.001]]) {
+    const ref = k === 'edge' ? leave.break.ref : await m.firstTick(o);
+    leave[k] = { ref, paused: await m.firstTick({ ...o, pause }), pausedNoHold: await m.firstTick({ ...o, pause, noHold: true }) };
+  }
+  return { ...res, leave };
 })`));
 if (tick) {
   for (const k of ['breaks', 'deephouse', 'staleTrim', 'again', 'out', 'stopAgain', 'outNoHold', 'againNoHold', 'rampIn', 'rampInNoHold']) for (const [n, v] of Object.entries(tick[k])) {
@@ -1143,6 +1151,11 @@ if (tick) {
   // An outgoing fade running into the downbeat plays out: the switch's writes on the downbeat do not cut it short.
   for (const k of ['rampIn', 'rampInNoHold', 'rampOut']) for (const n of ['secGain', 'kick']) assert(tick[k][n].preStep <= 1e-4, `${k}: the outgoing ${n} jumps ${tick[k][n].preStep} before the downbeat`);
   for (const k of ['rampIn', 'rampInNoHold']) for (const [n, v] of [['secGain', 0.5], ['kick', 0.275]]) assert(Math.abs(tick[k][n].before - v) <= 2e-3, `${k}: the outgoing ${n} fade reaches ${tick[k][n].before} on the downbeat, not ${v}`);
+  // The outgoing Hard Techno values play their own fade through a Pause and end where the run without one does.
+  for (const [k, r] of Object.entries(tick.leave)) for (const run of ['paused', 'pausedNoHold']) for (const [n, v] of Object.entries(r[run])) {
+    assert(v.preStep <= r.ref[n].preStep * 1.01 + 1e-6, `pause leaving Hard Techno (${k}, ${run}): ${n} jumps ${v.preStep} before the downbeat`);
+    assert(Math.abs(v.before - r.ref[n].before) <= 1e-4, `pause leaving Hard Techno (${k}, ${run}): ${n} ends at ${v.before}, not ${r.ref[n].before}`);
+  }
   for (const k of ['out', 'stopPlay', 'outNoHold']) assert(Math.abs(tick[k].secGain.after - 1) <= 1e-3, `${k}: Breaks after Hard Techno plays at section gain ${tick[k].secGain.after}`);
   console.log('hard techno first tick: fades on the downbeat, a Pause keeps the outgoing values, a second visit lands like a fresh one, leaving gives the section gain back');
 }
