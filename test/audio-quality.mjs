@@ -1104,6 +1104,27 @@ if (drops) {
   console.log(`hard techno break after a switch: opens from ${ht.native.reads[2.5].toFixed(0)} Hz, same without cancelAndHoldAtTime`);
 }
 
+// Sources the engine builds on first use start at the note that built them, so continuous playback does not depend on the
+// scheduler lead: Trance's and Acid's bass banks at the 0.42 and 1.5 s leads match 0.12 s, with or without cancelAndHoldAtTime.
+const lazy = await withChrome((run) => run(`import('/test/handoff-lookahead-page.js').then(async (m) => {
+  const w = { trance: { a: 'trance', aSeed: 11, aFrom: 8, bars: 8 }, acid: { a: 'acid', aSeed: 11, aFrom: 16, bars: 8 } }, leads = {};
+  for (const [k, o] of Object.entries(w)) for (const noHold of [false, true]) leads[k + (noHold ? ', no hold' : '')] = await m.leadMatch({ ...o, noHold });
+  return { leads, starts: await m.lazyStarts() };
+})`));
+if (lazy) {
+  // Over the whole 8 bars Acid's worst block is -48.8 dBr at 0.42 s (3.17 s in, the same block at both leads, -53.1 at 1.5 s):
+  // the per-note filter chain built a lead before its input, which this fix does not touch. The next PR takes both to -90.
+  const bar = { trance: -55, acid: -48 };
+  for (const [k, r] of Object.entries(lazy.leads)) for (const [lead, worst] of Object.entries(r)) {
+    assert(worst === null || worst <= bar[k.split(',')[0]], `${k}: continuous playback at a ${lead} s lead differs from 0.12 s by ${worst} dBr`);
+  }
+  const { t, got } = lazy.starts;
+  for (const k of ['harmonicBass', 'wideHarmonicBass', 'pulseBass', 'subLayer', 'tremolo', 'chorus', 'technoHook']) {
+    assert.ok(got[k]?.length && got[k].every((w) => w === t), `${k}: a source built on first use starts at ${got[k]}, not at its note (${t} s)`);
+  }
+  console.log(`lazy sources: start at their note; Trance/Acid at 0.42/1.5 s vs 0.12 s ${Object.values(lazy.leads).map((r) => `${r[0.42]}/${r[1.5]}`).join(', ')} dBr`);
+}
+
 // Generate Next into Hard Techno: the first tick's section gain, bell and channel levels ride the 4 ms downbeat fade
 // (no frame carries over a tenth of a change, nothing strays outside it, and the fade settles without a late snap), and a
 // Pause before the downbeat keeps the outgoing song's values, with or without cancelAndHoldAtTime. Leaving Hard Techno,
