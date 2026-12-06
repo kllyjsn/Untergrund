@@ -1174,3 +1174,33 @@ if (barSwitch) {
   console.log('riff carve: a bar-boundary switch to UKG removes the carves and leaves both sides of the downbeat intact');
 }
 
+// Generate Next out of a Deep House riff at every scheduler lead, with and without cancelAndHoldAtTime: the outgoing bar keeps
+// its carve dips exactly as with no release, nothing on a carve acts before the downbeat, and the filters are gone a bar later.
+const carveLeads = await withChrome((run) => run(`import('/test/stop-switch-page.js').then(async (m) => {
+  const o = { quiet: false, dhFrom: 78, dhBars: 2, ukgSeconds: 2.5 }, r = {};
+  for (const lead of [0.12, 0.42, 1.5]) for (const noHold of [false, true]) {
+    r[lead + (noHold ? ' s, no hold' : ' s')] = { full: await m.barSwitch({ ...o, lead, noHold }), kept: await m.barSwitch({ ...o, lead, noHold, keep: true }) };
+  }
+  return { r, pause: await m.barSwitch({ ...o, lead: 0.42, pause: 0.1 }), pauseNoHold: await m.barSwitch({ ...o, lead: 0.42, pause: 0.1, noHold: true }),
+    stop: await m.barSwitch({ ...o, lead: 0.42, stop: 0.1 }),
+    stay: await m.barSwitch({ ...o, lead: 0.42, stay: true }), stale: await m.barSwitch({ ...o, lead: 0.42, stay: true, stale: 1 }) };
+})`));
+if (carveLeads) {
+  for (const [k, { full, kept }] of Object.entries(carveLeads.r)) {
+    assert.ok(full.carvedAtSwitch && full.carves > 0, `${k}: Deep House carries riff carves into the switch`);
+    assert.equal(full.before, kept.before, `${k}: the carve release changes Deep House before the downbeat`);
+    assert.equal(full.early, 0, `${k}: ${full.early} carve writes act before the downbeat`);
+    assert.ok(!full.carved && !full.swapLeft, `${k}: the riff carves are still in the graph a bar after the downbeat`);
+  }
+  for (const k of ['pause', 'pauseNoHold']) {
+    const p = carveLeads[k];
+    assert.ok(p.carved && !p.swapLeft && p.early === 0, `${k}: a Pause before the downbeat drops the restored Deep House carves`);
+    assert.ok(p.zeroed, `${k}: the Pause's panic leaves the carves' queued dips running`);
+  }
+  const s = carveLeads.stop;
+  assert.ok(s.zeroed && s.carved && !s.swapLeft, 'Stop before the downbeat does not flatten the carves at once');
+  const { stay, stale } = carveLeads;
+  assert.ok(stale.carved && !stale.swapLeft && stale.before === stay.before && stale.after === stay.after, 'Deep House riffing on after a pending carve release loses its dips');
+  console.log('riff carve: at every lead the outgoing bar keeps its dips, the carves go flat on the downbeat, a Pause keeps them, Stop flattens them at once');
+}
+

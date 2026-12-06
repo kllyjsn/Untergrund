@@ -1352,6 +1352,7 @@ export class Engine {
         const h = this.hardSaved;
         if (h) ({ levels: this.hardLevels, fade: this.hardFade, at: this.hardFadeAt, owned: this.hardOwned } = h);
         this.hardSaved = null;
+        if (this.carveSwap?.at > this.ctx.currentTime) this.unswapCarves();
         // Hard Techno's section owns the track levels and the bell: they play out its fade like the section gains,
         // instead of jumping to the raw state levels.
         if (this.hardOwned) {
@@ -2894,16 +2895,54 @@ export class Engine {
     return (ch.riffCarve = f);
   }
 
+  carveFilters() {
+    return [...HOOK_CARVED.map((id) => this.ch?.[id]?.riffCarve), ...(this.chordCarves?.values() || [])].filter(Boolean);
+  }
+
   // Stop drops the dips already queued for riff onsets. A style other than Deep House plays its cymbals without the filters;
   // the flat chord carves only carry Deep House chords, so their tails ring out.
-  releaseRiffCarves(remove) {
-    for (const f of [...HOOK_CARVED.map((id) => this.ch?.[id]?.riffCarve), ...(this.chordCarves?.values() || [])]) if (f) { f.gain.cancelScheduledValues(0); f.gain.value = 0; }
+  // At a song handoff (`at` ahead of now) the outgoing bar keeps every dip: the carves go flat on the downbeat and the cymbals
+  // cross to a straight path there, then the filters leave the graph once the downbeat has passed.
+  releaseRiffCarves(remove, at = 0) {
+    if (at > this.ctx.currentTime) {
+      if (this.carveSwap) { if (this.carveSwap.at <= this.ctx.currentTime) this.unswapCarves(); return; }
+      for (const f of this.carveFilters()) { f.gain.cancelScheduledValues(at); f.gain.setValueAtTime(0, at); }
+      this.maskOnsets = [];
+      const paths = [];
+      for (const id of HOOK_CARVED) {
+        const ch = this.ch?.[id], f = ch?.riffCarve;
+        if (!f) continue;
+        const next = ch.carve || ch.pan, gate = this.gain(1), direct = this.gain(0);
+        f.disconnect(); f.connect(gate).connect(next); ch.level.connect(direct).connect(next);
+        gate.gain.setValueAtTime(0, at); direct.gain.setValueAtTime(1, at);
+        paths.push({ ch, f, gate, direct, next });
+      }
+      this.carveSwap = { at, paths };
+      return;
+    }
+    this.unswapCarves();
+    for (const f of this.carveFilters()) { f.gain.cancelScheduledValues(0); f.gain.value = 0; }
     this.maskOnsets = [];
     if (!remove) return;
     for (const id of HOOK_CARVED) {
       const ch = this.ch?.[id], f = ch?.riffCarve;
       if (!f) continue;
       ch.level.disconnect(f); f.disconnect(); ch.level.connect(ch.carve || ch.pan); ch.riffCarve = null;
+    }
+  }
+
+  // Settles a pending handoff release: past its downbeat the straight path is the one playing, so the filters go;
+  // before it (a Pause rollback, Stop) the cymbals stay on their carves.
+  unswapCarves() {
+    const swap = this.carveSwap;
+    if (!swap) return;
+    this.carveSwap = null;
+    const passed = swap.at <= this.ctx.currentTime;
+    if (!passed) for (const f of this.carveFilters()) f.gain.cancelScheduledValues(swap.at);
+    for (const { ch, f, gate, direct, next } of swap.paths) {
+      f.disconnect(); gate.disconnect(); ch.level.disconnect(direct); direct.disconnect();
+      if (passed) { ch.level.disconnect(f); ch.level.connect(next); ch.riffCarve = null; }
+      else f.connect(next);
     }
   }
 
@@ -4692,6 +4731,8 @@ export class Engine {
         // by about 45 ms, so it speaks over the hit; notes with nothing in their attack stay as played.
         const carve = (g, db) => { g.setTargetAtTime(db, t - 0.006, 0.002); g.setTargetAtTime(0, t + 0.03, 0.01); };
         const deep = this.playbackStyle === 'deephouse';
+        // Deep House riffing again (a chain bar back from another style) keeps its carves rather than the pending release.
+        if (deep && this.carveSwap) this.unswapCarves();
         if (deep) for (const id of HOOK_CARVED) { const f = this.riffCarveFor(id); if (f) carve(f.gain, HOOK_CARVE_DB); }
         const lift = this.gain(1), hits = this.maskOnsets?.filter(([at, , rings, id, heard]) => (deep ? heard : CLAP_HAT.has(id))
           && at >= t - (deep && rings ? 0.12 : 0.005) && at <= t + 0.03) || [];
@@ -6407,7 +6448,8 @@ export class Sequencer {
     if (this.e.silentCount !== true) this.e.barTotal = this.barHits(abs + 16, abs, true);
     const chain = this.s.chainOn ? parseChain(this.s.chain) : [];
     const style = this.e.playbackStyle ?? this.s.artist?.style;
-    if (style !== 'deephouse' && HOOK_CARVED.some((id) => this.e.ch?.[id]?.riffCarve)) this.e.releaseRiffCarves?.(true);
+    if (style !== 'deephouse' && HOOK_CARVED.some((id) => this.e.ch?.[id]?.riffCarve)) this.e.releaseRiffCarves?.(true, t);
+    else if (style === 'deephouse') this.e.unswapCarves?.();
     const seed = this.e.playbackSeed ?? this.s.artist?.seed;
     this.planFestival(chain, style, seed);
     const arr = this.s.master.arr || 0;
