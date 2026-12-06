@@ -638,7 +638,7 @@ function noteLog(state) {
     const r = (v) => (typeof v === 'number' ? String(Math.round(v * 1000) / 1000) : Array.isArray(v) ? `[${v.map(r)}]` : v && typeof v === 'object' ? (Object.keys(v).length <= 8 ? `{${Object.entries(v).map(([k, x]) => `${k}:${typeof x === 'object' ? '-' : r(x)}`)}}` : 'obj') : String(v));
     for (let o = Object.getPrototypeOf(engine); o && o !== Object.prototype; o = Object.getPrototypeOf(o)) {
       for (const k of Object.getOwnPropertyNames(o)) {
-        if (k === 'constructor' || typeof engine[k] !== 'function' || Object.hasOwn(engine, k)) continue;
+        if (k === 'constructor' || Object.getOwnPropertyDescriptor(o, k).get || typeof engine[k] !== 'function' || Object.hasOwn(engine, k)) continue;
         const f = engine[k];
         engine[k] = function (...a) {
           if (depth === 0) out[bar]?.push(`${k}(${a.map((v) => (typeof v === 'number' && v > t0 - 1 && v < t0 + 30 ? `t${r(v - t0)}` : r(v))).join(',')})`);

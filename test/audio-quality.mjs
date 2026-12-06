@@ -886,12 +886,39 @@ const drill = await withChrome(async (run) => {
       if (handoff) e.handoffIn(1.2); else e.applyAll();
       await ctx.resume();
       await rendering;
-      results.push({ from, to, stop, handoff: !!handoff, gain: e.tonePres.gain.value, expected: MASTER_TONE[to]?.[2] || 0 });
+      results.push({ from, to, stop, handoff: !!handoff, gain: e.tonePres.gain.value, expected: MASTER_TONE[to]?.[2] || 0, unused: (e.hardTechno ? e.toneShelf : e.tonePeak).gain.value });
     }
     return results;
   })()`);
-  for (const result of switches) near(result.gain, result.expected, 1e-5, `genre-switch presence ${JSON.stringify(result)}`);
+  for (const result of switches) {
+    near(result.gain, result.expected, 1e-5, `genre-switch presence ${JSON.stringify(result)}`);
+    near(result.unused, 0, 1e-5, `genre-switch: the unused presence filter sits at 0 dB ${JSON.stringify(result)}`);
+  }
   console.log('audio quality: native mid-bar genre switches clear Hard Techno presence ramps (6 cases)');
+  // Generate Next into or out of Hard Techno: the shelf and the bell trade gains on the downbeat's sample, and a Pause
+  // rollback before it leaves the outgoing song's filter in place.
+  const presSwap = await run(`(async () => {
+    const { freshSong } = await import('/js/state.js');
+    const { Engine, MASTER_TONE } = await import('/js/engine.js');
+    const fs = 48000, at = 1.2, mk = (style) => Object.assign(freshSong(style, 42), { artist: { style, seed: 42 } }), out = [];
+    for (const [from, to, pause] of [['hardtechno', 'deephouse', false], ['deephouse', 'hardtechno', false], ['hardtechno', 'deephouse', true], ['deephouse', 'hardtechno', true]]) {
+      const ctx = new OfflineAudioContext(2, 2 * fs, fs), e = new Engine(ctx, mk(from), { realtime: false }), old = e.state, reads = {};
+      e.tonalSweep = () => {};
+      ctx.suspend(0.5).then(() => { e.state = mk(to); e.handoffIn(at); ctx.resume(); });
+      if (pause) ctx.suspend(0.8).then(() => { e.state = old; e.applyAll({ cancelScheduled: true }); ctx.resume(); });
+      for (const [k, t] of [['before', at - 128 / fs], ['after', 1.4]]) {
+        ctx.suspend(t).then(() => { reads[k] = { shelf: e.toneShelf.gain.value, peak: e.tonePeak.gain.value }; ctx.resume(); });
+      }
+      await ctx.startRendering();
+      const pres = (style) => MASTER_TONE[style]?.[2] || 0, gains = (style) => style === 'hardtechno' ? { shelf: 0, peak: pres(style) } : { shelf: pres(style), peak: 0 };
+      out.push({ from, to, pause, reads, before: gains(from), after: gains(pause ? from : to) });
+    }
+    return out;
+  })()`);
+  for (const r of presSwap) for (const k of ['before', 'after']) for (const f of ['shelf', 'peak']) {
+    near(r.reads[k][f], r[k][f], 1e-3, `presence swap ${r.from} -> ${r.to}${r.pause ? ' (paused)' : ''}: ${f} ${k} the downbeat ${JSON.stringify(r)}`);
+  }
+  console.log('audio quality: Generate Next swaps the presence shelf and bell on the downbeat, a Pause before it keeps the old one');
   const joinErrors = await run(`(async () => {
     const { song } = await import('/test/audio-quality-page.js');
     const { Engine, Sequencer } = await import('/js/engine.js');
