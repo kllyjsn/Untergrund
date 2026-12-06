@@ -1070,6 +1070,11 @@ if (drops) {
   }
   for (const [lead, d] of Object.entries(drops.leads)) assert(d.worst <= -50, `the last 2 s before the drop differ at a ${lead} s lead: ${d.blocks.join(' ')}`);
   console.log(`break sweep: reaches ${drops[0.12].reads[0].at.toFixed(0)} Hz on the drop at every lead; leads 0.42/1.5 s vs 0.12 s ${drops.leads[0.42].worst}/${drops.leads[1.5].worst} dBr`);
+  const ht = await withChrome((run) => run(`import('/test/handoff-lookahead-page.js').then(async (m) => ({ native: await m.hardBreakOpen(false), fallback: await m.hardBreakOpen(true) }))`));
+  for (const [path, r] of Object.entries(ht)) assert.equal(r.err, null, `${path}: opening a Hard Techno break after the switch threw`);
+  assert.deepEqual(ht.fallback.reads, ht.native.reads, 'without cancelAndHoldAtTime the Hard Techno break opens differently');
+  assert(ht.native.reads[2.5] >= ht.native.reads[2.49] && ht.native.reads[2.52] > ht.native.reads[2.5], `the Hard Techno break jumps when it opens: ${JSON.stringify(ht.native.reads)}`);
+  console.log(`hard techno break after a switch: opens from ${ht.native.reads[2.5].toFixed(0)} Hz, same without cancelAndHoldAtTime`);
 }
 
 const barSwitch = await withChrome((run) => run(`import('/test/stop-switch-page.js').then(async (m) => ({

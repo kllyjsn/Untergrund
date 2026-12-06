@@ -5666,6 +5666,7 @@ export class Engine {
     let first = 0;
     while (first + 1 < past.length && past[first + 1][1] <= this.ctx.currentTime) first++;
     this.hardFilterRamp = [...past.slice(first), [value, t], ...targets];
+    this.arrEvents = [{ kind: 'set', v: value, t }, ...targets.map(([v, end]) => ({ kind: 'exp', v, t: end }))];
   }
 
   // Breakdowns start dark and open back up over the whole section
@@ -5698,11 +5699,11 @@ export class Engine {
       if (f.cancelAndHoldAtTime) f.cancelAndHoldAtTime(t);
       else {
         // Cancelling also deletes a ramp still running into t, so that ramp is re-laid to end at t on the value it would have reached.
-        const ramp = this.arrEvents.some((e) => e.t >= t && e.kind === 'exp');
+        const ramp = (this.arrEvents || []).some((e) => e.t >= t && e.kind === 'exp');
         f.cancelScheduledValues(t);
         if (ramp) f.exponentialRampToValueAtTime(v, t); else f.setValueAtTime(v, t);
       }
-      this.arrEvents = [...this.arrEvents.filter((e) => e.t < t), { kind: 'set', v, t }];
+      this.arrEvents = [...(this.arrEvents || []).filter((e) => e.t < t), { kind: 'set', v, t }];
       this.arrAuto('target', 21000, t, smooth ? 0.09 : 0.02);
     }
     this.arrClosed = false;

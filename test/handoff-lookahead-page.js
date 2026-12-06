@@ -99,3 +99,21 @@ export async function leadDiff(o) {
   }
   return out;
 }
+
+// A Hard Techno break sweep opened after Generate Next has already switched the style: the open must not throw or jump.
+export async function hardBreakOpen(fallback) {
+  const hold = AudioParam.prototype.cancelAndHoldAtTime;
+  if (fallback) delete AudioParam.prototype.cancelAndHoldAtTime;
+  try {
+    const fs = 48000, ctx = new OfflineAudioContext(2, 4 * fs, fs), e = new Engine(ctx, song('hardtechno', 11), { realtime: false });
+    await e.outputReady;
+    const f = e.arrLP.frequency, reads = {};
+    e.breakSweep(0.5, 4, false);
+    e.state.artist = { ...e.state.artist, style: 'deephouse' };
+    let err = null;
+    try { e.breakOpen(2.5, false); } catch (x) { err = String(x); }
+    for (const at of [2.49, 2.5, 2.52]) ctx.suspend(Math.round(at * fs / 128) * 128 / fs).then(() => { reads[at] = f.value; ctx.resume(); });
+    await ctx.startRendering();
+    return { err, reads };
+  } finally { if (fallback) AudioParam.prototype.cancelAndHoldAtTime = hold; }
+}
