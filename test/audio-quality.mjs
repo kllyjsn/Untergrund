@@ -1038,3 +1038,20 @@ if (stopThenSwitch) {
   assert.equal(stopThenSwitch.sha, '1b0153bdcae7414b4dd283fcaad891e980f2935614d0019b4055ce3420acde65', 'UKG after Stop on a Deep House riff differs from main');
   console.log('riff carve: UKG straight after a stopped Deep House riff renders bit-identical to main');
 }
+
+// Generate Next lands UKG with a deepkeys riff on a downbeat after a Deep House riff, through Sequencer.advanceBar with the
+// scheduler 0.1 s ahead: the cymbal carves leave the graph at the switch, the UKG section (over 8 s) matches a render where
+// Deep House never inserted one, and the release leaves Deep House's audio before the downbeat untouched.
+const barSwitch = await withChrome((run) => run(`import('/test/stop-switch-page.js').then(async (m) => ({
+  carve: await m.barSwitch(), bare: await m.barSwitch({ bare: true }),
+  full: await m.barSwitch({ quiet: false }), kept: await m.barSwitch({ quiet: false, keep: true }) }))`));
+if (barSwitch) {
+  const { carve, bare, full, kept } = barSwitch;
+  assert.ok(carve.carvedAtSwitch && carve.ukgNotes > 0 && carve.seconds > 8, 'Deep House inserts its carves and UKG plays its riff');
+  assert.equal(carve.carved, false, 'riff carves stay in the graph after a bar-boundary switch to UKG');
+  assert.equal(carve.after, bare.after, 'UKG after a bar-boundary switch differs from a Deep House set that never carved');
+  assert.equal(carve.after, 'edc760a8fe9a8e4873e3f44572a079a1ccc8a966023603301705490f6a4c0252', 'UKG after a bar-boundary switch differs from main');
+  assert.equal(full.before, kept.before, 'the carve release changes Deep House before the downbeat');
+  console.log('riff carve: a bar-boundary switch to UKG removes the carves and leaves both sides of the downbeat intact');
+}
+

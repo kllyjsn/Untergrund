@@ -53,3 +53,63 @@ export async function stopSwitch({ dhSeed = 11, dhFrom = 80, dhSteps = 59, ukgSe
     return { sha, seconds: n / fs, dhNotes, queued, ukgNotes, carved: ['oh', 'ride', 'perc'].some((id) => e.ch[id].riffCarve) };
   });
 }
+
+// Every hook in the song plays the piano riff, section variants included.
+export const forceRiff = (s) => { for (const p of s.patterns) for (const h of [p.hook, ...(p.at || []).map((v) => v.hook)]) if (h) h.v = 'deepkeys'; return s; };
+
+// Generate Next on a Deep House riff: the scheduler runs `lead` seconds ahead of the audio, and on the downbeat the queued UKG
+// song lands the way main.js landSong does (state swapped in place, sequencer reset, handoffIn), so Sequencer.advanceBar
+// sees the new style. `bare` keeps Deep House from ever inserting a riff carve, for the reference render; `keep` skips the
+// carve release and `stay` never switches, to check what the release leaves before the downbeat.
+export async function barSwitch({ dhSeed = 11, dhFrom = 80, dhBars = 2, ukgSeed = 9359, ukgSeconds = 8.5, lead = 0.1, quiet = true, bare = false, stay = false, keep = false } = {}) {
+  const dh = song('deephouse', dhSeed), uk = forceRiff(song('ukg', ukgSeed));
+  if (quiet) {
+    for (const p of dh.patterns) for (const id of QUIET) if (p.steps?.[id]) p.steps[id] = p.steps[id].map(() => 0);
+    for (const id of QUIET) if (dh.params?.[id]) dh.params[id].level = 0;
+  }
+  uk.chainOn = false; uk.current = Math.max(0, uk.patterns.findIndex((p) => p.hm && p.hook));
+  for (const s of [dh, uk]) { const sets = withTakes(liveSets(s)); await loadSets(sets); assertRootsReady(sets); }
+  const fs = 48000, sdD = 60 / dh.bpm / 4, sdU = 60 / uk.bpm / 4, steps = dhBars * 16;
+  return withStableAudioSums(async () => {
+    const T0 = START + steps * sdD, len = Math.ceil((T0 + ukgSeconds + 0.5) * fs);
+    const ctx = new OfflineAudioContext(2, len, fs), e = new Engine(ctx, dh, { realtime: false });
+    await e.outputReady;
+    if (keep) e.releaseRiffCarves = () => {};
+    if (bare) { e.riffCarveFor = () => null; e.chordCarveFor = (out) => out; }
+    let ukg = false, dhNotes = 0, ukgNotes = 0, carvedAtSwitch = false;
+    const hook = e.hook;
+    e.hook = function (...a) { if (ukg) ukgNotes++; else dhNotes++; return hook.apply(this, a); };
+    const seq = new Sequencer(e, dh); place(seq, dh, dhFrom);
+    let abs = dhFrom * 16, t = START;
+    const end = (dhFrom * 16 + steps) + Math.ceil(ukgSeconds / sdU), q = 128 / fs;
+    const land = () => {
+      carvedAtSwitch = ['oh', 'ride', 'perc'].some((id) => e.ch[id].riffCarve);
+      const next = JSON.parse(JSON.stringify(uk));
+      for (const k of Object.keys(dh)) if (!(k in next)) delete dh[k];
+      Object.assign(dh, next);
+      Object.assign(seq, { origin: abs, chainPos: 0, cur: dh.current, queued: null, acidPrevSlide: false, dropNext: false });
+      e.editableHits.length = 0;
+      e.handoffIn(t);
+      if (e.recLock) e.recLock = new Map();
+      ukg = true;
+    };
+    const step = () => {
+      for (; abs < end && t < ctx.currentTime + lead + 1e-9; abs++) {
+        if (!ukg && !stay && abs === dhFrom * 16 + steps) land();
+        seq.tick(abs, t); t += e.stepDur;
+      }
+      e.flushUkgVowels();
+      if (abs >= end) return;
+      const at = Math.ceil((t - lead) / q) * q;
+      ctx.suspend(at).then(() => { step(); ctx.resume(); });
+    };
+    step();
+    const buf = await ctx.startRendering(), cut = Math.floor(T0 * fs), n = buf.length - cut;
+    const digest = async (a, b) => {
+      const pcm = new Float32Array((b - a) * 2); pcm.set(buf.getChannelData(0).subarray(a, b)); pcm.set(buf.getChannelData(1).subarray(a, b), b - a);
+      return [...new Uint8Array(await crypto.subtle.digest('SHA-256', pcm.buffer))].map((x) => x.toString(16).padStart(2, '0')).join('');
+    };
+    return { before: await digest(0, cut), after: await digest(cut, buf.length), seconds: n / fs, dhNotes, ukgNotes, carvedAtSwitch,
+      carved: ['oh', 'ride', 'perc'].some((id) => e.ch[id].riffCarve) };
+  });
+}
