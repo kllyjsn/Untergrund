@@ -1621,8 +1621,10 @@ export class Engine {
     this.editingHit?.sources.push(note);
   }
 
-  startContinuous(src) {
-    src.start(0);
+  // A source built on first use starts at the note that built it (`at`), not at currentTime, so its phase does not depend on how
+  // far ahead the scheduler runs.
+  startContinuous(src, at = 0) {
+    src.start(at);
     this.continuousSources.push(src);
   }
 
@@ -3049,7 +3051,7 @@ export class Engine {
     const input = this.minimal && this.smoothOn && vo === 7 ? this.ch.stab.band : this.ch.stab.input;
     let trimmed = this.chordTone(vo, this.trimOut(`stab${vo}`, this.soulBand() ? 0 : STAB_TRIM_DB[vo] || 0, input, 0, STAB_SHELF_HZ[vo]));
     if (this.playbackStyle === 'phonk') trimmed = this.phonkMusicIn(trimmed);
-    if (this.playbackStyle === 'trap' && (vo === 0 || vo === 2)) trimmed = this.technoHookOut('ravestack', trimmed);
+    if (this.playbackStyle === 'trap' && (vo === 0 || vo === 2)) trimmed = this.technoHookOut('ravestack', trimmed, t);
     const layers = this.hardTechno ? this.hardStabOut(trimmed) : null, out = layers ? layers.core : trimmed;
     if (this.minimal && vo === 7) return this.keys(t, v, iv, root, p, out);
     if (layers) this.hardPalette(t, v, iv.map(n => midiHz(root + n)), Math.max(0.12, p.decay), layers.rave, 'rave');
@@ -3767,7 +3769,7 @@ export class Engine {
       outs = outs.map((o) => countryAcousticEq(this.brk).reduce((d, eq) => this.bodyFor(d, eq), o));
       v *= dbGain(1.5);
     }
-    if (hand?.fx === 'chorus') outs = outs.map((o) => this.chorusFor(o));
+    if (hand?.fx === 'chorus') outs = outs.map((o) => this.chorusFor(o, t));
     if (hand?.fx === 'trem') outs = outs.map((o) => this.tremFor(o, t, this.wide ? 0 : 0.3));
     if (R.amp) outs = outs.map((o) => this.ampFor(o));
     const palm = R.amp && this.palm;
@@ -3957,7 +3959,7 @@ export class Engine {
   }
 
   // A chorus pedal for clean funk and soul guitar: two slowly swept short delays spread left and right of the dry signal.
-  chorusFor(dest) {
+  chorusFor(dest, t = 0) {
     const all = (this.choruses ||= new Map());
     if (all.has(dest)) return all.get(dest);
     const inp = this.gain(1), lfo = this.ctx.createOscillator();
@@ -3969,7 +3971,7 @@ export class Engine {
       lfo.connect(depth).connect(d.delayTime);
       inp.connect(d).connect(this.gain(0.25)).connect(pan).connect(dest);
     }
-    this.startContinuous(lfo);
+    this.startContinuous(lfo, t);
     all.set(dest, inp);
     return inp;
   }
@@ -3981,7 +3983,7 @@ export class Engine {
     if (!tr) {
       const inp = this.gain(1), lfo = this.ctx.createOscillator(), amt = this.gain(0);
       inp.connect(dest); inp.gain.value = 1;
-      lfo.connect(amt).connect(inp.gain); this.startContinuous(lfo);
+      lfo.connect(amt).connect(inp.gain); this.startContinuous(lfo, t);
       all.set(dest, (tr = { inp, lfo, amt }));
     }
     tr.lfo.frequency.setValueAtTime(1 / (2 * this.stepDur), t);
@@ -4505,7 +4507,7 @@ export class Engine {
       return o;
     };
     const metal = voice === 'metalstrike', soft = voice === 'softresonator';
-    const out = this.technoHookOut(voice);
+    const out = this.technoHookOut(voice, undefined, t);
     const lp = this.filter('lowpass', metal ? 3500 : soft ? 4400 : 3650, 0.6);
     lp.connect(amp).connect(out);
     if (metal) {
@@ -4560,7 +4562,7 @@ export class Engine {
     this.retire(oscs.at(-1), amp);
   }
 
-  technoHookOut(voice, dest = this.hookBus || this.ch.stab.input) {
+  technoHookOut(voice, dest = this.hookBus || this.ch.stab.input, t = 0) {
     const space = TECHNO_HOOK_SPACE[voice];
     const tones = (this.technoHookTones ||= new WeakMap());
     if (!tones.has(dest)) tones.set(dest, new Map());
@@ -4581,7 +4583,7 @@ export class Engine {
           const lfo = this.ctx.createOscillator();
           lfo.frequency.value = rate;
           lfo.connect(this.technoHookMotion);
-          this.startContinuous(lfo);
+          this.startContinuous(lfo, t);
         }
       }
       this.technoHookMotion.connect(depth).connect(diffuse.delayTime);
@@ -4857,7 +4859,7 @@ export class Engine {
     const L = this.hardTechno ? { ...preset, cut: 380, env: 500, spread: 10, atk: 0.18, sus: 0.45, rel: 0.6, level: 0.12, bite: 0, air: 0.2 } : popVocal ? { ...preset, ...POP_VOCAL } : preset;
     const hdb = this.soulBand() ? (pop && POP_HOOK_TRIM_DB[voice]) || 0 : HOOK_TRIM_DB[voice] || 0;
     const festival = this.playbackStyle === 'trap' && [0, 2].includes(Math.round(p.voice)), lift = festival && Math.round(p.voice) === 2 ? 3 : 0;
-    const out = this.trimOut(`hook-${voice}:${hdb + lift}`, hdb + lift, synth ? this.technoHookOut(voice) : this.hookBus || this.ch.stab.input, (voice === 'softmallet' ? 4 : HOOK_LOW_DB) + lift);
+    const out = this.trimOut(`hook-${voice}:${hdb + lift}`, hdb + lift, synth ? this.technoHookOut(voice, undefined, t) : this.hookBus || this.ch.stab.input, (voice === 'softmallet' ? 4 : HOOK_LOW_DB) + lift);
     if (this.hardTechno) this.hardPalette(t, v / 1.3 * L.level, [f * 2], Math.max(0.2, dur), out, 'air');
     if (this.hardTechno) return this.hardLead(t, v * L.level, f, dur, out, true);
     const len = Math.max(0.06, dur * 0.92), end = t + len + 0.6, vn = Math.min(1, v / 1.3);
@@ -5309,7 +5311,7 @@ export class Engine {
     let s = this.subVoice;
     if (!s) {
       const o = this.ctx.createOscillator(), amp = this.gain(0);
-      o.frequency.value = f; o.connect(amp).connect(this.ch.acid.input); this.startContinuous(o);
+      o.frequency.value = f; o.connect(amp).connect(this.ch.acid.input); this.startContinuous(o, t);
       s = this.subVoice = { o, amp };
     }
     s.o.frequency.cancelScheduledValues(t); s.o.frequency.setTargetAtTime(f, t, sliding ? 0.03 : 0.001);
@@ -5348,12 +5350,12 @@ export class Engine {
   }
 
   // A single gated oscillator bank for the whole song. Fast pulse lines don't allocate nodes per hit.
-  buildPulseBass() {
+  buildPulseBass(t = 0) {
     const c = this.ctx, lp = this.filter('lowpass', 700, 1), amp = this.gain(0), drive = c.createWaveShaper();
     const waves = [], freqs = [];
     for (const wave of ['sine', 'sawtooth', 'square']) {
       const o = c.createOscillator(), gain = this.gain(0);
-      o.type = wave; o.connect(gain).connect(lp); this.startContinuous(o);
+      o.type = wave; o.connect(gain).connect(lp); this.startContinuous(o, t);
       waves.push(gain.gain); freqs.push(o.frequency);
     }
     lp.connect(drive).connect(amp).connect(this.ch.acid.input);
@@ -5362,7 +5364,7 @@ export class Engine {
 
   pulseBass(t, st, sd, holdNext, sliding, slideUntil = t) {
     const p = this.state.params.acid;
-    if (!this.gatedBasses.has(7)) this.gatedBasses.set(7, this.buildPulseBass());
+    if (!this.gatedBasses.has(7)) this.gatedBasses.set(7, this.buildPulseBass(t));
     const a = this.gatedBasses.get(7);
     const { freqs, waves, lp, drive, amp } = a, f = midiHz(this.bassMidi(st));
     const len = sd * (0.88 - 0.25 * p.wave) + p.decay * 0.23;
@@ -5388,19 +5390,19 @@ export class Engine {
     amp.gain.setTargetAtTime(0, release, 0.016);
   }
 
-  buildHarmonicBass(wide) {
+  buildHarmonicBass(wide, t = 0) {
     const c = this.ctx, amp = this.gain(0), drive = c.createWaveShaper(), lp = this.filter('lowpass', 500, 0.7);
     const tone = this.gain(wide ? 0.81 : 0.5);
     const sub = c.createOscillator();
     sub.connect(this.gain(wide ? 1.24 : 0.88)).connect(amp);
-    this.startContinuous(sub);
+    this.startContinuous(sub, t);
     const freqs = [sub.frequency], detunes = [];
     const seats = wide ? this.sidePans([-0.48, 0.48], lp) : [lp];
     for (const dest of seats) {
       const o = c.createOscillator(); o.type = wide ? 'sawtooth' : 'triangle';
       if (wide) o.connect(this.filter('highpass', 260, 0.7)).connect(dest);
       else o.connect(dest);
-      this.startContinuous(o);
+      this.startContinuous(o, t);
       freqs.push(o.frequency); detunes.push(o.detune);
     }
     lp.connect(drive);
@@ -5416,7 +5418,7 @@ export class Engine {
 
   harmonicBass(t, st, sd, holdNext, sliding, slideUntil = t) {
     const p = this.state.params.acid, voice = Math.round(p.voice), wide = voice === 8;
-    if (!this.gatedBasses.has(voice)) this.gatedBasses.set(voice, this.buildHarmonicBass(wide));
+    if (!this.gatedBasses.has(voice)) this.gatedBasses.set(voice, this.buildHarmonicBass(wide, t));
     const bank = this.gatedBasses.get(voice), { freqs, detunes, tone, lp, drive, amp } = bank;
     const f = midiHz(this.bassMidi(st)), sub = midiHz(this.bassMidi(st, 36, 38));
     if (this.mono) this.monoNote(t, f, false);

@@ -117,3 +117,41 @@ export async function hardBreakOpen(fallback) {
     return { err, reads };
   } finally { if (fallback) AudioParam.prototype.cancelAndHoldAtTime = hold; }
 }
+
+// Continuous playback at the 0.12, 0.42 and 1.5 s scheduler leads (`noHold` drops cancelAndHoldAtTime): the worst 10 ms block
+// of each against 0.12 s over the last `w` seconds before the window's last bar line.
+export async function leadMatch({ noHold = false, w = 6, ...o }) {
+  const P = AudioParam.prototype, hold = P.cancelAndHoldAtTime, fs = 48000, n = Math.round(0.01 * fs), bufs = {};
+  if (noHold) P.cancelAndHoldAtTime = undefined;
+  try { for (const lead of [0.12, 0.42, 1.5]) bufs[lead] = await render({ ...o, b: o.a, bSeed: o.aSeed, lead, stay: true }); }
+  finally { P.cancelAndHoldAtTime = hold; }
+  const { buf: ref, cut } = bufs[0.12], out = {};
+  for (const lead of [0.42, 1.5]) {
+    const { buf } = bufs[lead]; let worst = -Infinity;
+    for (let i = cut - Math.round(w * 100) * n; i < cut; i += n) {
+      let e = 0, d = 0;
+      for (let c = 0; c < 2; c++) { const s = ref.getChannelData(c), y = buf.getChannelData(c); for (let j = i; j < i + n; j++) { e += s[j] * s[j]; d += (s[j] - y[j]) ** 2; } }
+      if (d) worst = Math.max(worst, 10 * Math.log10(d / Math.max(e, 1e-12)));
+    }
+    out[lead] = worst === -Infinity ? null : +worst.toFixed(1);
+  }
+  return out;
+}
+
+// Every source the engine builds on first use starts at the time of the note that built it, a held note's included.
+export async function lazyStarts() {
+  const ctx = new OfflineAudioContext(2, 48000 * 2, 48000), e = new Engine(ctx, song('trance', 11), { realtime: false });
+  await e.outputReady;
+  const S = AudioScheduledSourceNode.prototype, start = S.start, got = {};
+  let key = null;
+  S.start = function (when = 0, ...r) { if (key) (got[key] ||= []).push(when); return start.call(this, when, ...r); };
+  const t = 0.75, dest = e.ch.stab.input;
+  try {
+    for (const [k, f] of [
+      ['harmonicBass', () => e.buildHarmonicBass(false, t)], ['wideHarmonicBass', () => e.buildHarmonicBass(true, t)],
+      ['pulseBass', () => e.buildPulseBass(t)], ['subLayer', () => e.subLayer(t, 55, 0.2, 1, false)],
+      ['tremolo', () => e.tremFor(dest, t, 0.3)], ['chorus', () => e.chorusFor(dest, t)], ['technoHook', () => e.technoHookOut('metalstrike', dest, t)],
+    ]) { key = k; f(); key = null; }
+  } finally { S.start = start; }
+  return { t, got };
+}
