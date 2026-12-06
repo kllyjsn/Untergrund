@@ -1054,6 +1054,24 @@ if (handoffs) {
   }
 }
 
+// A drop out of a closed break: breakOpen runs one scheduler lead early, and the break's filter sweep still plays out to
+// the downbeat at every lead (visible tab, Club Room, hidden tab), with or without cancelAndHoldAtTime (Firefox).
+const drops = await withChrome((run) => run(`import('/test/handoff-lookahead-page.js').then(async (m) => {
+  const o = { a: 'deephouse', aSeed: 11, aFrom: 72, bars: 8, after: 1 }, out = { leads: await m.leadDiff(o) };
+  for (const lead of [0.12, 0.42, 1.5]) for (const fallback of [false, true]) out[lead + (fallback ? ' fallback' : '')] = await m.dropSweep({ ...o, lead, fallback });
+  return out; })`));
+if (drops) {
+  for (const lead of [0.12, 0.42, 1.5]) {
+    const hold = drops[lead], fb = drops[lead + ' fallback'], [r] = hold.reads;
+    assert.ok(r && r.target === 18000, `Deep House seed 11 opens its bar-80 break at the drop (lead ${lead} s)`);
+    assert.ok(r.before < r.at && r.at < r.after && Math.abs(r.at / r.target - 1) < 0.01, `the break sweep jumps before the drop at a ${lead} s lead: ${JSON.stringify(r)}`);
+    assert.deepEqual(fb.reads, hold.reads, `without cancelAndHoldAtTime the sweep lands elsewhere at a ${lead} s lead`);
+    assert.equal(fb.sha, hold.sha, `without cancelAndHoldAtTime the audio before the drop differs at a ${lead} s lead`);
+  }
+  for (const [lead, d] of Object.entries(drops.leads)) assert(d.worst <= -50, `the last 2 s before the drop differ at a ${lead} s lead: ${d.blocks.join(' ')}`);
+  console.log(`break sweep: reaches ${drops[0.12].reads[0].at.toFixed(0)} Hz on the drop at every lead; leads 0.42/1.5 s vs 0.12 s ${drops.leads[0.42].worst}/${drops.leads[1.5].worst} dBr`);
+}
+
 const barSwitch = await withChrome((run) => run(`import('/test/stop-switch-page.js').then(async (m) => ({
   carve: await m.barSwitch(), bare: await m.barSwitch({ bare: true }),
   full: await m.barSwitch({ quiet: false }), kept: await m.barSwitch({ quiet: false, keep: true }) }))`));

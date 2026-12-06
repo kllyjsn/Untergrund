@@ -5674,9 +5674,9 @@ export class Engine {
     if (this.hardTechno) {
       this.hardFilter(t, [[10000, t + Math.min(dur * 0.25, 16 * this.stepDur)], [18000, t + dur]]);
     } else {
-      f.cancelScheduledValues(t);
+      this.arrCancel(t);
       // A smooth style glides into the dark over a beat instead of cutting to it.
-      if (smooth) { f.setValueAtTime(f.value, t); f.setTargetAtTime(900, t, 0.12); f.setTargetAtTime(18000, t + 0.6, dur / 3); } else { f.setValueAtTime(from, t); f.exponentialRampToValueAtTime(18000, t + dur); }
+      if (smooth) { this.arrAuto('set', f.value, t); this.arrAuto('target', 900, t, 0.12); this.arrAuto('target', 18000, t + 0.6, dur / 3); } else { this.arrAuto('set', from, t); this.arrAuto('exp', 18000, t + dur); }
     }
     this.arrClosed = true;
   }
@@ -5684,7 +5684,7 @@ export class Engine {
   // A smooth drop: the bar before it slowly closes the filter, and the drop opens it back up, with no riser or boom.
   dropDip(t, dur) {
     const f = this.arrLP.frequency;
-    f.cancelScheduledValues(t); f.setValueAtTime(f.value, t); f.exponentialRampToValueAtTime(4000, t + dur);
+    this.arrCancel(t); this.arrAuto('set', f.value, t); this.arrAuto('exp', 4000, t + dur);
     this.arrClosed = true;
   }
 
@@ -5692,8 +5692,45 @@ export class Engine {
     if (!this.arrClosed) return;
     const f = this.arrLP.frequency;
     if (this.hardTechno) this.hardFilter(t, [[21000, t + 16 * this.stepDur]]);
-    else { f.cancelScheduledValues(t); f.setTargetAtTime(21000, t, smooth ? 0.09 : 0.02); }
+    else {
+      // The scheduler runs ahead of the drop: hold the sweep where it is at t instead of deleting the ramp still running into it.
+      const v = this.arrValueAt(t);
+      if (f.cancelAndHoldAtTime) f.cancelAndHoldAtTime(t);
+      else {
+        // Cancelling also deletes a ramp still running into t, so that ramp is re-laid to end at t on the value it would have reached.
+        const ramp = this.arrEvents.some((e) => e.t >= t && e.kind === 'exp');
+        f.cancelScheduledValues(t);
+        if (ramp) f.exponentialRampToValueAtTime(v, t); else f.setValueAtTime(v, t);
+      }
+      this.arrEvents = [...this.arrEvents.filter((e) => e.t < t), { kind: 'set', v, t }];
+      this.arrAuto('target', 21000, t, smooth ? 0.09 : 0.02);
+    }
     this.arrClosed = false;
+  }
+
+  // The arrangement low-pass's automation, kept so its value at any time is known without cancelAndHoldAtTime (Firefox).
+  arrAuto(kind, v, t, tc) {
+    const f = this.arrLP.frequency;
+    this.arrBase ??= f.value;
+    (this.arrEvents ||= []).push({ kind, v, t, tc });
+    if (kind === 'set') f.setValueAtTime(v, t); else if (kind === 'exp') f.exponentialRampToValueAtTime(v, t); else f.setTargetAtTime(v, t, tc);
+  }
+
+  arrCancel(t) {
+    this.arrBase ??= this.arrLP.frequency.value;
+    this.arrLP.frequency.cancelScheduledValues(t);
+    this.arrEvents = (this.arrEvents || []).filter((e) => e.t < t);
+  }
+
+  arrValueAt(x) {
+    let v = this.arrBase ?? this.arrLP.frequency.value, t = 0, goal = null;
+    const at = (y) => (goal ? goal.v + (v - goal.v) * Math.exp(-(y - t) / goal.tc) : v);
+    for (const e of this.arrEvents || []) {
+      if (e.t > x) return e.kind === 'exp' && !goal ? v * (e.v / v) ** ((x - t) / (e.t - t)) : at(x);
+      if (e.kind === 'target') { v = at(e.t); goal = { v: e.v, tc: e.tc }; } else { v = e.v; goal = null; }
+      t = e.t;
+    }
+    return at(x);
   }
 
   // ---------- performance (realtime) ----------
