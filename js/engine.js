@@ -1331,6 +1331,9 @@ export class Engine {
           else { const v = gain.value; gain.cancelScheduledValues(this.handoffBeat); gain.setValueAtTime(v, this.handoffBeat); }
         }
         this.handoffBeat = null;
+        const h = this.hardSaved;
+        if (h) ({ levels: this.hardLevels, fade: this.hardFade, at: this.hardFadeAt, owned: this.hardOwned } = h);
+        this.hardSaved = null;
       }
       const stage = sectionStage(this.playbackStyle);
       if (this.secStage !== stage) {
@@ -1407,7 +1410,7 @@ export class Engine {
   applyTone() {
     const [low, mud, pres, air, width] = MASTER_TONE[this.state.artist?.style] || [0, 0, 0, 0, 0];
     this.setTo(this.toneLow.gain, low, true); this.setTo(this.toneMud.gain, mud, true);
-    if (this.hardLevels) this.tonePeak.gain.cancelScheduledValues(this.at || this.ctx.currentTime);
+    if (this.hardOwned) this.tonePeak.gain.cancelScheduledValues(this.at || this.ctx.currentTime);
     this.setTo(this.tonePres.gain, pres, true); this.setTo(this.toneAir.gain, air, true);
     this.setTo((this.hardTechno ? this.toneShelf : this.tonePeak).gain, 0, true);
     this.setTo(this.widthL.gain, width, true); this.setTo(this.widthR.gain, -width, true);
@@ -5541,6 +5544,15 @@ export class Engine {
     return { s, g };
   }
 
+  // The first bar after Hard Techno (a Generate Next, or Play after Stop) gives the section gain back: 1.0, on the
+  // handoff's 4 ms fade at a downbeat, and a fresh level record for its next visit.
+  hardRelease(t) {
+    this.hardOwned = false; this.hardLevels = this.hardFade = this.hardFadeAt = null;
+    const g = this.secGain.gain;
+    g.cancelScheduledValues(t);
+    if (this.handoffBeat === this.gridTime(t)) g.setTargetAtTime(1, t, HANDOFF_FADE); else g.setValueAtTime(1, t);
+  }
+
   hardSection(t, cur, pos, len, next) {
     if (!this.hardTechno) return;
     const dur = this.stepDur * 16;
@@ -5563,7 +5575,7 @@ export class Engine {
     const soft = !this.hardLevels && this.handoffBeat === this.gridTime(t);
     const first = (p, v) => {
       if (!soft) return p.setValueAtTime(v, t);
-      p.cancelScheduledValues(t); p.setTargetAtTime(v, t, HANDOFF_FADE); p.setValueAtTime(v, t + 8 * HANDOFF_FADE);
+      p.cancelScheduledValues(t); p.setTargetAtTime(v, t, HANDOFF_FADE); p.setValueAtTime(v, t + 16 * HANDOFF_FADE);
     };
     for (const id of TRACK_IDS) {
       const p = this.ch[id].level.gain, level = this.state.params[id].level;
@@ -5582,6 +5594,7 @@ export class Engine {
     this.secGain.gain.linearRampToValueAtTime(10 ** (target.db / 20), t + dur);
     this.tonePres.gain.linearRampToValueAtTime(target.bite, t + dur);
     this.hardLevels = target;
+    this.hardOwned = true;
     if (cur === 5 && pos === 0) this.tonalSweep(t, dur * len, 0.8);
     if (cur === 4 && pos === 0) this.tonalSweep(t, dur * 2, 0.4, true);
   }
@@ -5790,7 +5803,9 @@ export class Engine {
 
   // Called while scheduling the switch step: every param of the new song lands on t1, not now.
   handoffIn(t1) {
-    this.hardFadeAt = null;
+    // Every Generate Next opens Hard Techno fresh; a Pause rollback puts the outgoing song's record back.
+    this.hardSaved = { levels: this.hardLevels, fade: this.hardFade, at: this.hardFadeAt, owned: this.hardOwned };
+    this.hardLevels = this.hardFade = this.hardFadeAt = null;
     if (this.jamParams?.size || this.jamDrives) this.scheduleJamParams(this.state.params, t1);
     const h = this.handoff;
     this.handoff = null;
@@ -6492,6 +6507,7 @@ export class Sequencer {
   // A feeling scales the verse's distance under the chorus by its dyn.contrast (the chorus never goes above its
   // ceiling-safe lift), and a club build dips and swells back up into the drop.
   sectionLevel(t, pos, offset) {
+    if (this.e.hardOwned && this.s.artist?.style !== 'hardtechno') this.e.hardRelease(t);
     if (this.deepHouseArc()) return this.deepHouseLevel(t, this.chainArr, pos, offset);
     if (this.s.artist?.style === 'hardtechno') {
       this.e.hardSection?.(t, this.cur, this.runPos, this.runLen, this.chainArr[this.chainPos]);

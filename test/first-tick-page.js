@@ -39,8 +39,12 @@ async function play({ a, aSeed, aFrom, switches, lead = 0.42, pause = null, afte
     mirror(ctx, [e.secGain.gain, e.tonePeak.gain, ...TRACK_IDS.map((id) => e.ch[id].level.gain)]);
     const seq = new Sequencer(e, A); place(seq, A, aFrom);
     let abs = aFrom * 16, t = START, stopped = false, old = null;
-    const at = new Map(switches.map(([bar], i) => [aFrom * 16 + bar * 16, songs[i + 1]])), end = aFrom * 16 + lastBar * 16 + 16, q = 128 / fs;
-    const land = (B) => {
+    const at = new Map(switches.map(([bar, , , stop], i) => [aFrom * 16 + bar * 16, [songs[i + 1], stop]])), end = aFrom * 16 + lastBar * 16 + 16, q = 128 / fs;
+    let beat = T0;
+    const lastAbs = aFrom * 16 + switches.at(-1)[0] * 16;
+    const land = (B, stop) => {
+      beat = t;
+      if (stop) { e.panic(); e.playingPattern = null; }
       old = JSON.parse(JSON.stringify(e.state));
       const next = JSON.parse(JSON.stringify(B));
       for (const k of Object.keys(A)) if (!(k in next)) delete A[k];
@@ -48,25 +52,25 @@ async function play({ a, aSeed, aFrom, switches, lead = 0.42, pause = null, afte
       const chain = A.chainOn ? parseChain(A.chain) : [];
       A.current = chain.length ? chain[0] : A.current;
       Object.assign(seq, { origin: abs, chainPos: 0, cur: A.current, queued: null, acidPrevSlide: false, dropNext: false });
-      e.editableHits.length = 0; e.handoffIn(t); if (e.recLock) e.recLock = new Map();
+      e.editableHits.length = 0; if (stop) e.applyAll(); else e.handoffIn(t); if (e.recLock) e.recLock = new Map();
       if (staleTrim) e.trimApplied = staleTrim;
+      if (pause != null && abs === lastAbs) ctx.suspend(Math.floor((t - pause) / q) * q).then(() => { stopped = true; e.state = old; e.applyAll({ cancelScheduled: true }); ctx.resume(); });
     };
-    if (pause != null) ctx.suspend(Math.floor((T0 - pause) / q) * q).then(() => { stopped = true; e.state = old; e.applyAll({ cancelScheduled: true }); ctx.resume(); });
     const step = () => {
       if (stopped) return;
-      for (; abs < end && t < ctx.currentTime + lead + 1e-9; abs++) { if (at.has(abs)) land(at.get(abs)); seq.tick(abs, t); t += e.stepDur; }
+      for (; abs < end && t < ctx.currentTime + lead + 1e-9; abs++) { if (at.has(abs)) land(...at.get(abs)); seq.tick(abs, t); t += e.stepDur; }
       if (abs < end) ctx.suspend(Math.ceil((t - lead) / q) * q).then(() => { step(); ctx.resume(); });
     };
     step();
-    const buf = await ctx.startRendering(), cut = Math.round(T0 * fs);
+    const buf = await ctx.startRendering(), cut = Math.round(beat * fs);
     return { cut, fs, values: Object.fromEntries(names.map((n, i) => [n, buf.getChannelData(2 + i)])) };
   });
 }
 
-// Per value, from 2 frames before the downbeat to 40 ms after: the change, the biggest single-frame step as a share of
+// Per value, from 2 frames before the downbeat to 80 ms after: the change, the biggest single-frame step as a share of
 // it, and how far the value strays outside the before/after range (a dip).
 export async function firstTick(o) {
-  const { cut, fs, values } = await render(o), w = Math.round(0.04 * fs), r = (v) => +v.toPrecision(4), out = {};
+  const { cut, fs, values } = await render(o), w = Math.round(0.08 * fs), r = (v) => +v.toPrecision(4), out = {};
   for (const [n, x] of Object.entries(values)) {
     const v0 = x[cut - 2], v1 = x[cut + w], lo = Math.min(v0, v1), hi = Math.max(v0, v1);
     let step = 0, stray = 0, moved = 0;
@@ -74,7 +78,8 @@ export async function firstTick(o) {
       step = Math.max(step, Math.abs(x[j + 1] - x[j])); stray = Math.max(stray, lo - x[j + 1], x[j + 1] - hi); moved = Math.max(moved, Math.abs(x[j + 1] - v0));
     }
     const change = Math.abs(v1 - v0);
-    out[n] = { before: r(v0), after: r(v1), change: r(change), moved: r(moved), stepShare: change > 1e-4 ? r(step / change) : 0, stray: r(stray) };
+    let late = 0, lateAt = 0, lateQ = 0; for (let j = cut + Math.round(0.024 * fs); j < cut + w; j++) { const dd = Math.abs(x[j + 1] - x[j]); if ((j + 1) % 128 === 0) { if (dd > lateQ) lateQ = dd; continue; } if (dd > late) { late = dd; lateAt = j + 1 - cut; } }
+    out[n] = { before: r(v0), after: r(v1), change: r(change), moved: r(moved), stepShare: change > 1e-4 ? r(step / change) : 0, stray: r(stray), lateStep: r(late), lateQ: r(lateQ), lateMs: r(lateAt / fs * 1000), local: r(Math.abs(x[cut + lateAt - 1] - x[cut + lateAt - 2])) };
   }
   return out;
 }

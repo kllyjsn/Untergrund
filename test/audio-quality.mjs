@@ -1105,27 +1105,34 @@ if (drops) {
 }
 
 // Generate Next into Hard Techno: the first tick's section gain, bell and channel levels ride the 4 ms downbeat fade
-// (no frame carries over a tenth of a change, nothing strays outside it), and a Pause before the downbeat keeps the
-// outgoing song's values, with or without cancelAndHoldAtTime.
+// (no frame carries over a tenth of a change, nothing strays outside it, and the fade settles without a late snap), and a
+// Pause before the downbeat keeps the outgoing song's values, with or without cancelAndHoldAtTime. Leaving Hard Techno,
+// by Generate Next or by Stop then Play, gives the section gain back and starts the next visit from a fresh record.
 const tick = await withChrome((run) => run(`import('/test/first-tick-page.js').then(async (m) => {
-  const into = (a, aSeed, aFrom, more = {}) => ({ a, aSeed, aFrom, switches: [[2, 'hardtechno', 11]], ...more });
+  const B = { a: 'breaks', aSeed: 1234, aFrom: 16 }, HT = [2, 'hardtechno', 11];
+  const into = (a, aSeed, aFrom, more = {}) => ({ a, aSeed, aFrom, switches: [HT], ...more });
+  const out = (more = {}) => ({ ...B, switches: [HT, [4, 'breaks', 1234]], ...more });
   return {
     breaks: await m.firstTick(into('breaks', 1234, 16)), deephouse: await m.firstTick(into('deephouse', 11, 72)),
     staleTrim: await m.firstTick(into('breaks', 1234, 16, { staleTrim: 'country' })),
     paused: await m.firstTick(into('breaks', 1234, 16, { pause: 0.1 })), pausedNoHold: await m.firstTick(into('breaks', 1234, 16, { pause: 0.1, noHold: true })),
-    again: await m.firstTick({ a: 'breaks', aSeed: 1234, aFrom: 16, switches: [[2, 'hardtechno', 11], [4, 'breaks', 1234], [6, 'hardtechno', 11]] }) };
+    again: await m.firstTick({ ...B, switches: [HT, [4, 'breaks', 1234], [6, 'hardtechno', 11]] }),
+    out: await m.firstTick(out()), outPaused: await m.firstTick(out({ pause: 0.1 })), outPausedNoHold: await m.firstTick(out({ pause: 0.1, noHold: true })),
+    stopPlay: await m.firstTick({ ...B, switches: [HT, [4, 'breaks', 1234, true]] }),
+    stopAgain: await m.firstTick({ ...B, switches: [HT, [4, 'breaks', 1234, true], [6, 'hardtechno', 11]] }) };
 })`));
 if (tick) {
-  for (const k of ['breaks', 'deephouse', 'staleTrim']) for (const [n, v] of Object.entries(tick[k])) {
-    assert(v.stepShare <= 0.1, `${k} -> hardtechno: ${n} takes ${v.stepShare} of its change in one frame ${JSON.stringify(v)}`);
-    assert(v.stray <= 1e-4, `${k} -> hardtechno: ${n} strays ${v.stray} outside its fade ${JSON.stringify(v)}`);
+  for (const k of ['breaks', 'deephouse', 'staleTrim', 'again', 'out', 'stopAgain']) for (const [n, v] of Object.entries(tick[k])) {
+    assert(v.stepShare <= 0.1, `${k}: ${n} takes ${v.stepShare} of its change in one frame ${JSON.stringify(v)}`);
+    assert(v.stray <= 1e-4, `${k}: ${n} strays ${v.stray} outside its fade ${JSON.stringify(v)}`);
+    // From 24 ms on, no frame snaps more than 5e-5 of the change (an anchor at 8 tau snaps 3.4e-4; the bar ramp steps 1.3e-5). Chrome re-evaluates a
+    // target at each 128-frame render quantum, a step of up to about half what is left of it (1.2e-3 of the change at 24 ms), so those frames get 2e-3.
+    assert(v.lateStep <= 5e-5 * v.change + 1e-7 && v.lateQ <= 2e-3 * v.change + 1e-7, `${k}: ${n} snaps late in its fade ${JSON.stringify(v)}`);
   }
-  for (const k of ['paused', 'pausedNoHold']) for (const [n, v] of Object.entries(tick[k])) assert(v.moved <= 1e-6, `${k}: ${n} moves ${v.moved} after the downbeat ${JSON.stringify(v)}`);
-  // Expected fail until the stale Hard Techno level record is cleared: a second switch in on the same engine starts from
-  // the first visit's levels, not a fresh switch's. When this assertion trips, make it a normal one.
-  const stale = Object.entries(tick.again).filter(([n, v]) => Math.abs(v.after - tick.breaks[n].after) > 1e-3).map(([n]) => n);
-  assert(stale.length, 'a second switch into Hard Techno now lands like a fresh one: the stale level record is fixed, turn this into a normal assertion');
-  console.log(`hard techno first tick: fades on the downbeat, a Pause keeps the outgoing values; expected fail: a second switch in differs on ${stale.join(', ')}`);
+  for (const k of ['paused', 'pausedNoHold', 'outPaused', 'outPausedNoHold']) for (const [n, v] of Object.entries(tick[k])) assert(v.moved <= 1e-6, `${k}: ${n} moves ${v.moved} after the downbeat ${JSON.stringify(v)}`);
+  for (const k of ['again', 'stopAgain']) for (const [n, v] of Object.entries(tick[k])) assert(Math.abs(v.after - tick.breaks[n].after) <= 1e-3, `${k}: a second switch into Hard Techno lands ${n} at ${v.after}, a fresh one at ${tick.breaks[n].after}`);
+  for (const k of ['out', 'stopPlay']) assert(Math.abs(tick[k].secGain.after - 1) <= 1e-3, `${k}: Breaks after Hard Techno plays at section gain ${tick[k].secGain.after}`);
+  console.log('hard techno first tick: fades on the downbeat, a Pause keeps the outgoing values, a second visit lands like a fresh one, leaving gives the section gain back');
 }
 
 const barSwitch = await withChrome((run) => run(`import('/test/stop-switch-page.js').then(async (m) => ({
