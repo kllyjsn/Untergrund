@@ -118,12 +118,12 @@ export async function hardBreakOpen(fallback) {
   } finally { if (fallback) AudioParam.prototype.cancelAndHoldAtTime = hold; }
 }
 
-// Continuous playback at the 0.12, 0.42 and 1.5 s scheduler leads (`noHold` drops cancelAndHoldAtTime): the worst 10 ms block
+// Continuous playback (or a handoff to `b`) at the 0.12, 0.42 and 1.5 s scheduler leads (`noHold` drops cancelAndHoldAtTime): the worst 10 ms block
 // of each against 0.12 s over the whole window, skipping blocks quieter than -100 dBFS (the silence before the first note).
 export async function leadMatch({ noHold = false, ...o }) {
   const P = AudioParam.prototype, hold = P.cancelAndHoldAtTime, fs = 48000, n = Math.round(0.01 * fs), bufs = {};
   if (noHold) P.cancelAndHoldAtTime = undefined;
-  try { for (const lead of [0.12, 0.42, 1.5]) bufs[lead] = await render({ ...o, b: o.a, bSeed: o.aSeed, lead, stay: true }); }
+  try { for (const lead of [0.12, 0.42, 1.5]) bufs[lead] = await render({ ...o, b: o.b ?? o.a, bSeed: o.bSeed ?? o.aSeed, lead, stay: o.b == null }); }
   finally { P.cancelAndHoldAtTime = hold; }
   const { buf: ref, cut } = bufs[0.12], out = {};
   for (const lead of [0.42, 1.5]) {
