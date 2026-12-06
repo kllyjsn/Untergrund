@@ -27,7 +27,7 @@ async function render(o) {
   try { return await play(o); } finally { if (o.noHold) P.cancelAndHoldAtTime = hold; }
 }
 
-async function play({ a, aSeed, aFrom, switches, lead = 0.42, pause = null, after = 0.1 }) {
+async function play({ a, aSeed, aFrom, switches, lead = 0.42, pause = null, after = 0.1, staleTrim = null }) {
   const songs = [song(a, aSeed), ...switches.map(([, s, n]) => song(s, n))];
   for (const s of songs) { const sets = withTakes(liveSets(s)); await loadSets(sets); assertRootsReady(sets); }
   const A = songs[0], fs = 48000, sd = 60 / A.bpm / 4, lastBar = switches.at(-1)[0];
@@ -49,6 +49,7 @@ async function play({ a, aSeed, aFrom, switches, lead = 0.42, pause = null, afte
       A.current = chain.length ? chain[0] : A.current;
       Object.assign(seq, { origin: abs, chainPos: 0, cur: A.current, queued: null, acidPrevSlide: false, dropNext: false });
       e.editableHits.length = 0; e.handoffIn(t); if (e.recLock) e.recLock = new Map();
+      if (staleTrim) e.trimApplied = staleTrim;
     };
     if (pause != null) ctx.suspend(Math.floor((T0 - pause) / q) * q).then(() => { stopped = true; e.state = old; e.applyAll({ cancelScheduled: true }); ctx.resume(); });
     const step = () => {

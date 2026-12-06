@@ -1370,9 +1370,11 @@ export class Engine {
 
   // A handoff or a Studio pattern can change the style mid-play: re-apply the levels its trims scale, on that step.
   applyStyleLevels(t) {
+    // Hard Techno's section fade, written earlier on this step, already owns the drum levels until its bar ends.
+    const owned = this.hardTechno && this.hardFadeAt != null && t >= this.hardFade?.t && t < this.hardFadeAt;
     const at = this.at;
     this.at = t;
-    for (const id of Object.keys(DEEP_HOUSE_DRUMS)) this.applyParam(id, 'level');
+    if (!owned) for (const id of Object.keys(DEEP_HOUSE_DRUMS)) this.applyParam(id, 'level');
     this.trimApplied = this.trimStyle;
     this.at = at;
   }

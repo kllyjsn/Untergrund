@@ -1111,11 +1111,12 @@ const tick = await withChrome((run) => run(`import('/test/first-tick-page.js').t
   const into = (a, aSeed, aFrom, more = {}) => ({ a, aSeed, aFrom, switches: [[2, 'hardtechno', 11]], ...more });
   return {
     breaks: await m.firstTick(into('breaks', 1234, 16)), deephouse: await m.firstTick(into('deephouse', 11, 72)),
+    staleTrim: await m.firstTick(into('breaks', 1234, 16, { staleTrim: 'country' })),
     paused: await m.firstTick(into('breaks', 1234, 16, { pause: 0.1 })), pausedNoHold: await m.firstTick(into('breaks', 1234, 16, { pause: 0.1, noHold: true })),
     again: await m.firstTick({ a: 'breaks', aSeed: 1234, aFrom: 16, switches: [[2, 'hardtechno', 11], [4, 'breaks', 1234], [6, 'hardtechno', 11]] }) };
 })`));
 if (tick) {
-  for (const k of ['breaks', 'deephouse']) for (const [n, v] of Object.entries(tick[k])) {
+  for (const k of ['breaks', 'deephouse', 'staleTrim']) for (const [n, v] of Object.entries(tick[k])) {
     assert(v.stepShare <= 0.1, `${k} -> hardtechno: ${n} takes ${v.stepShare} of its change in one frame ${JSON.stringify(v)}`);
     assert(v.stray <= 1e-4, `${k} -> hardtechno: ${n} strays ${v.stray} outside its fade ${JSON.stringify(v)}`);
   }
