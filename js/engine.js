@@ -1223,6 +1223,22 @@ export class Engine {
     else param.setTargetAtTime(v, this.ctx.currentTime, PARAM_FADE);
   }
 
+  // Cuts a param's automation at t but keeps what runs up to t, so a change written at t starts where the outgoing bar is.
+  // Without cancelAndHoldAtTime, an outgoing Hard Techno fade (ending on t, give or take a frame) is re-laid to its value at t.
+  holdAt(param, t, fade, fadeAt) {
+    if (param.cancelAndHoldAtTime) return param.cancelAndHoldAtTime(t);
+    let held = null;
+    if (fade && t > fade.t && t <= fadeAt + 1 / this.ctx.sampleRate) {
+      const k = Math.min(1, (t - fade.t) / (fadeAt - fade.t)), mix = (a, b) => a + (b - a) * k;
+      const id = TRACK_IDS.find(n => this.ch[n].level.gain === param);
+      if (param === this.secGain.gain) held = mix(10 ** (fade.from.db / 20), 10 ** (fade.to.db / 20));
+      else if (param === this.tonePres.gain) held = mix(fade.from.bite, fade.to.bite);
+      else if (id) held = fade.levels[id] * mix(fade.from[id] ?? 1, fade.to[id] ?? 1);
+    }
+    param.cancelScheduledValues(held != null ? t : t + 1 / this.ctx.sampleRate);
+    if (held != null) param.linearRampToValueAtTime(held, t);
+  }
+
   // Where a running Hard Techno section fade has a track level at t, for browsers without cancelAndHoldAtTime.
   sectionLevelAt(param, t) {
     const fade = this.hardFade, id = fade && TRACK_IDS.find(k => this.ch[k].level.gain === param);
@@ -5549,8 +5565,8 @@ export class Engine {
   hardRelease(t) {
     this.hardOwned = false; this.hardLevels = this.hardFade = this.hardFadeAt = null;
     const g = this.secGain.gain;
-    g.cancelScheduledValues(t);
-    if (this.handoffBeat === this.gridTime(t)) g.setTargetAtTime(1, t, HANDOFF_FADE); else g.setValueAtTime(1, t);
+    if (this.handoffBeat === this.gridTime(t)) { this.holdAt(g, t, this.hardSaved?.fade, this.hardSaved?.at); g.setTargetAtTime(1, t, HANDOFF_FADE); }
+    else { g.cancelScheduledValues(t); g.setValueAtTime(1, t); }
   }
 
   hardSection(t, cur, pos, len, next) {
@@ -5575,7 +5591,9 @@ export class Engine {
     const soft = !this.hardLevels && this.handoffBeat === this.gridTime(t);
     const first = (p, v) => {
       if (!soft) return p.setValueAtTime(v, t);
-      p.cancelScheduledValues(t); p.setTargetAtTime(v, t, HANDOFF_FADE); p.setValueAtTime(v, t + 16 * HANDOFF_FADE);
+      // On the handoff's own frame, so it follows the incoming song's writes there.
+      const at = this.handoffBeat;
+      this.holdAt(p, at, this.hardSaved?.fade, this.hardSaved?.at); p.setTargetAtTime(v, at, HANDOFF_FADE); p.setValueAtTime(v, at + 16 * HANDOFF_FADE);
     };
     for (const id of TRACK_IDS) {
       const p = this.ch[id].level.gain, level = this.state.params[id].level;
@@ -5584,7 +5602,8 @@ export class Engine {
     }
     if (!this.hardLevels) {
       first(this.secGain.gain, 10 ** (prev.db / 20));
-      this.tonePres.gain.cancelScheduledValues(t);
+      // The presence swap writes the bell on the downbeat; only an outgoing Hard Techno bell fade has anything to hold.
+      if (!soft || !this.hardSaved?.fade) this.tonePres.gain.cancelScheduledValues(t);
       first(this.tonePres.gain, prev.bite);
     }
     if (cur === 5 && pos === len - 1 && next === 6) {
