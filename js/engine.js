@@ -898,6 +898,7 @@ export class Engine {
   get minimal() { return (jazzStyle(this.state, this.playingPattern) ?? this.playbackStyle) === 'minimal'; }
   get playbackSeed() { return this.replaySeed ?? this.state.artist?.seed; }
   get hardTechno() { return this.state.artist?.style === 'hardtechno'; }
+  get tonePres() { return this.hardTechno ? this.tonePeak : this.toneShelf; }
   constructor(ctx, state, { realtime = true, vocal = null, trackQueuedNotes = false, destination = null, fixedPeakLatency = false } = {}) {
     this.ctx = ctx;
     this.state = state;
@@ -951,7 +952,9 @@ export class Engine {
     // Mastering EQ and width (MASTER_TONE, applyTone): flat and mono-neutral until a genre sets them.
     this.toneLow = this.filter('lowshelf', 90, 0.7);
     this.toneMud = this.filter('peaking', 300, 0.7);
-    this.tonePres = this.filter('highshelf', 2400, 0.7);
+    // The presence band is a shelf, or Hard Techno's bell, in series; the unused one sits at 0 dB, so a genre change swaps them on its downbeat.
+    this.toneShelf = this.filter('highshelf', 2400, 0.7);
+    this.tonePeak = this.filter('peaking', 3200, 0.8);
     this.toneAir = this.filter('highshelf', 10000, 0.7);
     this.widthIn = this.gain(1); this.widthOut = c.createChannelMerger(2);
     const split = c.createChannelSplitter(2), sideL = this.gain(0.5), sideR = this.gain(-0.5), sideHP = this.filter('highpass', 300, 0.7);
@@ -1008,7 +1011,7 @@ export class Engine {
     this.festivalGate = this.gain(1);
     this.preMaster = this.gain(1);
     this.mix.connect(this.bandDuck).connect(this.preMaster);
-    this.preMaster.connect(this.djHP).connect(this.djLP).connect(this.arrLP).connect(this.toneLow).connect(this.toneMud).connect(this.tonePres).connect(this.toneAir).connect(this.widthIn);
+    this.preMaster.connect(this.djHP).connect(this.djLP).connect(this.arrLP).connect(this.toneLow).connect(this.toneMud).connect(this.toneShelf).connect(this.tonePeak).connect(this.toneAir).connect(this.widthIn);
     this.widthOut.connect(this.glue).connect(this.satIn).connect(this.sat).connect(this.satOut)
       .connect(this.warm).connect(this.master).connect(this.limIn).connect(this.limiter).connect(this.limTrim).connect(this.secPreGain).connect(this.clip).connect(this.secGain).connect(this.singTrim).connect(this.festivalGate);
     if (this.queuedNotes) {
@@ -1391,23 +1394,11 @@ export class Engine {
 
   // The genre's mastering EQ and stereo width; the width lifts only the side above 300 Hz, so the mono fold-down is unchanged.
   applyTone() {
-    const type = this.hardTechno ? 'peaking' : 'highshelf', c = this.ctx, at = this.at > c.currentTime ? this.at : 0;
-    // A rollback (Pause before the downbeat) or a newer handoff re-applies the tone, so a swap still waiting is dropped.
-    clearTimeout(this.toneTypeTimer); this.toneTypeTimer = null;
-    if (this.tonePres.type !== type) {
-      // A filter type can't be scheduled: live, it swaps when the downbeat sounds, as the strip IR does.
-      if (at && !(typeof OfflineAudioContext !== 'undefined' && c instanceof OfflineAudioContext)) {
-        this.toneTypeTimer = setTimeout(() => { this.toneTypeTimer = null; this.tonePres.type = type; }, (at - c.currentTime) * 1000);
-      } else this.tonePres.type = type;
-    }
-    for (const [prm, v] of [[this.tonePres.frequency, this.hardTechno ? 3200 : 2400], [this.tonePres.Q, this.hardTechno ? 0.8 : 0.7]]) {
-      if (this.cancelScheduledParams) prm.cancelScheduledValues(c.currentTime);
-      if (at) prm.setValueAtTime(v, at); else prm.value = v;
-    }
     const [low, mud, pres, air, width] = MASTER_TONE[this.state.artist?.style] || [0, 0, 0, 0, 0];
     this.setTo(this.toneLow.gain, low, true); this.setTo(this.toneMud.gain, mud, true);
-    if (this.hardLevels) this.tonePres.gain.cancelScheduledValues(this.at || this.ctx.currentTime);
+    if (this.hardLevels) this.tonePeak.gain.cancelScheduledValues(this.at || this.ctx.currentTime);
     this.setTo(this.tonePres.gain, pres, true); this.setTo(this.toneAir.gain, air, true);
+    this.setTo((this.hardTechno ? this.toneShelf : this.tonePeak).gain, 0, true);
     this.setTo(this.widthL.gain, width, true); this.setTo(this.widthR.gain, -width, true);
   }
 
