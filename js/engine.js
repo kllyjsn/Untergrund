@@ -1323,6 +1323,15 @@ export class Engine {
     const previous = this.cancelScheduledParams;
     this.cancelScheduledParams = cancelScheduled;
     try {
+      // A Pause rollback before a Generate Next downbeat: the section gains drop what the incoming song put on it.
+      if (cancelScheduled && this.handoffBeat != null) {
+        for (const { gain } of [this.secGain, this.secPreGain]) {
+          // Held a frame early: Chrome would play the downbeat's first frame of the incoming fade before holding.
+          if (gain.cancelAndHoldAtTime) gain.cancelAndHoldAtTime(this.handoffBeat - 1 / this.ctx.sampleRate);
+          else { const v = gain.value; gain.cancelScheduledValues(this.handoffBeat); gain.setValueAtTime(v, this.handoffBeat); }
+        }
+        this.handoffBeat = null;
+      }
       const stage = sectionStage(this.playbackStyle);
       if (this.secStage !== stage) {
         for (const { gain } of this.unusedSectionGains(stage)) {
@@ -1361,9 +1370,11 @@ export class Engine {
 
   // A handoff or a Studio pattern can change the style mid-play: re-apply the levels its trims scale, on that step.
   applyStyleLevels(t) {
+    // Hard Techno's section fade, written earlier on this step, already owns the drum levels until its bar ends.
+    const owned = this.hardTechno && this.hardFadeAt != null && t >= this.hardFade?.t && t < this.hardFadeAt;
     const at = this.at;
     this.at = t;
-    for (const id of Object.keys(DEEP_HOUSE_DRUMS)) this.applyParam(id, 'level');
+    if (!owned) for (const id of Object.keys(DEEP_HOUSE_DRUMS)) this.applyParam(id, 'level');
     this.trimApplied = this.trimStyle;
     this.at = at;
   }
@@ -5548,15 +5559,21 @@ export class Engine {
     const prev = this.hardLevels || profile(cur, 0);
     this.hardFadeAt = this.gridTime(t + dur);
     this.hardFade = {t, from: prev, to: target, levels: Object.fromEntries(TRACK_IDS.map(id => [id, this.state.params[id].level]))};
+    // Switched into on a Generate Next downbeat, the first values ride the handoff's 4 ms fade instead of stepping under the old song's tails.
+    const soft = !this.hardLevels && this.handoffBeat === this.gridTime(t);
+    const first = (p, v) => {
+      if (!soft) return p.setValueAtTime(v, t);
+      p.cancelScheduledValues(t); p.setTargetAtTime(v, t, HANDOFF_FADE); p.setValueAtTime(v, t + 8 * HANDOFF_FADE);
+    };
     for (const id of TRACK_IDS) {
       const p = this.ch[id].level.gain, level = this.state.params[id].level;
-      if (!this.hardLevels) p.setValueAtTime(level * (prev[id] ?? 1), t);
+      if (!this.hardLevels) first(p, level * (prev[id] ?? 1));
       p.linearRampToValueAtTime(level * (target[id] ?? 1), this.hardFadeAt);
     }
     if (!this.hardLevels) {
-      this.secGain.gain.setValueAtTime(10 ** (prev.db / 20), t);
+      first(this.secGain.gain, 10 ** (prev.db / 20));
       this.tonePres.gain.cancelScheduledValues(t);
-      this.tonePres.gain.setValueAtTime(prev.bite, t);
+      first(this.tonePres.gain, prev.bite);
     }
     if (cur === 5 && pos === len - 1 && next === 6) {
       this.secGain.gain.linearRampToValueAtTime(10 ** (target.db / 20), t + dur - 0.08);
@@ -5777,7 +5794,7 @@ export class Engine {
     if (this.jamParams?.size || this.jamDrives) this.scheduleJamParams(this.state.params, t1);
     const h = this.handoff;
     this.handoff = null;
-    this.at = this.gridTime(Math.max(this.ctx.currentTime, t1));
+    this.at = this.handoffBeat = this.gridTime(Math.max(this.ctx.currentTime, t1));
     try { this.applyAll(); this.applyDelayTime(); } finally { this.at = 0; }
     this.acidRelease(t1);
     this.breakOpen(t1);
