@@ -5744,16 +5744,19 @@ export class Engine {
   }
 
   hardFilter(t, targets) {
-    const f = this.arrLP.frequency, points = this.hardFilterRamp || [[f.value, this.ctx.currentTime]];
+    // The arrangement record holds what is scheduled now, an outgoing style's breakdown sweep included; Hard Techno's own
+    // ramp history only covers a t before that record starts.
+    const f = this.arrLP.frequency, ev = this.arrEvents || [], ramp = this.hardFilterRamp, live = !ramp || (ev.length && ev[0].t <= t);
+    const points = live ? [[this.arrValueAt(t), t]] : ramp;
     let [value, start] = points[0];
     for (const [next, end] of points.slice(1)) {
       if (t < end) { value *= (next / value) ** Math.max(0, (t - start) / (end - start)); break; }
       value = next; start = end;
     }
-    if (f.cancelAndHoldAtTime) f.cancelAndHoldAtTime(t);
-    else { f.cancelScheduledValues(t); f.exponentialRampToValueAtTime(value, t); }
+    // Re-laid to its computed value at t rather than held: Chromium's cancelAndHoldAtTime mid-ramp depends on when it is called.
+    f.cancelScheduledValues(t); f.exponentialRampToValueAtTime(value, t);
     for (const [v, end] of targets) f.exponentialRampToValueAtTime(v, end);
-    const past = points.filter((p) => p[1] < t);
+    const past = (ramp || []).filter((p) => p[1] < t);
     let first = 0;
     while (first + 1 < past.length && past[first + 1][1] <= this.ctx.currentTime) first++;
     this.hardFilterRamp = [...past.slice(first), [value, t], ...targets];
@@ -5785,15 +5788,11 @@ export class Engine {
     const f = this.arrLP.frequency;
     if (this.hardTechno) this.hardFilter(t, [[21000, t + 16 * this.stepDur]]);
     else {
-      // The scheduler runs ahead of the drop: hold the sweep where it is at t instead of deleting the ramp still running into it.
-      const v = this.arrValueAt(t);
-      if (f.cancelAndHoldAtTime) f.cancelAndHoldAtTime(t);
-      else {
-        // Cancelling also deletes a ramp still running into t, so that ramp is re-laid to end at t on the value it would have reached.
-        const ramp = (this.arrEvents || []).some((e) => e.t >= t && e.kind === 'exp');
-        f.cancelScheduledValues(t);
-        if (ramp) f.exponentialRampToValueAtTime(v, t); else f.setValueAtTime(v, t);
-      }
+      // The scheduler runs ahead of the drop, and cancelling deletes a ramp still running into t: that ramp is re-laid to
+      // end at t on the value it would have reached (computed, not held: a native hold mid-ramp depends on the lead).
+      const v = this.arrValueAt(t), ramp = (this.arrEvents || []).some((e) => e.t >= t && e.kind === 'exp');
+      f.cancelScheduledValues(t);
+      if (ramp) f.exponentialRampToValueAtTime(v, t); else f.setValueAtTime(v, t);
       this.arrEvents = [...(this.arrEvents || []).filter((e) => e.t < t), { kind: 'set', v, t }];
       this.arrAuto('target', 21000, t, smooth ? 0.09 : 0.02);
     }
@@ -6474,7 +6473,7 @@ export class Sequencer {
         this.dropNext = this.dropFlags(this.chainPos - 1, chain)[1];
         if (!this.breakFilterPlanned && arr >= 0.75 && brk(this.cur) && !brk(prev)) {
           let k = 0; while (k < n && brk(chain[(p + k) % n])) k++;
-          this.e.breakSweep(t, k * 16 * this.e.stepDur, SMOOTH.has(style));
+          this.e.breakSweep(t, this.barsDur(p, k), SMOOTH.has(style));
         }
         // A long Deep House breakdown (15 bars plus its fill) builds through its second half: a riser climbs into the chorus.
         if (houseArc && brk(this.cur) && !brk(prev)) {
@@ -6492,8 +6491,8 @@ export class Sequencer {
       }
       // Hard Techno runs its own section dynamics (hardSection), so the feeling leaves its filter alone.
       const f = this.s.artist?.style === 'hardtechno' ? null : feelOf(this.s), sec = this.s.patterns[this.cur]?.sec, free = !this.breakFilterPlanned;
-      if (free && f && sec === 'pre') { if (!this.runPos) this.e.breakSweep(t, this.runLen * 16 * this.e.stepDur, false, PRE_HZ); }
-      else if (free && f && !sec && this.dropNext && !this.e.arrClosed) this.e.breakSweep(t, 16 * this.e.stepDur, false, BUILD_HZ);
+      if (free && f && sec === 'pre') { if (!this.runPos) this.e.breakSweep(t, this.barsDur(p, this.runLen), false, PRE_HZ); }
+      else if (free && f && !sec && this.dropNext && !this.e.arrClosed) this.e.breakSweep(t, this.barsDur(p), false, BUILD_HZ);
       else if (free && (!arr || !brk(this.cur))) this.e.breakOpen(t, SMOOTH.has(style));
       this.sectionLevel(t, p, offset);
       return;
@@ -6571,7 +6570,7 @@ export class Sequencer {
     const from = at(step), to = at(step + 16);
     const gain = (v) => 10 ** (v / 20);
     const resumed = offset ? 20 * Math.log10(gain(from) + (gain(to) - gain(from)) * offset / 16) : from;
-    return this.level(t, to, [resumed, (16 - offset) * this.e.stepDur]);
+    return this.level(t, to, [resumed, this.barsDur(pos, 1, offset)]);
   }
 
   // Verses sit under the chorus. A pre-chorus or a written verse fill can swell into it.
@@ -6585,7 +6584,7 @@ export class Sequencer {
       return;
     }
     const pats = this.s.patterns, sec = pats[this.cur]?.sec, f = jazzStyle(this.s, pats[this.cur]) === 'jazzfunk' ? null : feelOf(this.s);
-    if (!sec && f && this.dropNext) return this.level(t, 0, [-1.2 * f.dyn.contrast, 16 * this.e.stepDur]);
+    if (!sec && f && this.dropNext) return this.level(t, 0, [-1.2 * f.dyn.contrast, this.barsDur(pos, 1, offset)]);
     if (!sec) {
       if (this.verseFillSwell(t, this.chainArr, pos, offset)) return;
       return this.level(t, pats.some((p) => p.sec) ? this.secDb ?? 0 : 0);
@@ -6594,7 +6593,23 @@ export class Sequencer {
     if (f) db.verse *= f.dyn.contrast;
     if (sec !== 'pre') return this.level(t, db[sec] ?? 0);
     const { verse: v, chorus: c } = db, at = (k) => v + ((c - v) * k) / this.runLen;
-    this.level(t, at(this.runPos + 1), [at(this.runPos), 16 * this.e.stepDur]);
+    this.level(t, at(this.runPos + 1), [at(this.runPos), this.barsDur(pos, 1, offset)]);
+  }
+
+  // How long `bars` bars from chain position `pos` (from step `from`) play at their own feel tempo. A section's bar tick
+  // runs before the bar's first step sets stepScale, so 16 * stepDur would be the outgoing bar's last step, and a ramp
+  // that long outlasts the bar and is cut by the next bar's write at a time set by the scheduler lead. A feel-tempo span
+  // ends a sample early, so it is never cut by the next bar's write.
+  barsDur(pos, bars = 1, from = 0) {
+    const s = this.s, e = this.e, chain = this.chainArr || [], n = chain.length, style = e.playbackStyle ?? s.artist?.style;
+    const m = [];
+    for (let k = 0; n && k < bars; k++) {
+      const q = (pos + k) % n;
+      if (patternAt(s.patterns[chain[q]], q).score) return (bars * 16 - from) * e.stepDur;
+      for (let i = k ? 0 : from; i < 16; i++) m.push(feelTempo(s, chain, q, i, style));
+    }
+    if (!n || (m.every((x) => x === 1) && (e.stepScale || 1) === 1)) return (bars * 16 - from) * e.stepDur;
+    return (60 / s.bpm / 4) * m.reduce((a, b) => a + b, 0) - (e.ctx ? 1 / e.ctx.sampleRate : 0);
   }
 
   verseFillSwell(t, chain, pos, offset) {
