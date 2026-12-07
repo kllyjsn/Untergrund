@@ -1689,7 +1689,7 @@ export class Engine {
               if (rec.node) { const p = rec.node[k], v = p[m]; return typeof v === 'function' ? v.bind(p) : v; }
               if (m === 'value' && 'value' in vals) return vals.value;
               if (AUTO.includes(m) && !AudioParam.prototype[m]) return undefined;
-              if (typeof AudioParam.prototype[m] === 'function') return (...a) => { const w = engine.batch || b; w.first = Math.min(w.first, when(m, a)); w.ops.push(['param', rec, k, m, a]); return ps; };
+              if (typeof AudioParam.prototype[m] === 'function') return (...a) => { if (rec.node) { rec.node[k][m](...a.map(real)); return ps; } const w = engine.batch || b; w.first = Math.min(w.first, when(m, a)); w.ops.push(['param', rec, k, m, a]); return ps; };
               engine.join(b, true); const p = rec.node[k], v = p[m]; return typeof v === 'function' ? v.bind(p) : v;
             },
             set(_, m, v) { if (rec.node) rec.node[k][m] = v; else { vals[m] = v; (engine.batch || b).ops.push(['pset', rec, k, m, v]); } return true; },
@@ -1705,7 +1705,9 @@ export class Engine {
             if (ref && typeof k === 'string' && !PARAMS.has(k) && typeof method(proto, k) !== 'function') { const v = ref[k]; if (v === null || typeof v !== 'object') return v; }
             if (PARAMS.has(k) && k in proto) return param(k);
             if (typeof k === 'string' && typeof method(proto, k) === 'function') {
+              // A method kept past the build (a wrapper that saved `stop`) calls the built node's own method.
               return (...a) => {
+                if (rec.node) return (k === 'connect' || k === 'disconnect' ? rec.node[k] : method(proto, k)).apply(rec.node, a.map(real));
                 if (k === 'start') b.first = Math.min(b.first, a[0] ?? 0);
                 const w = engine.batch || b;
                 if (k === 'start' && w !== b) w.first = Math.min(w.first, a[0] ?? 0);
