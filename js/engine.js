@@ -1773,6 +1773,8 @@ export class Engine {
       const now = until = this.ctx.currentTime;
       // The first tick after Play has no gap to go by, so it builds at once.
       if (this.tickAt !== now) { this.tickGap = this.tickAt == null ? Infinity : now - this.tickAt; this.tickAt = now; }
+      // Once the tab is hidden or the ticks come late, notes queued on time no longer wait for a tick near their build time.
+      if (this.hidden() || this.tickGap > BUILD_AHEAD) until = Infinity;
     }
     while (q?.length && q[0].at <= until + 1e-9) this.join(q.shift());
   }
