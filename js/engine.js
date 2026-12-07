@@ -4689,7 +4689,12 @@ export class Engine {
     const metal = voice === 'metalstrike', soft = voice === 'softresonator';
     const out = this.technoHookOut(voice, undefined, t);
     const lp = this.filter('lowpass', metal ? 3500 : soft ? 4400 : 3650, 0.6);
-    lp.connect(amp).connect(out);
+    if (soft) {
+      // A gentle presence cut keeps the hook under the mids without dulling its attack.
+      const presence = this.filter('peaking', 3200, 0.7);
+      presence.gain.value = -1.5;
+      lp.connect(presence).connect(amp).connect(out);
+    } else lp.connect(amp).connect(out);
     if (metal) {
       // The strike has inharmonic steel sidebands; the settled note still has a clear pitch.
       const body = this.filter('highpass', 420, 0.8);
