@@ -1128,11 +1128,12 @@ if (lazy) {
 // Automation a later bar cuts short, at a point set by the scheduler lead: section swells sized from the outgoing bar's last
 // step outlast a feel-tempo bar, and a native hold on Hard Techno's arrangement filter mid-ramp. Neither may depend on the
 // lead: Hard Techno is bit-identical at 0.42 and 1.5 s, with or without cancelAndHoldAtTime. R&B, Pop, Deep House's
-// breakOpen window and Hard Techno into Breaks keep only the per-note creation-time class (R&B -60, Pop -36.6 from its
-// recorded piano, Deep House -57.0 from the kick rumble, Breaks' kit -61.3 dBr), which the next PR takes to -90.
+// breakOpen window (bars 72-81, the drop at 15.66 s cancels an arrAuto ramp) and Hard Techno into Breaks keep only the
+// per-note creation-time class (R&B -60, Pop -36.6 from its recorded piano, Deep House -57.7 from the kick rumble, Breaks'
+// kit -61.3 dBr), which the next PR takes to -90.
 const cuts = await withChrome((run) => run(`import('/test/handoff-lookahead-page.js').then(async (m) => {
   const w = { hardtechno: { a: 'hardtechno', aSeed: 11, aFrom: 32, bars: 8 }, rnb: { a: 'rnb', aSeed: 11, aFrom: 8, bars: 8 },
-    pop: { a: 'pop', aSeed: 11, aFrom: 8, bars: 8 }, deephouse: { a: 'deephouse', aSeed: 11, aFrom: 72, bars: 8 },
+    pop: { a: 'pop', aSeed: 11, aFrom: 8, bars: 8 }, deephouse: { a: 'deephouse', aSeed: 11, aFrom: 72, bars: 10 },
     'hardtechno to breaks': { a: 'hardtechno', aSeed: 11, aFrom: 32, b: 'breaks', bSeed: 1234 } }, leads = {};
   for (const [k, o] of Object.entries(w)) for (const noHold of [false, true]) leads[k + (noHold ? ', no hold' : '')] = await m.leadMatch({ ...o, noHold });
   return leads;
