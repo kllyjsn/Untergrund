@@ -5744,7 +5744,10 @@ export class Engine {
   }
 
   hardFilter(t, targets) {
-    const f = this.arrLP.frequency, points = this.hardFilterRamp || [[f.value, this.ctx.currentTime]];
+    // The arrangement record holds what is scheduled now, an outgoing style's breakdown sweep included; Hard Techno's own
+    // ramp history only covers a t before that record starts.
+    const f = this.arrLP.frequency, ev = this.arrEvents || [], live = !this.hardFilterRamp || (ev.length && ev[0].t <= t);
+    const points = live ? [[this.arrValueAt(t), t]] : this.hardFilterRamp;
     let [value, start] = points[0];
     for (const [next, end] of points.slice(1)) {
       if (t < end) { value *= (next / value) ** Math.max(0, (t - start) / (end - start)); break; }
