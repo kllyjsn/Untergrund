@@ -5746,8 +5746,8 @@ export class Engine {
   hardFilter(t, targets) {
     // The arrangement record holds what is scheduled now, an outgoing style's breakdown sweep included; Hard Techno's own
     // ramp history only covers a t before that record starts.
-    const f = this.arrLP.frequency, ev = this.arrEvents || [], live = !this.hardFilterRamp || (ev.length && ev[0].t <= t);
-    const points = live ? [[this.arrValueAt(t), t]] : this.hardFilterRamp;
+    const f = this.arrLP.frequency, ev = this.arrEvents || [], ramp = this.hardFilterRamp, live = !ramp || (ev.length && ev[0].t <= t);
+    const points = live ? [[this.arrValueAt(t), t]] : ramp;
     let [value, start] = points[0];
     for (const [next, end] of points.slice(1)) {
       if (t < end) { value *= (next / value) ** Math.max(0, (t - start) / (end - start)); break; }
@@ -5756,7 +5756,7 @@ export class Engine {
     // Re-laid to its computed value at t rather than held: Chromium's cancelAndHoldAtTime mid-ramp depends on when it is called.
     f.cancelScheduledValues(t); f.exponentialRampToValueAtTime(value, t);
     for (const [v, end] of targets) f.exponentialRampToValueAtTime(v, end);
-    const past = points.filter((p) => p[1] < t);
+    const past = (ramp || []).filter((p) => p[1] < t);
     let first = 0;
     while (first + 1 < past.length && past[first + 1][1] <= this.ctx.currentTime) first++;
     this.hardFilterRamp = [...past.slice(first), [value, t], ...targets];
