@@ -1102,7 +1102,7 @@ if (drops) {
     assert.deepEqual(fb.reads, hold.reads, `without cancelAndHoldAtTime the sweep lands elsewhere at a ${lead} s lead`);
     assert.equal(fb.sha, hold.sha, `without cancelAndHoldAtTime the audio before the drop differs at a ${lead} s lead`);
   }
-  for (const [lead, d] of Object.entries(drops.leads)) assert(d.worst <= -50, `the last 2 s before the drop differ at a ${lead} s lead: ${d.blocks.join(' ')}`);
+  for (const [lead, d] of Object.entries(drops.leads)) assert(d.worst === null || d.worst <= -90, `the last 2 s before the drop differ at a ${lead} s lead: ${d.blocks.join(' ')}`);
   console.log(`break sweep: reaches ${drops[0.12].reads[0].at.toFixed(0)} Hz on the drop at every lead; leads 0.42/1.5 s vs 0.12 s ${drops.leads[0.42].worst}/${drops.leads[1.5].worst} dBr`);
   const ht = await withChrome((run) => run(`import('/test/handoff-lookahead-page.js').then(async (m) => ({ native: await m.hardBreakOpen(false), fallback: await m.hardBreakOpen(true) }))`));
   for (const [path, r] of Object.entries(ht)) assert.equal(r.err, null, `${path}: opening a Hard Techno break after the switch threw`);
@@ -1111,19 +1111,17 @@ if (drops) {
   console.log(`hard techno break after a switch: opens from ${ht.native.reads[2.5].toFixed(0)} Hz, same without cancelAndHoldAtTime`);
 }
 
-// Sources the engine builds on first use start at the note that built them, so continuous playback does not depend on the
-// scheduler lead: Trance's and Acid's bass banks at the 0.42 and 1.5 s leads match 0.12 s, with or without cancelAndHoldAtTime.
+// Sources the engine builds on first use start at the note that built them, and every note's nodes are built BUILD_AHEAD
+// before it plays, so continuous playback does not depend on the scheduler lead: Trance's and Acid's bass banks at the
+// 0.42 and 1.5 s leads match 0.12 s to -90 dBr, with or without cancelAndHoldAtTime.
 const lazy = await chrome((run) => run(`import('/test/handoff-lookahead-page.js').then(async (m) => {
   const w = { trance: { a: 'trance', aSeed: 11, aFrom: 8, bars: 8 }, acid: { a: 'acid', aSeed: 11, aFrom: 16, bars: 8 } }, leads = {};
   for (const [k, o] of Object.entries(w)) for (const noHold of [false, true]) leads[k + (noHold ? ', no hold' : '')] = await m.leadMatch({ ...o, noHold });
   return { leads, starts: await m.lazyStarts() };
 })`));
 if (lazy) {
-  // Over the whole 8 bars Acid's worst block is -48.8 dBr at 0.42 s (3.17 s in, the same block at both leads, -53.1 at 1.5 s):
-  // the per-note filter chain built a lead before its input, which this fix does not touch. The next PR takes both to -90.
-  const bar = { trance: -55, acid: -48 };
   for (const [k, r] of Object.entries(lazy.leads)) for (const [lead, worst] of Object.entries(r)) {
-    assert(worst === null || worst <= bar[k.split(',')[0]], `${k}: continuous playback at a ${lead} s lead differs from 0.12 s by ${worst} dBr`);
+    assert(worst === null || worst <= -90, `${k}: continuous playback at a ${lead} s lead differs from 0.12 s by ${worst} dBr`);
   }
   const { t, got } = lazy.starts;
   for (const k of ['harmonicBass', 'wideHarmonicBass', 'pulseBass', 'subLayer', 'tremolo', 'chorus', 'technoHook']) {
@@ -1134,26 +1132,43 @@ if (lazy) {
 
 // Automation a later bar cuts short, at a point set by the scheduler lead: section swells sized from the outgoing bar's last
 // step outlast a feel-tempo bar, and a native hold on Hard Techno's arrangement filter mid-ramp. Neither may depend on the
-// lead: Hard Techno is bit-identical at 0.42 and 1.5 s, with or without cancelAndHoldAtTime. R&B, Pop, Deep House's
-// breakOpen window (bars 72-81, the drop at 15.66 s cancels an arrAuto ramp) and Hard Techno into Breaks keep only the
-// per-note creation-time class (R&B -60, Pop -36.6 from its recorded piano, Deep House -57.7 from the kick rumble, Breaks'
-// kit -61.3 dBr), which the next PR takes to -90.
+// lead. Nor may when a note's nodes are built: they join BUILD_AHEAD before it plays, with the voice's state read when it
+// was scheduled, the kit's across a handoff included. Hard Techno, R&B, Pop, Deep House's breakOpen window (bars 72-81,
+// the drop at 15.66 s cancels an arrAuto ramp) and Hard Techno and Deep House into Breaks hold -90 dBr at 0.42 and 1.5 s
+// against 0.12 s, with or without cancelAndHoldAtTime.
 // One Chrome per window, so a shard takes windows rather than the whole block.
 const cutWindows = { hardtechno: { a: 'hardtechno', aSeed: 11, aFrom: 32, bars: 8 }, rnb: { a: 'rnb', aSeed: 11, aFrom: 8, bars: 8 },
   pop: { a: 'pop', aSeed: 11, aFrom: 8, bars: 8 }, deephouse: { a: 'deephouse', aSeed: 11, aFrom: 72, bars: 10 },
-  'hardtechno to breaks': { a: 'hardtechno', aSeed: 11, aFrom: 32, b: 'breaks', bSeed: 1234 } }, cuts = {};
+  'hardtechno to breaks': { a: 'hardtechno', aSeed: 11, aFrom: 32, b: 'breaks', bSeed: 1234 },
+  'deephouse to breaks': { a: 'deephouse', aSeed: 11, aFrom: 72, b: 'breaks', bSeed: 1234 } }, cuts = {};
 for (const [k, o] of Object.entries(cutWindows)) {
   const r = await chrome((run) => run(`import('/test/handoff-lookahead-page.js').then(async (m) => ({
     '': await m.leadMatch({ ...${JSON.stringify(o)}, noHold: false }), ', no hold': await m.leadMatch({ ...${JSON.stringify(o)}, noHold: true }) }))`));
   if (r) for (const [s, v] of Object.entries(r)) cuts[k + s] = v;
 }
 if (Object.keys(cuts).length) {
-  const bar = { hardtechno: null, rnb: -58, pop: -35, deephouse: -55, 'hardtechno to breaks': -60 };
   for (const [k, r] of Object.entries(cuts)) for (const [lead, worst] of Object.entries(r)) {
-    const b = bar[k.split(',')[0]];
-    assert(b === null ? worst === null : worst === null || worst <= b, `${k}: playback at a ${lead} s lead differs from 0.12 s by ${worst} dBr`);
+    assert(worst === null || worst <= -90, `${k}: playback at a ${lead} s lead differs from 0.12 s by ${worst} dBr`);
   }
   console.log(`cut automation: leads 0.42/1.5 s vs 0.12 s ${Object.entries(cuts).map(([k, r]) => `${k} ${r[0.42]}/${r[1.5]}`).join(', ')} dBr`);
+}
+
+// Ticks forced 1 s apart build every note at its tick (the gap is over BUILD_AHEAD), and none waits on a late tick: the
+// sources that start, the recorded piano's included, and their start times match a 15 ms visible-tab run and building at
+// schedule time, and no queued note is built after it was due. Per window: builds queued ahead / built at their tick.
+const forcedWindows = { pop: { a: 'pop', aSeed: 11, aFrom: 8, bars: 8 }, deephouse: { a: 'deephouse', aSeed: 11, aFrom: 72, bars: 10 },
+  trance: { a: 'trance', aSeed: 11, aFrom: 8, bars: 8 }, acid: { a: 'acid', aSeed: 11, aFrom: 16, bars: 8 } }, forced = {};
+for (const [k, o] of Object.entries(forcedWindows)) {
+  const r = await chrome((run) => run(`import('/test/handoff-lookahead-page.js').then((m) => m.forcedTicks(${JSON.stringify(o)}))`));
+  if (r) forced[k] = r;
+}
+if (Object.keys(forced).length) {
+  for (const [k, r] of Object.entries(forced)) {
+    for (const [run, v] of Object.entries(r)) assert.ok(v.same && v.sources > 0, `${k}, ${run} ticks: ${v.sources} sources (${v.piano} recorded) differ from schedule-time builds (${r.schedule.sources}, ${r.schedule.piano})`);
+    assert.equal(r.forced.builds.ahead, 0, `${k}: ticks 1 s apart queued ${r.forced.builds.ahead} builds`);
+    for (const run of ['visible', 'forced']) assert.equal(r[run].builds.late, 0, `${k}, ${run} ticks: ${r[run].builds.late} builds came after their note`);
+  }
+  console.log(`build queue: forced 1 s ticks lose no note; ${Object.entries(forced).map(([k, r]) => `${k} ${r.schedule.sources} sources (${r.schedule.piano} recorded), visible ${r.visible.builds.ahead}/${r.visible.builds.atOnce}, forced ${r.forced.builds.ahead}/${r.forced.builds.atOnce}`).join(', ')}`);
 }
 
 // Generate Next into Hard Techno: the first tick's section gain, bell and channel levels ride the 4 ms downbeat fade

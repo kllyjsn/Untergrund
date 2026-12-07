@@ -886,6 +886,12 @@ export function rrTake(bar, slot, sub, key, n, idx = null) {
   return ((k + (idx == null ? sub : 0)) % n) + 1;
 }
 
+// How long before a note its nodes are built on a visible tab. Chromium's output depends on when a per-note chain
+// is built, so building a fixed time ahead keeps it independent of the scheduler lead. A hidden tab
+// (throttled timers, BG_LEAD) or a tick gap over this builds at schedule time instead, so no note waits on a late tick.
+export const BUILD_AHEAD = 0.1;
+const PVAL = typeof AudioParam === 'undefined' ? null : Object.getOwnPropertyDescriptor(AudioParam.prototype, 'value');
+
 export class Engine {
   static HANDOFF_XFADE = 0.003;
   get playbackStyle() { return rootsFor(this.state, this.playingPattern)?.style ?? this.replay808Style ?? this.state.artist?.style; }
@@ -899,8 +905,9 @@ export class Engine {
   get playbackSeed() { return this.replaySeed ?? this.state.artist?.seed; }
   get hardTechno() { return this.state.artist?.style === 'hardtechno'; }
   get tonePres() { return this.hardTechno ? this.tonePeak : this.toneShelf; }
-  constructor(ctx, state, { realtime = true, vocal = null, trackQueuedNotes = false, destination = null, fixedPeakLatency = false } = {}) {
+  constructor(ctx, state, { realtime = true, vocal = null, trackQueuedNotes = false, destination = null, fixedPeakLatency = false, buildAhead = false } = {}) {
     this.ctx = ctx;
+    if (buildAhead) this.installBuildQueue();
     this.state = state;
     this.realtime = realtime;
     this.vocalOf = vocal;
@@ -1606,6 +1613,174 @@ export class Engine {
     return t > 0 && t <= now ? t - this.finalPeakLatency : now - this.syncLatency;
   }
 
+  // Nodes a scheduler tick asks for are built BUILD_AHEAD before the tick's first note (see BUILD_AHEAD). Until then
+  // the voice gets a stand-in that records what it does to the node (calls, settings, automation, links) and replays
+  // it in order when the tick's nodes are built, so every voice reads its state at schedule time. A read the stand-in
+  // can't answer builds the tick's nodes at once.
+  // Every engine on one context shares the queue, so an outgoing song's queued notes still build after a new engine takes over.
+  installBuildQueue() {
+    const c = this.ctx, engine = this, recOf = new WeakMap(), paramOf = new WeakMap();
+    const B = c.buildShared ||= { buildQueue: [], batch: null, tickAt: null, tickGap: 0, builds: { ahead: 0, atOnce: 0, late: 0, early: 0 } };
+    for (const k of ['buildQueue', 'batch', 'tickAt', 'tickGap', 'builds']) Object.defineProperty(this, k, { configurable: true, get: () => B[k], set: (v) => { B[k] = v; } });
+    if (B.realNode) { Object.assign(this, { realNode: B.realNode, realNodeOf: B.realNodeOf, autoAt: B.autoAt }); this.hidden = B.hidden; return; }
+    this.hidden = B.hidden = () => typeof document !== 'undefined' && document.hidden;
+    const TYPES = { createGain: 'GainNode', createBiquadFilter: 'BiquadFilterNode', createOscillator: 'OscillatorNode', createBufferSource: 'AudioBufferSourceNode',
+      createConvolver: 'ConvolverNode', createDelay: 'DelayNode', createStereoPanner: 'StereoPannerNode', createWaveShaper: 'WaveShaperNode',
+      createDynamicsCompressor: 'DynamicsCompressorNode', createConstantSource: 'ConstantSourceNode', createChannelMerger: 'ChannelMergerNode',
+      createChannelSplitter: 'ChannelSplitterNode', createPanner: 'PannerNode', createIIRFilter: 'IIRFilterNode' };
+    const PARAMS = new Set(['gain', 'frequency', 'detune', 'Q', 'delayTime', 'pan', 'offset', 'playbackRate', 'threshold', 'knee', 'ratio', 'attack', 'release',
+      'positionX', 'positionY', 'positionZ', 'orientationX', 'orientationY', 'orientationZ']);
+    const method = (o, k) => { for (; o; o = Object.getPrototypeOf(o)) { const d = Object.getOwnPropertyDescriptor(o, k); if (d) return d.value; } };
+    const real = (x) => {
+      const r = recOf.get(x) || paramOf.get(x)?.rec;
+      if (!r) return x;
+      if (!r.b.joined) engine.join(r.b, true);
+      return recOf.has(x) ? r.node : r.node[paramOf.get(x).k];
+    };
+    this.realNode = B.realNode = real;
+    this.realNodeOf = B.realNodeOf = (r) => wrap(r.create.apply(c, r.args.map(real)));
+    const AUTO = ['setValueAtTime', 'linearRampToValueAtTime', 'exponentialRampToValueAtTime', 'setTargetAtTime', 'setValueCurveAtTime', 'cancelScheduledValues', 'cancelAndHoldAtTime'];
+    const when = (m, a) => (m.startsWith('cancel') ? a[0] : a[1]);
+    this.autoAt = B.autoAt = when;
+    // Automation a tick puts on an existing node waits with that tick's new nodes, so it lands on the timeline as late.
+    const hold = (p) => {
+      for (const m of AUTO) {
+        const f = function (...a) {
+          const b = engine.batch, g = Object.getPrototypeOf(p)[m];
+          if (!b) return g.apply(p, a);
+          b.first = Math.min(b.first, when(m, a));
+          b.ops.push(['auto', p, g, a]);
+          return p;
+        };
+        Object.defineProperty(p, m, { configurable: true, get: () => (Object.getPrototypeOf(p)[m] ? f : undefined) });
+      }
+      const V = PVAL;
+      Object.defineProperty(p, 'value', { configurable: true, get: () => V.get.call(p), set: (v) => { if (engine.batch) engine.batch.ops.push(['pval', p, v]); else V.set.call(p, v); } });
+    };
+    // Inside a tick, links made or cut on built nodes wait with the tick too, so they keep their order with its new nodes.
+    const wrap = (node, own = Object.hasOwn(node, 'connect') ? node.connect : null, unown = Object.hasOwn(node, 'disconnect') ? node.disconnect : null) => {
+      for (const k in node) { const v = node[k]; if (v instanceof AudioParam) hold(v); }
+      node.connect = function (...a) {
+        const r = recOf.get(a[0]) || paramOf.get(a[0])?.rec, w = engine.batch || (r && !r.b.joined ? r.b : null);
+        if (w) { w.ops.push(['in', this, a, own]); return a[0] instanceof AudioNode ? a[0] : undefined; }
+        const d = real(a[0]), out = (own || Object.getPrototypeOf(this).connect).call(this, d, ...a.slice(1));
+        return d === a[0] ? out : a[0];
+      };
+      node.disconnect = function (...a) {
+        if (engine.batch) { engine.batch.ops.push(['in', this, a, unown, 'disconnect']); return; }
+        return (unown || Object.getPrototypeOf(this).disconnect).apply(this, a.map(real));
+      };
+      return node;
+    };
+    for (const [name, type] of Object.entries(TYPES)) {
+      const create = c[name], proto = globalThis[type]?.prototype;
+      if (typeof create !== 'function' || !proto) continue;
+      // An unbuilt node answers reads of plain settings it was never given from a node made here, at construction.
+      let ref = null;
+      try { ref = create.call(c); } catch { /* needs arguments */ }
+      c[name] = function (...args) {
+        const b = engine.batch;
+        if (!b) return wrap(create.apply(c, args));
+        const rec = { b, create, args, node: null, sets: {}, params: {} };
+        const pending = (k) => { engine.join(b, true); const v = rec.node[k]; return typeof v === 'function' ? v.bind(rec.node) : v; };
+        const param = (k) => rec.params[k] ||= (() => {
+          const vals = {}, ps = new Proxy(Object.create(AudioParam.prototype), {
+            get(_, m) {
+              if (rec.node) { const p = rec.node[k], v = p[m]; return typeof v === 'function' ? v.bind(p) : v; }
+              if (m === 'value' && 'value' in vals) return vals.value;
+              if (AUTO.includes(m) && !AudioParam.prototype[m]) return undefined;
+              if (typeof AudioParam.prototype[m] === 'function') return (...a) => { if (rec.node) { rec.node[k][m](...a.map(real)); return ps; } const w = engine.batch || b; w.first = Math.min(w.first, when(m, a)); w.ops.push(['param', rec, k, m, a]); return ps; };
+              engine.join(b, true); const p = rec.node[k], v = p[m]; return typeof v === 'function' ? v.bind(p) : v;
+            },
+            set(_, m, v) { if (rec.node) rec.node[k][m] = v; else { vals[m] = v; (engine.batch || b).ops.push(['pset', rec, k, m, v]); } return true; },
+          });
+          paramOf.set(ps, { rec, k });
+          return ps;
+        })();
+        const node = new Proxy(Object.create(proto), {
+          get(_, k) {
+            if (rec.node) { const v = rec.node[k]; return typeof v === 'function' ? v.bind(rec.node) : v; }
+            if (k === 'context') return c;
+            if (Object.hasOwn(rec.sets, k)) return rec.sets[k];
+            if (ref && typeof k === 'string' && !PARAMS.has(k) && typeof method(proto, k) !== 'function') { const v = ref[k]; if (v === null || typeof v !== 'object') return v; }
+            if (PARAMS.has(k) && k in proto) return param(k);
+            if (typeof k === 'string' && typeof method(proto, k) === 'function') {
+              // A method kept past the build (a wrapper that saved `stop`) calls the built node's own method.
+              return (...a) => {
+                if (rec.node) return (k === 'connect' || k === 'disconnect' ? rec.node[k] : method(proto, k)).apply(rec.node, a.map(real));
+                if (k === 'start') b.first = Math.min(b.first, a[0] ?? 0);
+                const w = engine.batch || b;
+                if (k === 'start' && w !== b) w.first = Math.min(w.first, a[0] ?? 0);
+                w.ops.push(['call', rec, k, a]);
+                return k === 'connect' ? (a[0] instanceof AudioNode ? a[0] : undefined) : undefined;
+              };
+            }
+            return pending(k);
+          },
+          set(_, k, v) { if (rec.node) rec.node[k] = v; else { rec.sets[k] = v; (engine.batch || b).ops.push(['set', rec, k, v]); } return true; },
+        });
+        recOf.set(node, rec); b.recs.push(rec);
+        return node;
+      };
+    }
+  }
+  // A hidden tab's timer is throttled, and a tick that comes late may come late again: both build at once. So does
+  // Club Room playback (`buildAtOnce`), whose longer lead is there to ride out a stalled main thread.
+  openBatch(t) {
+    if (this.buildAtOnce || this.hidden() || this.tickGap > BUILD_AHEAD) { this.builds.atOnce++; return null; }
+    return (this.batch = { first: t, recs: [], ops: [], joined: false });
+  }
+  closeBatch(b) {
+    if (this.batch === b) this.batch = null;
+    if (!b || b.joined) return;
+    b.at = b.first - BUILD_AHEAD;
+    if (!b.recs.length || b.at <= this.ctx.currentTime) return this.join(b);
+    this.builds.ahead++;
+    const q = this.buildQueue;
+    let i = q.length;
+    while (i && q[i - 1].at > b.at) i--;
+    q.splice(i, 0, b);
+  }
+  join(b, early = false) {
+    if (b.joined) return;
+    b.joined = true;
+    if (this.batch === b) this.batch = null;
+    const i = this.buildQueue.indexOf(b);
+    if (i >= 0) this.buildQueue.splice(i, 1);
+    if (early) this.builds.early++;
+    if (b.recs.length && this.ctx.currentTime > b.first) this.builds.late++;
+    const real = this.realNode, args = (a) => a.map(real);
+    for (const r of b.recs) r.node = this.realNodeOf(r);
+    for (const op of b.ops) {
+      // A tick's calls on a node an earlier tick made wait with this tick; that tick's nodes are built first.
+      if (op[0] !== 'auto' && op[0] !== 'pval' && op[0] !== 'in' && !op[1].node) this.join(op[1].b);
+      try {
+        if (op[0] === 'call') { const [, r, k, a] = op; r.node[k](...args(a)); }
+        else if (op[0] === 'set') { const [, r, k, v] = op; r.node[k] = real(v); }
+        else if (op[0] === 'param') { const [, r, k, m, a] = op; r.node[k][m](...args(a)); }
+        else if (op[0] === 'pval') { PVAL.set.call(op[1], op[2]); }
+        else if (op[0] === 'auto') { const [, p, g, a] = op; g.apply(p, args(a)); }
+        else if (op[0] === 'pset') { const [, r, k, m, v] = op; r.node[k][m] = v; }
+        else { const [, src, a, own, m = 'connect'] = op; (own || Object.getPrototypeOf(src)[m]).apply(src, args(a)); }
+      } catch { /* as the call itself would have thrown */ }
+    }
+    b.ops = b.recs = null;
+  }
+  // Every scheduler tick calls this (no argument), so it also measures the gap since the last tick.
+  buildDue(until) {
+    const q = this.buildQueue;
+    if (!q) return;
+    if (until == null) {
+      const now = until = this.ctx.currentTime;
+      // The first tick after Play has no gap to go by, so it builds at once.
+      if (this.tickAt !== now) { this.tickGap = this.tickAt == null ? Infinity : now - this.tickAt; this.tickAt = now; }
+      // Once the tab is hidden or the ticks come late, notes queued on time no longer wait for a tick near their build time.
+      if (this.buildAtOnce || this.hidden() || this.tickGap > BUILD_AHEAD) until = Infinity;
+    }
+    while (q?.length && q[0].at <= until + 1e-9) this.join(q.shift());
+  }
+  nextBuildAt() { return this.buildQueue?.[0]?.at ?? null; }
+
   startSource(src, t, ...args) {
     src.start(t, ...args);
     if (!this.queuedNotes) return;
@@ -1680,6 +1855,8 @@ export class Engine {
   reviseHits(track, pattern) {
     this.ukgVowelKeys?.audibility();
     if (!this.editableHits.length) return;
+    // An edit revises built hits and their ducks: queued notes are built first, so none restores a deleted hit's dip.
+    this.buildDue?.(Infinity);
     const now = this.ctx.currentTime, ready = now + HIT_EDIT_GUARD;
     this.pruneEditableHits(now);
     const removed = new Set(), removedDucks = [];
@@ -1711,6 +1888,8 @@ export class Engine {
   }
 
   discardQueuedNotes(now, wakeAt = null, frozenOutputTime = null) {
+    this.buildDue?.(Infinity);
+    this.tickAt = null;
     this.vocalStop(now);
     if (wakeAt === null && this.longSweep) { this.longSweep.stop(now); this.longSweep = null; }
     const cutoff = wakeAt === null ? now : (frozenOutputTime ?? this.audibleTime(now)) - WAKE_FLUSH;
@@ -5872,6 +6051,12 @@ export class Engine {
 
   // Called while scheduling the switch step: every param of the new song lands on t1, not now.
   handoffIn(t1) {
+    // The incoming song's levels and filters wait with the downbeat's notes, like any tick's automation.
+    if (this.buildQueue && !this.batch && !this.handoffBatch) {
+      this.handoffBatch = true;
+      const b = this.openBatch(t1);
+      try { return this.handoffIn(t1); } finally { this.handoffBatch = false; this.closeBatch(b); }
+    }
     // Every Generate Next opens Hard Techno fresh; a Pause rollback puts the outgoing song's record back.
     this.hardSaved = { levels: this.hardLevels, fade: this.hardFade, at: this.hardFadeAt, owned: this.hardOwned };
     this.hardLevels = this.hardFade = this.hardFadeAt = null;
@@ -6634,7 +6819,14 @@ export class Sequencer {
     this.e.sectionGain(t, db, ramp);
   }
 
-  tick(abs, t, roomGridTime, editable = false, vocalSettling = false, crackleUntil = Infinity) {
+  tick(abs, t, ...rest) {
+    const e = this.e;
+    if (!Array.isArray(e.buildQueue)) return this.tickNow(abs, t, ...rest);
+    e.buildDue();
+    const b = e.openBatch(t);
+    try { return this.tickNow(abs, t, ...rest); } finally { e.closeBatch(b); }
+  }
+  tickNow(abs, t, roomGridTime, editable = false, vocalSettling = false, crackleUntil = Infinity) {
     abs -= this.origin || 0;
     const s = this.s, e = this.e;
     if (!this.jazzWindTempo || this.jazzWindOrigin !== this.origin) {

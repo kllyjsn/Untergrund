@@ -281,7 +281,7 @@ function ensureAudio() {
     document.body.append(mediaUnlock);
     unlockMediaChannel();
   } else roomOutput.connect(ctx.destination);
-  engine = new Engine(ctx, state, { vocal: vocalStem, trackQueuedNotes: true, destination:roomOutput });
+  engine = new Engine(ctx, state, { vocal: vocalStem, trackQueuedNotes: true, destination:roomOutput, buildAhead: true });
   ctx.addEventListener?.('statechange', onAudioState);
   seq = new Sequencer(engine, state);
   const src = "let id=null;onmessage=e=>{if(e.data==='start'&&!id)id=setInterval(()=>postMessage(0),15);if(e.data==='stop'){clearInterval(id);id=null;}}";
@@ -294,6 +294,8 @@ function ensureAudio() {
 let songOver = false;
 function schedule(lead) {
   if (!playing || (songOver && !queuedRoomSwitch)) return;
+  engine.buildAtOnce = roomPlayback;
+  engine.buildDue?.();
   const ahead = roomMediaSync.horizon(typeof lead === 'number' ? lead : document.hidden ? BG_LEAD : roomPlayback ? ROOM_LEAD : 0.12, roomPlayback, mediaRoute, roomPlayback && mediaRoute ? ctx.currentTime : 0);
   const now = ctx.currentTime;
   const firstEstimate = roomPlayback && (roomAudioClock === null || abs === 0) && !engine.vocalNow &&
@@ -1212,7 +1214,7 @@ function installRoomSong(next, at, replay808Style, replaySeed, mixSpin = false) 
   const changesLookahead = engine.alignsFinalPeakFor?.(next) !== engine.alignsFinalPeak;
   if ((mixSpin || changesLookahead) && at > ctx.currentTime) {
     engine.fadeRoomTail(at);
-    engine = new Engine(ctx, state, { vocal:vocalStem, trackQueuedNotes:true, destination:roomOutput, fixedPeakLatency:true });
+    engine = new Engine(ctx, state, { vocal:vocalStem, trackQueuedNotes:true, destination:roomOutput, fixedPeakLatency:true, buildAhead: true });
     seq = new Sequencer(engine, state);
   }
   engine.state = seq.s = state;
