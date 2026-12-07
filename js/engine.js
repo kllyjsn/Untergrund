@@ -1852,6 +1852,8 @@ export class Engine {
   reviseHits(track, pattern) {
     this.ukgVowelKeys?.audibility();
     if (!this.editableHits.length) return;
+    // An edit revises built hits and their ducks: queued notes are built first, so none restores a deleted hit's dip.
+    this.buildDue?.(Infinity);
     const now = this.ctx.currentTime, ready = now + HIT_EDIT_GUARD;
     this.pruneEditableHits(now);
     const removed = new Set(), removedDucks = [];
