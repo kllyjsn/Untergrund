@@ -4711,7 +4711,7 @@ export class Engine {
       const partials = this.filter('highpass', 2150, 0.65), drift = 1.63;
       partials.connect(lp);
       osc('sine', f, 0.42, lp);
-      const ring = osc('sine', f * 8, 0.74, partials);
+      const ring = osc('sine', f * 8, 0.47, partials);
       ring.frequency.setValueAtTime(f * (8 - drift * (0.65 - 0.47 * color)), t);
       ring.frequency.exponentialRampToValueAtTime(f * (8 + drift * (0.43 + 0.36 * color)), t + Math.max(0.23, len));
       const halo = osc('sine', f * 12, 0.28, partials);
