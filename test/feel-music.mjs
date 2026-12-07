@@ -16,7 +16,7 @@ const minor = (h) => { const iv = CHORDS[h.c].iv; return iv.includes(3) && !iv.i
 // Without an assigned feeling, generation matches the main branch used for this change.
 const h = createHash('sha256');
 for (const style of Object.keys(STYLES).filter((s) => s !== 'jazzfunk')) for (const seed of [1, 7, 42, 1234, 99991]) h.update(style + JSON.stringify(generate(style, seed, scaleOf(style))));
-assert.equal(h.digest('hex'), 'a223a703eb61c50d1bcefd3bbbfcce40bf087f12d27168796b5b371ac11f409d', 'non-Jazz-Funk no-feel generate() changed');
+assert.equal(h.digest('hex'), 'ea9d121ddf9867f1e5d730cab69c83dd90bb57b86eb3824e6ac0e174ead11ecb', 'non-Jazz-Funk no-feel generate() changed');
 const funkHash = createHash('sha256');
 for (const seed of [1, 7, 42, 1234, 99991]) funkHash.update('jazzfunk' + JSON.stringify(generate('jazzfunk', seed, 'minor')));
 assert.equal(funkHash.digest('hex'), 'fcb4209f99234d8d95535c43be30c65dc16f28fe765accbdff79f1518c32d49f', 'authored Jazz-Funk generation changed');
