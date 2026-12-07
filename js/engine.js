@@ -67,7 +67,7 @@ const GENRE_PALETTES = {
     name: 'uplift',
     chords: {
       default: EUPHORIC_CHORD,
-      7: { ...EUPHORIC_CHORD, piano: true, level: 1, cutoff: 5800 },
+      7: { ...EUPHORIC_CHORD, piano: true, level: 1, cutoff: 5800, eq: [[250, 0.8, -5]] },
       10: { ...EUPHORIC_CHORD, level: 0.5, attack: 0.055, release: 1.2, cutoff: 1800, spread: 13 },
       2: { ...EUPHORIC_CHORD, level: 1, attack: 0.05, release: 1.1 },
       4: { ...EUPHORIC_CHORD, wave: 'triangle', level: 0.7, attack: 0.012, release: 0.6, fm: 0.4 },
@@ -3338,6 +3338,7 @@ export class Engine {
     }
     if (color.piano) {
       const hp = this.filter('highpass', 160, 0.7), lp = this.filter('lowpass', color.cutoff, 0.6);
+      for (const band of color.eq || []) out = this.bodyFor(out, band);
       hp.connect(lp).connect(this.gain(color.level)).connect(out);
       return this.piano(t, v, iv, root, { ...p, rev: Math.min(0.2, p.rev) }, hp);
     }
