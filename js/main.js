@@ -294,6 +294,7 @@ function ensureAudio() {
 let songOver = false;
 function schedule(lead) {
   if (!playing || (songOver && !queuedRoomSwitch)) return;
+  engine.buildAtOnce = roomPlayback;
   engine.buildDue?.();
   const ahead = roomMediaSync.horizon(typeof lead === 'number' ? lead : document.hidden ? BG_LEAD : roomPlayback ? ROOM_LEAD : 0.12, roomPlayback, mediaRoute, roomPlayback && mediaRoute ? ctx.currentTime : 0);
   const now = ctx.currentTime;

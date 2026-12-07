@@ -1724,9 +1724,10 @@ export class Engine {
       };
     }
   }
-  // A hidden tab's timer is throttled, and a tick that comes late may come late again: both build at once.
+  // A hidden tab's timer is throttled, and a tick that comes late may come late again: both build at once. So does
+  // Club Room playback (`buildAtOnce`), whose longer lead is there to ride out a stalled main thread.
   openBatch(t) {
-    if (this.hidden() || this.tickGap > BUILD_AHEAD) { this.builds.atOnce++; return null; }
+    if (this.buildAtOnce || this.hidden() || this.tickGap > BUILD_AHEAD) { this.builds.atOnce++; return null; }
     return (this.batch = { first: t, recs: [], ops: [], joined: false });
   }
   closeBatch(b) {
@@ -1774,7 +1775,7 @@ export class Engine {
       // The first tick after Play has no gap to go by, so it builds at once.
       if (this.tickAt !== now) { this.tickGap = this.tickAt == null ? Infinity : now - this.tickAt; this.tickAt = now; }
       // Once the tab is hidden or the ticks come late, notes queued on time no longer wait for a tick near their build time.
-      if (this.hidden() || this.tickGap > BUILD_AHEAD) until = Infinity;
+      if (this.buildAtOnce || this.hidden() || this.tickGap > BUILD_AHEAD) until = Infinity;
     }
     while (q?.length && q[0].at <= until + 1e-9) this.join(q.shift());
   }
