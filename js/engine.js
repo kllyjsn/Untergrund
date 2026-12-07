@@ -5457,7 +5457,10 @@ export class Engine {
   // triangle for the wooden tone and a bandpassed click. CUTOFF sets brightness, DRIVE the grit.
   logdrum(t, st, sd, holdNext, sliding) {
     const c = this.ctx, p = this.state.params.acid, out = this.ch.acid.input;
-    const f = midiHz(48 + this.state.key + st.n + Math.round(p.tune) + this.harmRoot());
+    // Fold by octaves to G3 (196 Hz) and below, so high steps knock in the log-drum register instead of the 200-500 Hz low mids.
+    let m = 48 + this.state.key + st.n + Math.round(p.tune) + this.harmRoot();
+    while (m > 55) m -= 12;
+    const f = midiHz(m);
     const from = this.monoNote(t, f, sliding), len = holdNext ? sd * 2 : 0.1 + p.decay * 0.8, end = t + len + 0.3;
     const o = c.createOscillator(), o2 = c.createOscillator(); o2.type = 'triangle';
     o.frequency.setValueAtTime(sliding ? from : f * 2.4, t);
