@@ -1,6 +1,6 @@
 // Generate Next: song B lands on a downbeat of song A while the scheduler runs one lookahead ahead of the audio, the way
 // landSong does. Compares the outgoing song's last 300 ms against continuous playback of A.
-import { Engine, Sequencer, parseChain } from '/js/engine.js';
+import { Engine, Sequencer, parseChain, BUILD_AHEAD } from '/js/engine.js';
 import { liveSets, loadSets, withTakes, assertRootsReady } from '/js/livekit.js';
 import { song } from '/test/audio-quality-page.js';
 import { withStableAudioSums } from '/test/stable-audio-sums.js';
@@ -8,15 +8,19 @@ import { withStableAudioSums } from '/test/stable-audio-sums.js';
 const START = 0.05;
 const place = (seq, s, bar) => { const c = s.chainOn ? parseChain(s.chain) : []; if (bar && c.length > 1) { seq.chainPos = bar; seq.cur = c[(bar - 1) % c.length]; } };
 
-async function render({ a, aSeed, aFrom, b, bSeed, bars = 2, lead = 0.1, stay = false, after = 0.1, onEngine }) {
+// buildAhead: the realtime build queue, with the worker's 15 ms tick grid (tick: its period) instead of one tick per step.
+async function render({ a, aSeed, aFrom, b, bSeed, bars = 2, lead = 0.1, stay = false, after = 0.1, onEngine, buildAhead = false, tick = 0.015, builds, exact = false }) {
   const A = song(a, aSeed), B = song(b, bSeed);
   for (const s of [A, B]) { const sets = withTakes(liveSets(s)); await loadSets(sets); assertRootsReady(sets); }
   const fs = 48000, steps = bars * 16, sd = 60 / A.bpm / 4;
   return withStableAudioSums(async () => {
     const T0 = START + steps * sd, ctx = new OfflineAudioContext(2, Math.ceil((T0 + after) * fs), fs);
-    const e = new Engine(ctx, A, { realtime: false });
+    const e = new Engine(ctx, A, { realtime: false, buildAhead });
+    // A headless page reports itself hidden; the lead tests play the visible tab's path.
+    if (buildAhead) e.hidden = () => false;
     await e.outputReady;
     onEngine?.(e, ctx);
+    let k = 0;
     const seq = new Sequencer(e, A); place(seq, A, aFrom);
     let abs = aFrom * 16, t = START;
     const sw = abs + steps, end = sw + 16, q = 128 / fs;
@@ -30,12 +34,26 @@ async function render({ a, aSeed, aFrom, b, bSeed, bars = 2, lead = 0.1, stay = 
       e.editableHits.length = 0; e.handoffIn(t); if (e.recLock) e.recLock = new Map();
     };
     const step = () => {
+      e.buildDue?.();
       for (; abs < end && t < ctx.currentTime + lead + 1e-9; abs++) { if (!stay && abs === sw) land(); seq.tick(abs, t); t += e.stepDur; }
       e.flushUkgVowels?.();
-      if (abs < end) ctx.suspend(Math.ceil((t - lead) / q) * q).then(() => { step(); ctx.resume(); });
+      if (buildAhead) {
+        if (abs < end || e.nextBuildAt() != null) {
+          k = Math.max(k, Math.floor(ctx.currentTime / tick) + 1);
+          let at = Math.ceil(k * tick / q) * q;
+          const nb = e.nextBuildAt(), bq = nb == null ? Infinity : Math.max(Math.ceil(nb / q) * q, ctx.currentTime + q);
+          if (exact && bq < at) at = bq; else k++;
+          if (at < ctx.length / fs) ctx.suspend(at).then(() => { step(); ctx.resume(); });
+        }
+      }
+      else if (abs < end) ctx.suspend(Math.ceil((t - lead) / q) * q).then(() => { step(); ctx.resume(); });
     };
-    step();
-    return { buf: await ctx.startRendering(), cut: Math.floor(T0 * fs), fs };
+    // A visible tab's worker has ticked before the first note: the first tick after Play builds at once (no gap to go by).
+    if (buildAhead && tick <= BUILD_AHEAD) { e.buildDue(); k = 1; ctx.suspend(Math.ceil(tick / q) * q).then(() => { step(); ctx.resume(); }); }
+    else step();
+    const buf = await ctx.startRendering();
+    if (builds) Object.assign(builds, e.builds);
+    return { buf, cut: Math.floor(T0 * fs), fs };
   });
 }
 
@@ -82,7 +100,7 @@ export async function leadDiff(o) {
   const fs = 48000, out = {}, bufs = {};
   for (const lead of [0.12, 0.42, 1.5]) {
     let drop = null;
-    const { buf, cut } = await render({ ...o, b: o.a, bSeed: o.aSeed, lead, stay: true, onEngine: (e) => {
+    const { buf, cut } = await render({ ...o, b: o.a, bSeed: o.aSeed, lead, stay: true, buildAhead: true, onEngine: (e) => {
       const open = e.breakOpen.bind(e); e.breakOpen = (t, s) => { if (e.arrClosed && drop === null) drop = t; return open(t, s); };
     } });
     bufs[lead] = { buf, end: Math.round((drop ?? cut / fs) * fs) };
@@ -120,10 +138,10 @@ export async function hardBreakOpen(fallback) {
 
 // Continuous playback (or a handoff to `b`) at the 0.12, 0.42 and 1.5 s scheduler leads (`noHold` drops cancelAndHoldAtTime): the worst 10 ms block
 // of each against 0.12 s over the whole window, skipping blocks quieter than -100 dBFS (the silence before the first note).
-export async function leadMatch({ noHold = false, ...o }) {
-  const P = AudioParam.prototype, hold = P.cancelAndHoldAtTime, fs = 48000, n = Math.round(0.01 * fs), bufs = {};
+export async function leadMatch({ noHold = false, buildAhead = true, ...o }) {
+  const P = AudioParam.prototype, hold = P.cancelAndHoldAtTime, fs = 48000, n = Math.round(0.01 * fs), bufs = {}, builds = {};
   if (noHold) P.cancelAndHoldAtTime = undefined;
-  try { for (const lead of [0.12, 0.42, 1.5]) bufs[lead] = await render({ ...o, b: o.b ?? o.a, bSeed: o.bSeed ?? o.aSeed, lead, stay: o.b == null }); }
+  try { for (const lead of [0.12, 0.42, 1.5]) bufs[lead] = await render({ ...o, b: o.b ?? o.a, bSeed: o.bSeed ?? o.aSeed, lead, stay: o.b == null, buildAhead, builds: (builds[lead] = {}) }); }
   finally { P.cancelAndHoldAtTime = hold; }
   const { buf: ref, cut } = bufs[0.12], out = {};
   for (const lead of [0.42, 1.5]) {
@@ -135,6 +153,7 @@ export async function leadMatch({ noHold = false, ...o }) {
     }
     out[lead] = worst === -Infinity ? null : +worst.toFixed(1);
   }
+  if (o.report) out.builds = builds;
   return out;
 }
 
@@ -154,4 +173,26 @@ export async function lazyStarts() {
     ]) { key = k; f(); key = null; }
   } finally { S.start = start; }
   return { t, got };
+}
+
+// Every source the window starts, with the scheduler ticking every 15 ms (a visible tab: notes built BUILD_AHEAD before
+// they play), forced 1 s apart (every tick's gap is over BUILD_AHEAD, so each builds at its tick), and building at schedule
+// time as before the queue. No note may be lost or move: the three runs start the same sources at the same times, the
+// recorded piano's included, and no queued note is built after it was due.
+export async function forcedTicks(o) {
+  const A = AudioScheduledSourceNode.prototype, B = AudioBufferSourceNode.prototype, E = Engine.prototype;
+  const orig = [[A, 'start', A.start], [B, 'start', B.start], [E, 'recordedNote', E.recordedNote]], runs = {};
+  let got, piano;
+  for (const [P, k, f] of orig) P[k] = k === 'start' ? function (when = 0, ...r) { got.push(+when.toFixed(9)); return f.call(this, when, ...r); } : function (...a) { piano.push(+a[1].toFixed(9)); return f.apply(this, a); };
+  try {
+    for (const [k, more] of [['visible', { buildAhead: true }], ['forced', { buildAhead: true, tick: 1 }], ['schedule', {}]]) {
+      got = []; piano = []; const builds = {};
+      // Up to the window's end: past it, a run's ticks stop with the render, so its last notes may not be scheduled.
+      const { cut, fs } = await render({ ...o, b: o.a, bSeed: o.aSeed, stay: true, lead: 1.5, ...more, builds }), end = (x) => x < cut / fs;
+      runs[k] = { starts: got.filter(end).sort((x, y) => x - y), piano: piano.filter(end).sort((x, y) => x - y), builds };
+    }
+  } finally { for (const [P, k, f] of orig) P[k] = f; }
+  const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+  return Object.fromEntries(Object.entries(runs).map(([k, r]) => [k, { sources: r.starts.length, piano: r.piano.length, builds: r.builds,
+    same: same(r.starts, runs.schedule.starts) && same(r.piano, runs.schedule.piano) }]));
 }
