@@ -127,9 +127,14 @@ jobs:
       - name: Smoke test server.mjs (SC_MOCK=1)
         run: scripts/smoke.sh
 
-  test-audio:
+  test-audio-shard:
+    name: test-audio (${{ matrix.shard }}/4)
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     env:
       CHROME_PATH: /usr/bin/google-chrome
     steps:
@@ -139,7 +144,16 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm run test:audio
+      - run: node scripts/test-audio.mjs --shard ${{ matrix.shard }}/4
+
+  # Keeps the check named test-audio: it passes only when every shard did.
+  test-audio:
+    needs: test-audio-shard
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - run: test "${{ needs.test-audio-shard.result }}" = success
 
   true-peak:
     name: true-peak (${{ matrix.shard }}/6)

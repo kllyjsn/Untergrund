@@ -6,14 +6,21 @@ import { clipCurve, satCurve, peakGuardCurve } from '../js/dsp.js';
 import { baselineOf, compare, report } from '../scripts/audio-benchmark.mjs';
 import { withChrome } from './chrome.mjs';
 import { stringStopSections } from '../js/hiphop.js';
-import './render-determinism.mjs';
+
+// --shard k/n (CI, scripts/test-audio.mjs): the Chrome blocks below go round-robin to the shards, in file order; the
+// synthetic checks run on every shard. Without it every block runs.
+const [shardK, shardN] = (process.argv[process.argv.indexOf('--shard') + 1] || '1/1').split('/').map(Number);
+let unit = 0;
+const mine = () => unit++ % shardN === shardK - 1;
+const chrome = (fn, o) => (mine() ? withChrome(fn, o) : undefined);
+if (mine()) await import('./render-determinism.mjs');
 
 const fallbackGuard = peakGuardCurve();
 assert.equal(fallbackGuard[5120], 0.5, 'fallback guard preserves the linear range');
 assert.ok(Math.abs(fallbackGuard.at(-1) - 10 ** (-2.6 / 20)) < 1e-7, 'fallback guard caps the shaped samples at −2.6 dBFS before reconstruction');
 console.log('Jazz-Funk fallback guard preserves quiet samples and adds 0.4 dB of sample-ceiling headroom');
 
-const finalPeakGuard = await withChrome((run) => run(`(async () => {
+const finalPeakGuard = await chrome((run) => run(`(async () => {
   const { Engine } = await import('/js/engine.js');
   const { song } = await import('/test/audio-quality-page.js');
   const { dbtp, samplePeakDb } = await import('/js/loudness.js');
@@ -47,7 +54,7 @@ const finalPeakGuard = await withChrome((run) => run(`(async () => {
 })()`));
 if (finalPeakGuard) console.log('Jazz-Funk final limiter: transparent quiet gain, intersample peak after boost, and exact Trap bypass passed');
 
-const hardHookEntry = await withChrome(run => run(`(async () => {
+const hardHookEntry = await chrome(run => run(`(async () => {
   const { song, render } = await import('/test/audio-quality-page.js');
   const { router, stemList } = await import('/js/stems.js');
   const state = song('hardtechno', 42), ids = stemList(state), starts = new Set();
@@ -103,7 +110,7 @@ if (hardHookEntry) {
   console.log('Hard Techno: six audible Hann entries without a detached strike');
 }
 
-const midiPeakLatency = await withChrome(run => run(`(async () => {
+const midiPeakLatency = await chrome(run => run(`(async () => {
   const { Engine } = await import('/js/engine.js');
   const { song } = await import('/test/audio-quality-page.js');
   const fs = 48000, ctx = new OfflineAudioContext(2, 4096, fs);
@@ -171,7 +178,7 @@ const midiPeakLatency = await withChrome(run => run(`(async () => {
 })()`));
 if (midiPeakLatency) console.log('Live Trap and Room Boom Bap add zero delay; MIDI and sync account for Jazz-Funk lookahead only');
 
-const fixedRoomLatency = await withChrome(run => run(`(async () => {
+const fixedRoomLatency = await chrome(run => run(`(async () => {
   const { Engine } = await import('/js/engine.js');
   const { song } = await import('/test/audio-quality-page.js');
   const ctx = new OfflineAudioContext(2, 4096, 48000), state = song('jazzfunk', 42);
@@ -194,7 +201,7 @@ const fixedRoomLatency = await withChrome(run => run(`(async () => {
 })()`));
 if (fixedRoomLatency) console.log('Queued Room decks fix their latency before the first downbeat is scheduled');
 
-const roomLimiterRetired = await withChrome(run => run(`(async () => {
+const roomLimiterRetired = await chrome(run => run(`(async () => {
   const { Engine } = await import('/js/engine.js');
   const { song } = await import('/test/audio-quality-page.js');
   const fs = 48000, ctx = new OfflineAudioContext(2, fs / 3, fs), sources = [];
@@ -230,7 +237,7 @@ const roomLimiterRetired = await withChrome(run => run(`(async () => {
 })()`));
 if (roomLimiterRetired) console.log('Room handoffs retire both outgoing peak limiter nodes and control sources');
 
-const mixedLimiterAligned = await withChrome(run => run(`(async () => {
+const mixedLimiterAligned = await chrome(run => run(`(async () => {
   const { Engine } = await import('/js/engine.js');
   const { song } = await import('/test/audio-quality-page.js');
   const fs = 48000, len = fs / 2, delay = Math.ceil(fs * 0.003) + 8;
@@ -257,7 +264,7 @@ const mixedLimiterAligned = await withChrome(run => run(`(async () => {
 })()`));
 if (mixedLimiterAligned) console.log('Jazz-Funk entry and exit preserve a sustained tone at unity gain');
 
-const liveHandoffFixedTaps = await withChrome(run => run(`(async () => {
+const liveHandoffFixedTaps = await chrome(run => run(`(async () => {
   const { Engine, Sequencer, parseChain } = await import('/js/engine.js');
   const { finalPeakLookaheadFrames } = await import('/js/peak-limiter.js');
   const { song } = await import('/test/audio-quality-page.js');
@@ -296,7 +303,7 @@ if (liveHandoffFixedTaps) console.log('Live Jazz-Funk handoffs use an equal-powe
 for (const args of [[48000, 0, 4220], [48000, 4220, 1790], [8000, 1790, 4220], [NaN, 1790, 4220], [Infinity, 1790, 4220], [48000, 1790, 4220, 0], [48000, 1790, 4220, -16], [48000, 1790, 4220, NaN]]) {
   assert.throws(() => stringStopSections(...args), RangeError);
 }
-const stringsStop = await withChrome((run) => run(`(async () => {
+const stringsStop = await chrome((run) => run(`(async () => {
   const { HIPHOP, stringStopSections } = await import('/js/hiphop.js');
   const { Engine } = await import('/js/engine.js');
   const { defaultState, STYLES } = await import('/js/state.js');
@@ -351,7 +358,7 @@ const stringsStop = await withChrome((run) => run(`(async () => {
 })()`));
 if (stringsStop) console.log('G-Funk strings stop band: 16 dB cap without boosts, body/air at 22.05–192 kHz, finite impulses, genre/instrument scope, empty and silent PCM passed');
 
-const velvetWhistle = await withChrome((run) => run(`(async () => {
+const velvetWhistle = await chrome((run) => run(`(async () => {
   const { Engine, paletteColor } = await import('/js/engine.js');
   const { song } = await import('/test/audio-quality-page.js');
   const s = song('deephouse', 42), ctx = new OfflineAudioContext(2, 48000, 48000);
@@ -382,7 +389,7 @@ if (velvetWhistle) {
   console.log('Velvet whistle: >30 dB rejection at 2.6–3 kHz; body and air within 2 dB; cached and playback-scoped');
 }
 
-const deepHouseBuild = await withChrome((run) => run(`(async () => {
+const deepHouseBuild = await chrome((run) => run(`(async () => {
   const { Engine, Sequencer } = await import('/js/engine.js');
   const { song } = await import('/test/audio-quality-page.js');
   const s = song('deephouse', 42);
@@ -408,7 +415,7 @@ if (deepHouseBuild) {
   assert(deepHouseBuild.every((rise) => rise > 0.02), `Deep House build gain rises within every bar: ${deepHouseBuild}`);
 }
 
-const chordsFill = await withChrome((run) => run(`(async () => {
+const chordsFill = await chrome((run) => run(`(async () => {
   const { Engine } = await import('/js/engine.js');
   const { defaultState } = await import('/js/state.js');
   const rate = 48000, fillAt = 0.5, first = fillAt * rate;
@@ -480,7 +487,7 @@ if (chordsFill) {
 }
 
 
-const phonkWidth = await withChrome((run) => run(`(async () => {
+const phonkWidth = await chrome((run) => run(`(async () => {
   const { Engine } = await import('/js/engine.js');
   const { defaultState } = await import('/js/state.js');
   const ctx = new OfflineAudioContext(2, 2048, 48000);
@@ -506,7 +513,7 @@ if (phonkWidth) {
 
 // Include the approach to a breakdown and the return to the drop: a late
 // cancel-and-hold/ramp changes the filter *before* the breakdown's downbeat.
-const exportNull = await withChrome((run) => run(`(async () => {
+const exportNull = await chrome((run) => run(`(async () => {
   const { withStableAudioSums } = await import('/test/stable-audio-sums.js');
   const original = AudioNode.prototype.connect;
   try { await withStableAudioSums(() => { throw Error('expected'); }); }
@@ -733,7 +740,7 @@ for (const pcm of [tone(800, 0.04), tone(800, 2, 1e-6), new Float32Array(sec(2))
 
 console.log('audio quality metrics: synthetic checks passed');
 
-const vowelAutomation = await withChrome(run => run(`(async () => {
+const vowelAutomation = await chrome(run => run(`(async () => {
   const { song } = await import('/test/audio-quality-page.js');
   const { renderBars } = await import('/js/render.js');
   const { VowelDuck } = await import('/js/vowel-duck.js');
@@ -768,7 +775,7 @@ const vowelAutomation = await withChrome(run => run(`(async () => {
 })()`));
 if (vowelAutomation) console.log('UKG 64-bar offline vowel automation: ' + JSON.stringify(vowelAutomation));
 
-const drill = await withChrome(async (run) => {
+const drill = await chrome(async (run) => {
   const paletteControls = await run(`(async () => {
     const { song } = await import('/test/audio-quality-page.js');
     const { Engine } = await import('/js/engine.js');
@@ -1030,13 +1037,13 @@ if (drill) {
   assert.equal(baselineOf(extreme), baselineOf(normal));
   assert(compare(normal, extreme).ok, 'advisory changes are not repeat-check failures');
   console.log('audio quality metrics: render and non-gating report checks passed');
-} else {
+} else if (drill === null) {
   console.log('audio quality metrics: kick window test skipped (Chrome unavailable)');
 }
 
 // A piano riff outside Deep House renders exactly as on main dff67e5, before the Deep House riff carve (#490): no cymbal or
 // chord dip is inserted and only claps and hats lift its attacks. Regenerate the hash only for an intended UKG sound change.
-const riffOutsideDeepHouse = await withChrome((run) => run(`(async () => {
+const riffOutsideDeepHouse = await chrome((run) => run(`(async () => {
   const q = await import('/test/audio-quality-page.js');
   const { withStableAudioSums } = await import('/test/stable-audio-sums.js');
   const s = q.song('ukg', 5);
@@ -1058,7 +1065,7 @@ if (riffOutsideDeepHouse) {
 // Deep House plays its riff, Stop lands while a queued onset's cymbal dip is still pending, the set switches to UKG with a
 // deepkeys riff and Play starts 20 ms later: the whole UKG section (over 8 s) matches main dff67e5, so no carve or its
 // release survives Stop or the style switch.
-const stopThenSwitch = await withChrome((run) => run(`import('/test/stop-switch-page.js').then((m) => m.stopSwitch())`));
+const stopThenSwitch = await chrome((run) => run(`import('/test/stop-switch-page.js').then((m) => m.stopSwitch())`));
 if (stopThenSwitch) {
   assert.ok(stopThenSwitch.queued > 0 && stopThenSwitch.ukgNotes > 0 && stopThenSwitch.seconds > 8);
   assert.equal(stopThenSwitch.carved, false, 'riff carves stay in the graph after Stop and a switch to UKG');
@@ -1070,7 +1077,7 @@ if (stopThenSwitch) {
 // scheduler 0.1 s ahead: the cymbal carves leave the graph at the switch, the UKG section (over 8 s) matches a render where
 // Deep House never inserted one, and the release leaves Deep House's audio before the downbeat untouched.
 // Generate Next: the outgoing song plays to its last sample unchanged while the incoming song's settings wait for the downbeat.
-const handoffs = await withChrome((run) => run(`import('/test/handoff-lookahead-page.js').then(async (m) => ({
+const handoffs = await chrome((run) => run(`import('/test/handoff-lookahead-page.js').then(async (m) => ({
   'Deep House -> UKG': await m.handoff({ a: 'deephouse', aSeed: 11, aFrom: 80, b: 'ukg', bSeed: 9359 }),
   'UKG -> Deep House': await m.handoff({ a: 'ukg', aSeed: 9359, aFrom: 40, b: 'deephouse', bSeed: 11 }),
   'Breaks -> UKG': await m.handoff({ a: 'breaks', aSeed: 1234, aFrom: 40, b: 'ukg', bSeed: 9359 }) }))`));
@@ -1083,7 +1090,7 @@ if (handoffs) {
 
 // A drop out of a closed break: breakOpen runs one scheduler lead early, and the break's filter sweep still plays out to
 // the downbeat at every lead (visible tab, Club Room, hidden tab), with or without cancelAndHoldAtTime (Firefox).
-const drops = await withChrome((run) => run(`import('/test/handoff-lookahead-page.js').then(async (m) => {
+const drops = await chrome((run) => run(`import('/test/handoff-lookahead-page.js').then(async (m) => {
   const o = { a: 'deephouse', aSeed: 11, aFrom: 72, bars: 8, after: 1 }, out = { leads: await m.leadDiff(o) };
   for (const lead of [0.12, 0.42, 1.5]) for (const fallback of [false, true]) out[lead + (fallback ? ' fallback' : '')] = await m.dropSweep({ ...o, lead, fallback });
   return out; })`));
@@ -1106,7 +1113,7 @@ if (drops) {
 
 // Sources the engine builds on first use start at the note that built them, so continuous playback does not depend on the
 // scheduler lead: Trance's and Acid's bass banks at the 0.42 and 1.5 s leads match 0.12 s, with or without cancelAndHoldAtTime.
-const lazy = await withChrome((run) => run(`import('/test/handoff-lookahead-page.js').then(async (m) => {
+const lazy = await chrome((run) => run(`import('/test/handoff-lookahead-page.js').then(async (m) => {
   const w = { trance: { a: 'trance', aSeed: 11, aFrom: 8, bars: 8 }, acid: { a: 'acid', aSeed: 11, aFrom: 16, bars: 8 } }, leads = {};
   for (const [k, o] of Object.entries(w)) for (const noHold of [false, true]) leads[k + (noHold ? ', no hold' : '')] = await m.leadMatch({ ...o, noHold });
   return { leads, starts: await m.lazyStarts() };
@@ -1131,14 +1138,16 @@ if (lazy) {
 // breakOpen window (bars 72-81, the drop at 15.66 s cancels an arrAuto ramp) and Hard Techno into Breaks keep only the
 // per-note creation-time class (R&B -60, Pop -36.6 from its recorded piano, Deep House -57.7 from the kick rumble, Breaks'
 // kit -61.3 dBr), which the next PR takes to -90.
-const cuts = await withChrome((run) => run(`import('/test/handoff-lookahead-page.js').then(async (m) => {
-  const w = { hardtechno: { a: 'hardtechno', aSeed: 11, aFrom: 32, bars: 8 }, rnb: { a: 'rnb', aSeed: 11, aFrom: 8, bars: 8 },
-    pop: { a: 'pop', aSeed: 11, aFrom: 8, bars: 8 }, deephouse: { a: 'deephouse', aSeed: 11, aFrom: 72, bars: 10 },
-    'hardtechno to breaks': { a: 'hardtechno', aSeed: 11, aFrom: 32, b: 'breaks', bSeed: 1234 } }, leads = {};
-  for (const [k, o] of Object.entries(w)) for (const noHold of [false, true]) leads[k + (noHold ? ', no hold' : '')] = await m.leadMatch({ ...o, noHold });
-  return leads;
-})`));
-if (cuts) {
+// One Chrome per window, so a shard takes windows rather than the whole block.
+const cutWindows = { hardtechno: { a: 'hardtechno', aSeed: 11, aFrom: 32, bars: 8 }, rnb: { a: 'rnb', aSeed: 11, aFrom: 8, bars: 8 },
+  pop: { a: 'pop', aSeed: 11, aFrom: 8, bars: 8 }, deephouse: { a: 'deephouse', aSeed: 11, aFrom: 72, bars: 10 },
+  'hardtechno to breaks': { a: 'hardtechno', aSeed: 11, aFrom: 32, b: 'breaks', bSeed: 1234 } }, cuts = {};
+for (const [k, o] of Object.entries(cutWindows)) {
+  const r = await chrome((run) => run(`import('/test/handoff-lookahead-page.js').then(async (m) => ({
+    '': await m.leadMatch({ ...${JSON.stringify(o)}, noHold: false }), ', no hold': await m.leadMatch({ ...${JSON.stringify(o)}, noHold: true }) }))`));
+  if (r) for (const [s, v] of Object.entries(r)) cuts[k + s] = v;
+}
+if (Object.keys(cuts).length) {
   const bar = { hardtechno: null, rnb: -58, pop: -35, deephouse: -55, 'hardtechno to breaks': -60 };
   for (const [k, r] of Object.entries(cuts)) for (const [lead, worst] of Object.entries(r)) {
     const b = bar[k.split(',')[0]];
@@ -1151,7 +1160,7 @@ if (cuts) {
 // (no frame carries over a tenth of a change, nothing strays outside it, and the fade settles without a late snap), and a
 // Pause before the downbeat keeps the outgoing song's values, with or without cancelAndHoldAtTime. Leaving Hard Techno,
 // by Generate Next or by Stop then Play, gives the section gain back and starts the next visit from a fresh record.
-const tick = await withChrome((run) => run(`import('/test/first-tick-page.js').then(async (m) => {
+const tick = await chrome((run) => run(`import('/test/first-tick-page.js').then(async (m) => {
   const B = { a: 'breaks', aSeed: 1234, aFrom: 16 }, HT = [2, 'hardtechno', 11];
   const into = (a, aSeed, aFrom, more = {}) => ({ a, aSeed, aFrom, switches: [HT], ...more });
   const out = (more = {}) => ({ ...B, switches: [HT, [4, 'breaks', 1234]], ...more });
@@ -1203,7 +1212,7 @@ if (tick) {
   console.log('hard techno first tick: fades on the downbeat, a Pause keeps the outgoing values, a second visit lands like a fresh one, leaving gives the section gain back');
 }
 
-const barSwitch = await withChrome((run) => run(`import('/test/stop-switch-page.js').then(async (m) => ({
+const barSwitch = await chrome((run) => run(`import('/test/stop-switch-page.js').then(async (m) => ({
   carve: await m.barSwitch(), bare: await m.barSwitch({ bare: true }),
   full: await m.barSwitch({ quiet: false }), kept: await m.barSwitch({ quiet: false, keep: true }) }))`));
 if (barSwitch) {
@@ -1219,7 +1228,7 @@ if (barSwitch) {
 
 // Generate Next out of a Deep House riff at every scheduler lead, with and without cancelAndHoldAtTime: the outgoing bar keeps
 // its carve dips exactly as with no release, nothing on a carve acts before the downbeat, and the filters are gone a bar later.
-const carveLeads = await withChrome((run) => run(`import('/test/stop-switch-page.js').then(async (m) => {
+const carveLeads = await chrome((run) => run(`import('/test/stop-switch-page.js').then(async (m) => {
   const o = { quiet: false, dhFrom: 78, dhBars: 2, ukgSeconds: 2.5 }, r = {};
   for (const lead of [0.12, 0.42, 1.5]) for (const noHold of [false, true]) {
     r[lead + (noHold ? ' s, no hold' : ' s')] = { full: await m.barSwitch({ ...o, lead, noHold }), kept: await m.barSwitch({ ...o, lead, noHold, keep: true }) };
