@@ -375,7 +375,7 @@ function generatePattern(style, seed, scaleName, starter, feel = null, keepScale
     Object.assign(params.clap, { tone: 900, decay: 0.35 });
     Object.assign(params.perc, { tune: 90 + r() * 120, metal: 0.8, noise: 0.5, bend: 0.7 });
     Object.assign(params.acid, { wave: 0.65, cutoff: 720, reso: 3.5, envmod: 0.43, drive: 0.31, decay: 0.19 });
-    master.duck = 0.6; master.drive = 0.55;
+    master.duck = 0.6; master.drive = 0.35;
   } else if (style === 'acid') {
     S.ch = pick(r, hatTemplates);
     S.oh = offbeatOH;
