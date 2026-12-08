@@ -2,6 +2,28 @@ import assert from 'node:assert/strict';
 import { withChrome } from './chrome.mjs';
 
 const checked = await withChrome(async (run) => {
+  const demo = await run(`(async () => {
+    const page = document.createElement('iframe');
+    page.src = '/pricing/index.html';
+    await new Promise(resolve => { page.onload = resolve; document.body.append(page); });
+    const doc = page.contentDocument;
+    const player = doc.querySelector('.plan-demo iframe');
+    const picks = [...doc.querySelectorAll('.plan-demo-choices a')];
+    const ids = [new URL(player.contentWindow.location.href).searchParams.get('t')];
+    for (const pick of picks.slice(1)) {
+      const loaded = new Promise(resolve => player.addEventListener('load', resolve, { once: true }));
+      pick.click();
+      await loaded;
+      ids.push(new URL(player.contentWindow.location.href).searchParams.get('t'));
+    }
+    const result = { prompts: doc.querySelectorAll('.plan-demo-prompt').length, picks: picks.length, ids,
+      player: player.contentWindow.location.pathname, playback: Boolean(player.contentDocument.querySelector('#play')) };
+    page.remove();
+    return result;
+  })()`);
+  assert.deepEqual(demo, { prompts: 1, picks: 3, ids: ['mxbem3i2-lc3vms', 'mx9srm01-ayy8wn', 'mx9sq9w2-tornnm'],
+    player: '/embed.html', playback: true });
+
   const result = await run(`(async () => {
     const realFetch = window.fetch.bind(window);
     const waitFor = async (find) => {
@@ -146,3 +168,4 @@ const checked = await withChrome(async (run) => {
 });
 console.log(checked ? 'Pro checkout path passed: free result, private prompt, account choices and explicit checkout'
   : 'Pro checkout path skipped, Chrome not installed');
+if (checked) console.log('Pricing demo passed: one prompt, three public arrangement selections, existing player');
