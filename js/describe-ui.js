@@ -1,7 +1,7 @@
 // "Describe it" box on Create + Studio: type or tap what you want, get a one-line receipt with undo.
 import { h } from './ui.js';
 import { parse, applyEdits, genreOf, suggest, chipsFor, mergeEdits, needsMix, mixAdjust, heard, fallbackEdits } from './describe.js';
-import { privacyOptOut } from './analytics.js';
+import { privacyOptOut, track } from './analytics.js';
 import { isSongPrompt as isPlanPrompt, promptGenre, rulePlan, planEdits, planLyrics, validatePlan, lyricLines } from './song-plan.js';
 import { cleanLyrics, splitLyrics, lyricTimeline, lyricLabels, lyricsText, LIMITS } from './lyrics.js';
 import { barsLabel } from './scope.js';
@@ -34,8 +34,9 @@ const draftErrors = {
   rate_limited: 'Too many draft requests. Try again in a minute.',
 };
 
-function proPlansLink(label, prompt) {
+function proPlansLink(label, prompt, event) {
   return h('a', { class: 'describe-pro-link', href: '/pricing', onclick: () => {
+    track(event);
     const text = prompt().trim().slice(0, PRO_DRAFT_PROMPT_LIMIT);
     try {
       if (text) sessionStorage.setItem(PRO_PROMPT_KEY, text);
@@ -45,7 +46,7 @@ function proPlansLink(label, prompt) {
 }
 
 export function compareArrangements(fromPrompt) {
-  const link = proPlansLink('Compare three arrangements · Pro', () => draft || (fromPrompt ? lastSongPrompt : ''));
+  const link = proPlansLink('Compare three arrangements · Pro', () => draft || (fromPrompt ? lastSongPrompt : ''), 'pro_compare_click');
   link.hidden = true;
   draftsEnabled().then((enabled) => { link.hidden = !enabled; });
   return link;
@@ -258,7 +259,7 @@ export function describeBar(ctx) {
     }
     if (hint) {
       receipt.append(h('div', { class: 'describe-line' }, h('span', { class: 'describe-note' }, hint.note),
-        hint.plans ? proPlansLink('See Studio Pro', () => input.value) : null,
+        hint.plans ? proPlansLink('See Studio Pro', () => input.value, 'pro_upsell_click') : null,
         ...hint.suggestions.map((s) => h('button', { type: 'button', class: 'describe-chip sm', onclick: () => run(s) }, s))));
       if (hint.drafts) receipt.append(h('div', { class: 'describe-line describe-drafts', role: 'group', 'aria-label': 'Song drafts' },
         ...hint.drafts.specs.map((spec, i) => {

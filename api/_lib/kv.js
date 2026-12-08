@@ -3,6 +3,7 @@ import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { redisEnv, redis } from './crate.js';
+import { proFunnelScripts } from './pro-funnel.js';
 
 export const redisKv = () => (redisEnv() ? { kind: 'redis', cmd: (args) => redis(args.map(String)), pipe: redisPipe } : null);
 
@@ -98,7 +99,7 @@ const migrateTwin = (call, p, from, into, limit) => {
 // `scripts` maps a Lua source to a JS twin (call, KEYS, ARGV) so EVAL/EVALSHA work in memory; `delay` (ms) jitters every
 // command to shake out races in tests; `count` tallies commands the way Upstash bills them (each redis.call inside EVAL too).
 export function memoryKv({ file = '', scripts = {}, delay = 0 } = {}) {
-  scripts = { ...scripts, [compareAndWrite]: guardedTwin(), [migrateAccount]: guardedTwin(migrateTwin),
+  scripts = { ...proFunnelScripts, ...scripts, [compareAndWrite]: guardedTwin(), [migrateAccount]: guardedTwin(migrateTwin),
     [incrementWindow]: (call, [key], [seconds]) => {
       const n = call('INCR', key);
       if (n === 1) call('EXPIRE', key, seconds);

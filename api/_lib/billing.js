@@ -2,6 +2,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import { accountFromSession, allow, authEnabled } from './accounts.js';
 import { aiEnv } from './describe-ai.js';
 import { PRO_PRICE_CENTS } from '../../js/pro-plan.js';
+import { syncLiveProBadge } from './pro-funnel.js';
 
 const LIVE_ORIGIN = 'https://www.untergrund.sh';
 const MAX_WEBHOOK_BYTES = 512 * 1024;
@@ -174,8 +175,12 @@ export async function handleBillingWebhook(req, { kv, env = process.env, fetchIm
     const version = await kv.cmd(['INCR', key(cfg, 'sync', account)]);
     const current = await membership(stripeApi(cfg, fetchImpl), cfg, resource.customer, account);
     const k = badgeKey(cfg, account);
-    await kv.cmd(['ZADD', k, version, `${version}:${current.state === 'active' ? '1' : '0'}`]);
-    await kv.cmd(['ZREMRANGEBYRANK', k, 0, -2]);
+    const active = current.state === 'active';
+    if (cfg.mode === 'live') await syncLiveProBadge(kv, k, version, active, new Date(now).toISOString().slice(0, 10));
+    else {
+      await kv.cmd(['ZADD', k, version, `${version}:${active ? '1' : '0'}`]);
+      await kv.cmd(['ZREMRANGEBYRANK', k, 0, -2]);
+    }
   }
   return result(200, { received: true });
 }

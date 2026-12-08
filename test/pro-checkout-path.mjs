@@ -66,6 +66,9 @@ const checked = await withChrome(async (run) => {
       event.preventDefault();
     });
     document.body.innerHTML = '<div id="app"></div>';
+    const { onTrack } = await import('/js/analytics.js');
+    const proEvents = [];
+    onTrack((name, props) => { if (name.startsWith('pro_')) proEvents.push([name, props]); });
     await import('/js/main.js');
     const q = selector => document.querySelector(selector);
     const compare = '.np-caption .describe-pro-link:not([hidden])';
@@ -140,7 +143,7 @@ const checked = await withChrome(async (run) => {
     const restored = describeBar({ style: () => 'deephouse', state: () => ({}) }).querySelector('input').value;
     return { before, brief, message, fromUpsell, fromResult, labels, guestLabels, loginTitle, signupTitle, checkoutLabel,
       signupHidden, beforeCheckout, afterAuth, actions, checkout, navigations, restored, resetLink,
-      songBrief, fromPromptResult, fromGenreSwitch };
+      songBrief, fromPromptResult, fromGenreSwitch, proEvents };
   })()`);
   assert.equal(result.before, false, 'no result upsell before free generation');
   assert.match(result.message, /Sign in or create an account/);
@@ -164,6 +167,8 @@ const checked = await withChrome(async (run) => {
   assert.deepEqual(result.navigations.map(url => new URL(url).pathname), Array(4).fill('/pricing').concat('/c/pay/fixture'));
   assert.ok(result.navigations.every(url => !new URL(url).search && !new URL(url).hash));
   assert.equal(result.restored, result.brief);
+  assert.deepEqual(result.proEvents, ['pro_upsell_click', 'pro_compare_click', 'pro_compare_click', 'pro_compare_click',
+    'pro_pricing_view', 'pro_account_complete', 'pro_checkout_start'].map(n => [n, {}]));
   return true;
 });
 console.log(checked ? 'Pro checkout path passed: free result, private prompt, account choices and explicit checkout'
