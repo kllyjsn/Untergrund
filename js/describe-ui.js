@@ -12,17 +12,44 @@ import { singAvailable, singSong, hasStem, singRequest } from './sing.js';
 import { SING_VOICES } from './sing-score.js';
 import { PRO_DRAFT_PROMPT_LIMIT, PRO_DRAFTS_PER_SET } from './pro-plan.js';
 
-let last = null, hint = null, draft = '', recent = null, net = null, ticket = 0;
+const PRO_PROMPT_KEY = 'untergrund.pro-prompt';
+function restoreProPrompt() {
+  try {
+    const text = sessionStorage.getItem(PRO_PROMPT_KEY) || '';
+    sessionStorage.removeItem(PRO_PROMPT_KEY);
+    return text.slice(0, PRO_DRAFT_PROMPT_LIMIT);
+  } catch { return ''; }
+}
+
+let last = null, hint = null, draft = restoreProPrompt(), recent = null, net = null, ticket = 0;
+let lastSongPrompt = '';
 let lyricsDraft = '', lyricsOpen = false, planOff = false, view = null;
 let draftAvailability;
 const draftsEnabled = () => draftAvailability ??= fetch('/api/song-drafts')
   .then((res) => res.ok && res.json()).then((data) => data?.enabled === true).catch(() => false);
 const draftErrors = {
-  sign_in_required: 'Sign in with SoundCloud to use Studio Pro drafts.',
+  sign_in_required: 'Sign in or create an account to use Studio Pro drafts.',
   pro_required: 'Multiple drafts are included with Studio Pro.',
   monthly_limit: 'You’ve used this month’s Pro draft sets. Your allowance resets on the first of next month (UTC).',
   rate_limited: 'Too many draft requests. Try again in a minute.',
 };
+
+function proPlansLink(label, prompt) {
+  return h('a', { class: 'describe-pro-link', href: '/pricing', onclick: () => {
+    const text = prompt().trim().slice(0, PRO_DRAFT_PROMPT_LIMIT);
+    try {
+      if (text) sessionStorage.setItem(PRO_PROMPT_KEY, text);
+      else sessionStorage.removeItem(PRO_PROMPT_KEY);
+    } catch {}
+  } }, label);
+}
+
+export function compareArrangements(fromPrompt) {
+  const link = proPlansLink('Compare three arrangements · Pro', () => draft || (fromPrompt ? lastSongPrompt : ''));
+  link.hidden = true;
+  draftsEnabled().then((enabled) => { link.hidden = !enabled; });
+  return link;
+}
 // A song prompt goes to /api/song-plan (an env-gated LLM); null when it's off, slow or wrong, and the local rules plan instead.
 async function askPlan(prompt, lyrics, style) {
   if (planOff || (typeof navigator !== 'undefined' && navigator.onLine === false)) return null;
@@ -231,7 +258,7 @@ export function describeBar(ctx) {
     }
     if (hint) {
       receipt.append(h('div', { class: 'describe-line' }, h('span', { class: 'describe-note' }, hint.note),
-        hint.plans ? h('a', { class: 'describe-pro-link', href: '/pricing' }, 'See plans') : null,
+        hint.plans ? proPlansLink('See Studio Pro', () => input.value) : null,
         ...hint.suggestions.map((s) => h('button', { type: 'button', class: 'describe-chip sm', onclick: () => run(s) }, s))));
       if (hint.drafts) receipt.append(h('div', { class: 'describe-line describe-drafts', role: 'group', 'aria-label': 'Song drafts' },
         ...hint.drafts.specs.map((spec, i) => {
@@ -353,6 +380,7 @@ export function describeBar(ctx) {
     const src = text || plan.lyrics[0]?.lines[0]?.t || 'lyrics';
     const label = `“${src.length > 32 ? src.slice(0, 31) + '…' : src}”`;
     hint = recent = net = null;
+    lastSongPrompt = text;
     draft = ''; lyricsDraft = '';
     lyricsOpen = false;
     ctx.prompted?.(text || plan.lyrics[0]?.lines[0]?.t || '');
@@ -386,6 +414,7 @@ export function describeBar(ctx) {
   }
 
   function applySongSpec(text, spec, meta, kind = 'song') {
+    lastSongPrompt = text;
     hint = null; draft = ''; recent = null; net = null;
     const label = `“${text.length > 32 ? text.slice(0, 31) + '…' : text}”`;
     const bars = spec.sections.reduce((a, x) => a + x.bars, 0);
@@ -410,6 +439,7 @@ export function describeBar(ctx) {
     };
     // `last` is set before the page rebuilds so the new box paints this receipt.
     if (genre) {
+      lastSongPrompt = '';
       // The rest of the edits land on the new song before it is played and saved to the CRATE.
       ctx.switchGenre(genre, (s) => {
         const r = applyEdits(s, edits, { seed, style: genre });
