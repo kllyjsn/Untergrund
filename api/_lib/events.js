@@ -7,6 +7,7 @@ import { tasteReport, toMarkdown as tasteMarkdown } from './taste.js';
 import { EXPERIMENTS, ARMS, XP_ID } from '../../js/experiments.js';
 import { isFeel } from '../../js/feel.js';
 import { generationSettings } from '../../js/listen.js';
+import { DAILY_STATS_TTL as TTL, dailyStatsKey, PRO_CLIENT_EVENTS } from './pro-funnel.js';
 
 export const EVENTS = ['app_open', 'generate', 'play_start', 'play_30s', 'save_track', 'publish', 'share_link_copied',
   'room_join', 'room_go_live', 'export_wav', 'export_stems', 'export_midi', 'return_visit', 'shared_open', 'remix', 'video_export', 'hum', 'voice_chops', 'song_edit', 'set_replay', 'daily_drop', 'describe', 'push', 'live_rooms', 'go_live_nudge', 'room_create', 'room_privacy', 'listen', 'radio', 'library', 'error'];
@@ -14,7 +15,7 @@ export const FUNNEL = ['app_open', 'generate', 'play_start', 'play_30s', 'publis
 // One prop per event is also counted as a breakdown field, e.g. `generate:acid`.
 export const DIMENSION = { app_open: 'visitor', generate: 'genre', publish: 'kind', share_link_copied: 'what', return_visit: 'bucket', error: 'kind', save_track: 'shared', shared_open: 'kind', remix: 'kind', video_export: 'kind', hum: 'kind', voice_chops: 'kind', song_edit: 'kind', set_replay: 'kind', daily_drop: 'kind', describe: 'kind', push: 'kind', room_join: 'kind', live_rooms: 'kind', go_live_nudge: 'kind', room_create: 'kind', room_privacy: 'kind', listen: 'kind', radio: 'kind', library: 'kind' };
 const PROPS = ['genre', 'kind', 'what', 'bucket', 'days', 'visitor', 'bars', 'shared', 'public'];
-const P = 'untergrund:ev', TTL = 400 * 86400, MAX_EVENTS = 40, ERROR_LOG = 100;
+const P = 'untergrund:ev', MAX_EVENTS = 40, ERROR_LOG = 100;
 export const MAX_BODY = 32_000, BATCHES_PER_HOUR = 400, ERRORS_PER_HOUR = 20;
 // Listen signals (js/listen.js, docs/listen-signals.md): counted like events, and each full record is kept in a capped log.
 export const LISTEN_KINDS = ['start', 'complete', 'skip', 'partial', 'replay', 'keep', 'publish', 'share', 'live', 'love', 'unlove', 'down', 'undown', 'why', 'rewind'];
@@ -95,6 +96,7 @@ export function parseBatch(body) {
   const route = text(b.route, 120);
   const events = [];
   for (const e of b.events.slice(0, MAX_EVENTS)) {
+    if (PRO_CLIENT_EVENTS.includes(e?.n)) { events.push({ n: e.n, p: {} }); continue; }
     const name = EVENTS.includes(e?.n) ? e.n : null;
     if (!name) continue;
     if (name === 'listen') {
@@ -151,7 +153,7 @@ async function ingest(batch, kv, client, now) {
   const day = dayKey(now), hour = Math.floor(now / 3600e3), who = hash(client).toString('hex').slice(0, 16);
   const [batches] = await kv([['INCR', `${P}:rate:${who}:${hour}`], ['EXPIRE', `${P}:rate:${who}:${hour}`, 3600]]);
   if (batches > BATCHES_PER_HOUR) return { status: 429, json: { error: 'rate_limited' } };
-  const dk = `${P}:d:${day}`, cmds = [];
+  const dk = dailyStatsKey(day), cmds = [];
   const errors = batch.events.filter((e) => e.n === 'error');
   let errorBudget = 0;
   if (errors.length) {
@@ -184,11 +186,12 @@ async function ingest(batch, kv, client, now) {
       }
     }
     cmds.push(['HINCRBY', dk, e.n, 1]);
+    if (PRO_CLIENT_EVENTS.includes(e.n)) continue;
     const dim = DIMENSION[e.n], v = dim && !(e.n === 'listen' && !e.l.lis) ? e.p[dim] : undefined;
     if (v !== undefined && v !== '') cmds.push(['HINCRBY', dk, `${e.n}:${v}`, 1]);
     if (batch.sid && !seen.has(e.n)) { seen.add(e.n); cmds.push(['PFADD', `${P}:u:${day}:${e.n}`, batch.sid], ['EXPIRE', `${P}:u:${day}:${e.n}`, TTL]); }
   }
-  if (batch.sid && cmds.length) cmds.push(['PFADD', `${P}:u:${day}:session`, batch.sid], ['EXPIRE', `${P}:u:${day}:session`, TTL]);
+  if (seen.size) cmds.push(['PFADD', `${P}:u:${day}:session`, batch.sid], ['EXPIRE', `${P}:u:${day}:session`, TTL]);
   if (!cmds.length) return { status: 202, json: { ok: true, stored: 0 } };
   cmds.push(['EXPIRE', dk, TTL]);
   if (errors.length) cmds.push(['LTRIM', `${P}:errors`, 0, ERROR_LOG - 1]);
@@ -212,7 +215,7 @@ export async function summarize(kv, { days = 30, now = Date.now() } = {}) {
   const dates = Array.from({ length: n + 7 }, (_, i) => dayKey(now - (n + 6 - i) * 864e5)); // +7 for retention cohorts
   const names = [...EVENTS, 'session'];
   const cmds = [];
-  for (const d of dates) cmds.push(['HGETALL', `${P}:d:${d}`]);
+  for (const d of dates) cmds.push(['HGETALL', dailyStatsKey(d)]);
   for (const d of dates.slice(7)) for (const e of names) cmds.push(['PFCOUNT', `${P}:u:${d}:${e}`]);
   const windows = [1, 7, n].filter((w, i, a) => a.indexOf(w) === i);
   for (const w of windows) for (const e of names) cmds.push(['PFCOUNT', ...dates.slice(-w).map((d) => `${P}:u:${d}:${e}`)]);

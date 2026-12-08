@@ -54,6 +54,14 @@ assert.equal(s.errors[0].ua, 'TestUA/1');
 assert.equal(s.errors[0].route, '/?room');
 assert.equal(s.totals['error:audio_context'], 1);
 assert.equal((await summarize(kv, { days: 7, now: T0 })).daily.length, 7);
+const pro = memoryKv();
+const stages = ['pro_upsell_click', 'pro_compare_click', 'pro_pricing_view', 'pro_account_complete', 'pro_checkout_start'];
+const proBatch = batch('abcdefgh12', ...stages.map((event) => [event, { kind: 'private', email: 'private@example.test', prompt: 'private prompt' }]), ['pro_activation']);
+assert.deepEqual(parseBatch(proBatch).events, stages.map((n) => ({ n, p: {} })));
+assert.equal((await post(pro, proBatch)).status, 202);
+const proStats = await summarize(pro, { days: 1, now: T0 });
+assert.deepEqual(proStats.totals, Object.fromEntries(stages.map((event) => [event, 1])));
+assert.equal(proStats.period[1].session, 0, 'Pro-only batches do not count as Studio sessions');
 console.log('events endpoint passed');
 
 // Rate limits: batches per client per hour, and a tighter cap on stored errors.

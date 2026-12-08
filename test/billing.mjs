@@ -6,6 +6,7 @@ import { billingConfig, handleBilling, handleBillingWebhook, hasProBadge, readBi
 import { memoryKv } from '../api/_lib/kv.js';
 import { handlePage } from '../api/_lib/pages.js';
 import { handleSongDrafts } from '../api/_lib/song-drafts.js';
+import { dailyStatsKey, PRO_ACTIVATION } from '../api/_lib/pro-funnel.js';
 import { PRO_DRAFT_PROMPT_LIMIT, PRO_DRAFT_SETS_PER_MONTH, PRO_PRICE_CENTS } from '../js/pro-plan.js';
 
 const kv = memoryKv(), secret = 'a'.repeat(48), origin = 'http://localhost:8020';
@@ -225,4 +226,29 @@ assert.equal((await call('status')).json.member, 'free');
 assert.equal((await draft()).json.error, 'pro_required', 'cancellation revokes access without needing a webhook');
 assert.equal((await call('checkout')).status, 200, 'a canceled member can rejoin');
 assert.equal(checkoutCount, 2);
+const daily = dailyStatsKey(new Date(now).toISOString().slice(0, 10));
+assert.equal(await kv.cmd(['HGET', daily, PRO_ACTIVATION]), null, 'Stripe test-mode events never count');
+const liveKv = memoryKv();
+const liveCtx = { env: live, kv: liveKv,
+  fetchImpl: async (raw) => {
+    assert.equal(new URL(raw).pathname, '/v1/subscriptions');
+    return Response.json({ data: [{ ...subscription, livemode: true }] });
+  },
+};
+await liveKv.cmd(['SET', `untergrund:billing:live:customer:${acct.id}`, 'cus_nova']);
+const liveEvent = (type = 'customer.subscription.updated') => send(type, subscription.status, { live: true }, liveCtx);
+const activationCount = async () => +(await liveKv.cmd(['HGET', daily, PRO_ACTIVATION]));
+assert.equal((await liveEvent()).status, 200);
+assert.equal(await activationCount(), 0, 'an inactive subscription is not an activation');
+subscription.status = 'active';
+const deliveries = await Promise.all([liveEvent('customer.subscription.created'), liveEvent(), liveEvent()]);
+assert.ok(deliveries.every(({ status }) => status === 200));
+assert.equal(await activationCount(), 1, 'concurrent Stripe deliveries count one activation');
+assert.equal(await hasProBadge(liveKv, acct.id, live), true);
+assert.deepEqual(await liveKv.cmd(['HGETALL', daily]), [PRO_ACTIVATION, '1']);
+subscription.status = 'canceled';
+assert.equal((await liveEvent('customer.subscription.deleted')).status, 200);
+subscription.status = 'active';
+assert.equal((await liveEvent()).status, 200);
+assert.equal(await activationCount(), 2, 'a return to active membership is a new activation');
 console.log('billing: mode isolation, account security, checkout, portal, webhook, Pro drafts and quota passed');

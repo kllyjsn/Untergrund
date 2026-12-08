@@ -233,6 +233,10 @@
         kpi('Day-7 return', pct(s.retention.d7.rate), `${s.retention.d7.returned} of ${s.retention.d7.cohort} new visitors`),
       ].join('');
       const top = s.funnel[0]?.sessions || 0;
+      const proFunnel = [
+        ['pro_upsell_click', 'Upsell clicks'], ['pro_compare_click', 'Compare clicks'], ['pro_pricing_view', 'Pricing views'],
+        ['pro_account_complete', 'Accounts signed in or created'], ['pro_checkout_start', 'Checkout starts'], ['pro_activation', 'Stripe-confirmed activations'],
+      ].map(([event, label]) => `<div class="genre"><span>${label}</span><span class="num">${fmt(t[event])}</span></div>`).join('');
       const funnel = s.funnel.map((f, i) => `<div class="step"><span>${LABEL[f.event]}</span>
         <div class="bar"><i style="width:${top ? (100 * f.sessions) / top : 0}%"></i></div>
         <span class="num">${fmt(f.sessions)}<small>${i ? `${pct(f.ofPrev)} of prev` : 'sessions'}</small></span></div>`).join('');
@@ -262,6 +266,8 @@
           <p class="empty">Liked means loved, replayed, or completed and kept. Skipped means ended early or downed. A listen can be in both groups.</p></section>
         <div class="grid2"><section><h2>FUNNEL · UNIQUE SESSIONS</h2>${funnel}</section>
           <section><h2>DAILY SESSIONS</h2>${chart(s.daily)}</section></div>
+        <section style="margin-top:14px"><h2>STUDIO PRO FUNNEL · EVENT COUNTS</h2>${proFunnel}
+          <p class="empty">Counts for the selected range, not linked to individual journeys. Pricing return redirects are excluded. Activations count live Stripe transitions to active membership, including reactivations.</p></section>
         <div class="grid2" style="margin-top:14px"><section><h2>TOP GENRES · SONGS MADE</h2>${genres.length ? genres.map(([k, v]) => `<div class="genre"><span>${esc(k.slice(9).toUpperCase())}</span><span class="num">${fmt(v)}</span></div>`).join('') : '<div class="empty">No songs made yet.</div>'}</section>
           <section><h2>RECENT ERRORS · ${fmt(t.error || 0)} IN RANGE</h2>${errors}</section></div>
         <div class="grid2" style="margin-top:14px"><section><h2>ENJOYMENT · PER LISTEN</h2>${listening}</section>

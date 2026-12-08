@@ -30,7 +30,7 @@ const emailField = (value) => input('Email address', { type: 'email', autocomple
 let active;
 
 export function openListenerAccount({ googleResult, resetToken, returnTo, includeSoundCloud = false, onClose,
-  initialMode = 'login', closeOnSignIn = false } = {}) {
+  initialMode = 'login', onSignIn } = {}) {
   if (active?.open) return;
   const opener = document.activeElement;
   const dialog = h('dialog', { class: 'listener-dialog', 'aria-labelledby': 'listener-title',
@@ -78,7 +78,7 @@ export function openListenerAccount({ googleResult, resetToken, returnTo, includ
     notify('Connecting to SoundCloud…');
     try {
       account = await signInWithSoundCloud();
-      if (closeOnSignIn) return dialog.close();
+      if (onSignIn) { onSignIn(); return dialog.close(); }
       render(true);
       notify('Signed in.');
     } catch {
@@ -192,7 +192,7 @@ export function openListenerAccount({ googleResult, resetToken, returnTo, includ
       makeForm([emailLabel, passwordLabel, signup && h('p', { class: 'listener-intro', id: 'listener-password-help' }, 'Use at least 12 characters.'), auth.reset && !signup &&
         button('Forgot password?', () => switchMode('forgot', email), 'btn ghost listener-text')], submit(signup ? 'Create account' : 'Sign in'), async () => {
         ({ account } = await accountAction(signup ? 'email-signup' : 'email-login', { email: email.value, password: pass.value }));
-        if (closeOnSignIn) return dialog.close();
+        if (onSignIn) { onSignIn(); return dialog.close(); }
         priorEmail = '';
         render(true);
         notify(signup ? 'Account created.' : 'Signed in.');

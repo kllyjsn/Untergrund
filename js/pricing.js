@@ -1,4 +1,5 @@
 import { openListenerAccount } from './listener-account.js';
+import { track } from './analytics.js';
 
 const price = document.getElementById('plan-price');
 const status = document.getElementById('plan-status');
@@ -9,6 +10,7 @@ const renewal = document.getElementById('plan-renewal');
 const query = new URLSearchParams(location.search);
 const returned = query.get('checkout');
 const googleResult = query.get('account');
+let googleCompleted = googleResult === 'google_ok';
 const errors = {
   rate_limited: 'Too many requests. Try again in a minute.',
   sign_in_required: 'Sign in again before starting checkout.',
@@ -26,6 +28,7 @@ async function request(path, method = 'GET') {
 
 async function redirect(path) {
   const { url } = await request(path, 'POST');
+  if (path === 'checkout') track('pro_checkout_start');
   location.assign(url);
 }
 
@@ -52,6 +55,10 @@ async function refresh(retries = 5) {
     button(action); button(manage); renewal.hidden = true;
     status.textContent = 'Studio Pro is not available yet. The studio is still free.';
     return;
+  }
+  if (googleCompleted && info.signedIn) {
+    googleCompleted = false;
+    track('pro_account_complete');
   }
   const formatted = new Intl.NumberFormat('en-US', { style: 'currency', currency: info.plan.currency,
     minimumFractionDigits: 0, maximumFractionDigits: 2 }).format(info.plan.cents / 100);
@@ -87,13 +94,15 @@ async function refresh(retries = 5) {
 }
 
 function openAccount(googleResult, initialMode) {
-  openListenerAccount({ googleResult, initialMode, returnTo: '/pricing', includeSoundCloud: true, closeOnSignIn: true,
+  openListenerAccount({ googleResult, initialMode, returnTo: '/pricing', includeSoundCloud: true,
+    onSignIn: () => track('pro_account_complete'),
     onClose: async () => {
       await refresh();
       if (!action.hidden) action.focus();
     } });
 }
 
+if (!returned && !googleResult) track('pro_pricing_view');
 if (['google_ok', 'google_failed', 'google_conflict'].includes(googleResult)) {
   query.delete('account');
   history.replaceState(null, '', location.pathname + (query.size ? `?${query}` : '') + location.hash);
