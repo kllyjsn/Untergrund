@@ -62,6 +62,22 @@ const checked = await withChrome(async (run) => {
     entry.click();
     const fromResult = sessionStorage.getItem('untergrund.pro-prompt');
     const labels = { entry: entry.textContent, result: q('.np-caption h1').textContent };
+    const submitBrief = text => {
+      const field = q('.describe-input');
+      field.value = text;
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+      field.form.requestSubmit();
+    };
+    const songBrief = 'Write a deep house song with a warm bass line';
+    submitBrief(songBrief);
+    const promptResult = await waitFor(() => q('.describe-receipt .describe-did')?.textContent.includes('new DEEP HOUSE song') && q(compare));
+    promptResult.click();
+    const fromPromptResult = sessionStorage.getItem('untergrund.pro-prompt');
+    submitBrief('make it bossa nova');
+    const switched = await waitFor(() => q('.describe-receipt .describe-did')?.textContent.includes('new BOSSA NOVA track') && q(compare));
+    switched.click();
+    const fromGenreSwitch = sessionStorage.getItem('untergrund.pro-prompt');
+    sessionStorage.setItem('untergrund.pro-prompt', fromResult);
     const { openListenerAccount } = await import('/js/listener-account.js');
     openListenerAccount();
     const prior = await waitFor(() => q('dialog[open] input[type=password]')?.closest('dialog'));
@@ -101,7 +117,8 @@ const checked = await withChrome(async (run) => {
     const { describeBar } = await import('/js/describe-ui.js?after-checkout');
     const restored = describeBar({ style: () => 'deephouse', state: () => ({}) }).querySelector('input').value;
     return { before, brief, message, fromUpsell, fromResult, labels, guestLabels, loginTitle, signupTitle, checkoutLabel,
-      signupHidden, beforeCheckout, afterAuth, actions, checkout, navigations, restored, resetLink };
+      signupHidden, beforeCheckout, afterAuth, actions, checkout, navigations, restored, resetLink,
+      songBrief, fromPromptResult, fromGenreSwitch };
   })()`);
   assert.equal(result.before, false, 'no result upsell before free generation');
   assert.match(result.message, /Sign in or create an account/);
@@ -110,6 +127,8 @@ const checked = await withChrome(async (run) => {
   assert.ok(result.labels.result);
   assert.equal(result.fromUpsell, result.brief);
   assert.equal(result.fromResult, result.brief);
+  assert.equal(result.fromPromptResult, result.songBrief);
+  assert.equal(result.fromGenreSwitch, null, 'a genre edit must not attach the previous song’s brief');
   assert.deepEqual(result.resetLink, { replaced: true, title: 'Reset your password', hash: '', search: '?source=fixture' });
   assert.deepEqual(result.guestLabels, ['Sign in', 'Create an account']);
   assert.equal(result.loginTitle, 'Sign in');
@@ -120,7 +139,7 @@ const checked = await withChrome(async (run) => {
   assert.equal(result.beforeCheckout, 0, 'authentication does not start checkout');
   assert.equal(result.afterAuth, result.brief);
   assert.deepEqual(result.checkout, [['POST', 'same-origin', true]]);
-  assert.deepEqual(result.navigations.map(url => new URL(url).pathname), ['/pricing', '/pricing', '/c/pay/fixture']);
+  assert.deepEqual(result.navigations.map(url => new URL(url).pathname), Array(4).fill('/pricing').concat('/c/pay/fixture'));
   assert.ok(result.navigations.every(url => !new URL(url).search && !new URL(url).hash));
   assert.equal(result.restored, result.brief);
   return true;

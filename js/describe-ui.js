@@ -439,6 +439,7 @@ export function describeBar(ctx) {
     };
     // `last` is set before the page rebuilds so the new box paints this receipt.
     if (genre) {
+      lastSongPrompt = '';
       // The rest of the edits land on the new song before it is played and saved to the CRATE.
       ctx.switchGenre(genre, (s) => {
         const r = applyEdits(s, edits, { seed, style: genre });
