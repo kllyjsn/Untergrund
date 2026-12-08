@@ -29,7 +29,8 @@ const emailField = (value) => input('Email address', { type: 'email', autocomple
 
 let active;
 
-export function openListenerAccount({ googleResult, resetToken, returnTo, includeSoundCloud = false, onClose } = {}) {
+export function openListenerAccount({ googleResult, resetToken, returnTo, includeSoundCloud = false, onClose,
+  initialMode = 'login', closeOnSignIn = false } = {}) {
   if (active?.open) return;
   const opener = document.activeElement;
   const dialog = h('dialog', { class: 'listener-dialog', 'aria-labelledby': 'listener-title',
@@ -47,15 +48,18 @@ export function openListenerAccount({ googleResult, resetToken, returnTo, includ
     h('div', {}, h('span', { class: 'listener-eyebrow' }, 'UNTERGRUND / ACCOUNT'), title), close), content, status);
   dialog.addEventListener('close', () => {
     dialog.remove();
-    if (opener?.isConnected) opener.focus();
-    else document.querySelector('.listener-entry')?.focus();
+    if (active === dialog) {
+      active = null;
+      if (opener?.isConnected) opener.focus();
+      else document.querySelector('.listener-entry')?.focus();
+    }
     onClose?.();
   });
   document.body.append(dialog);
   dialog.showModal();
   title.focus();
 
-  let auth = {}, account, mode = resetToken ? 'reset' : 'login', priorEmail = '';
+  let auth = {}, account, mode = resetToken ? 'reset' : initialMode, priorEmail = '';
   const googleButton = (link) => button(link ? 'Connect Google' : 'Continue with Google', async (e) => {
     const trigger = e.currentTarget;
     trigger.disabled = true;
@@ -74,6 +78,7 @@ export function openListenerAccount({ googleResult, resetToken, returnTo, includ
     notify('Connecting to SoundCloud…');
     try {
       account = await signInWithSoundCloud();
+      if (closeOnSignIn) return dialog.close();
       render(true);
       notify('Signed in.');
     } catch {
@@ -187,6 +192,7 @@ export function openListenerAccount({ googleResult, resetToken, returnTo, includ
       makeForm([emailLabel, passwordLabel, signup && h('p', { class: 'listener-intro', id: 'listener-password-help' }, 'Use at least 12 characters.'), auth.reset && !signup &&
         button('Forgot password?', () => switchMode('forgot', email), 'btn ghost listener-text')], submit(signup ? 'Create account' : 'Sign in'), async () => {
         ({ account } = await accountAction(signup ? 'email-signup' : 'email-login', { email: email.value, password: pass.value }));
+        if (closeOnSignIn) return dialog.close();
         priorEmail = '';
         render(true);
         notify(signup ? 'Account created.' : 'Signed in.');

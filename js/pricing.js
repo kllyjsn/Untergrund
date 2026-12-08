@@ -3,6 +3,7 @@ import { openListenerAccount } from './listener-account.js';
 const price = document.getElementById('plan-price');
 const status = document.getElementById('plan-status');
 const action = document.getElementById('plan-action');
+const signup = document.getElementById('plan-signup');
 const manage = document.getElementById('plan-manage');
 const renewal = document.getElementById('plan-renewal');
 const query = new URLSearchParams(location.search);
@@ -32,13 +33,14 @@ function button(element, label, onClick) {
   element.hidden = !label;
   element.textContent = label || '';
   element.onclick = !label ? null : async () => {
-    action.disabled = manage.disabled = true;
+    action.disabled = signup.disabled = manage.disabled = true;
     try { await onClick(); } catch (err) { status.textContent = err.message; }
-    finally { action.disabled = manage.disabled = false; }
+    finally { action.disabled = signup.disabled = manage.disabled = false; }
   };
 }
 
 async function refresh(retries = 5) {
+  button(signup);
   let info;
   try { info = await request('status'); }
   catch {
@@ -62,8 +64,9 @@ async function refresh(retries = 5) {
     status.textContent += errors.checkout_paused;
     button(action);
   } else if (!info.signedIn) {
-    status.textContent += 'Sign in so you can manage your membership on any device.';
+    status.textContent += 'Sign in or create an account to continue to checkout.';
     button(action, 'Sign in', () => openAccount());
+    button(signup, 'Create an account', () => openAccount(undefined, 'signup'));
   } else if (info.member === 'active') {
     status.textContent += info.ending ? 'Studio Pro is active until your current period ends.' : 'Studio Pro is active.';
     button(action);
@@ -79,12 +82,16 @@ async function refresh(retries = 5) {
     button(action);
   } else {
     if (returned === 'canceled') status.textContent += 'Checkout was closed.';
-    button(action, 'Get Studio Pro', () => redirect('checkout'));
+    button(action, 'Continue to secure checkout', () => redirect('checkout'));
   }
 }
 
-function openAccount(googleResult) {
-  openListenerAccount({ googleResult, returnTo: '/pricing', includeSoundCloud: true, onClose: () => refresh() });
+function openAccount(googleResult, initialMode) {
+  openListenerAccount({ googleResult, initialMode, returnTo: '/pricing', includeSoundCloud: true, closeOnSignIn: true,
+    onClose: async () => {
+      await refresh();
+      if (!action.hidden) action.focus();
+    } });
 }
 
 if (['google_ok', 'google_failed', 'google_conflict'].includes(googleResult)) {

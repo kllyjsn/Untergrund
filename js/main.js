@@ -41,7 +41,7 @@ import { HIPHOP, HIPHOP_STYLES } from './hiphop.js';
 import { PIECE, loadPiece } from './repertoire.js';
 import { followingRow } from './feed.js';
 import { flagshipShelf } from './flagship.js';
-import { describeBar, syncLyrics } from './describe-ui.js';
+import { compareArrangements, describeBar, syncLyrics } from './describe-ui.js';
 import { vocalStem } from './sing.js';
 import { songState } from './song-spec.js';
 import { fetchReleaseTrack, getAccount, onAccount } from './account.js';
@@ -2127,6 +2127,7 @@ function listeningArtwork(title, sid, source) {
 
 function buildNowPlaying(primary, feels = null) {
   const source = audibleState(), a = source.artist || {};
+  const { src } = pendingListening?.previousTransport.songOrigin || songOrigin;
   const sid = STYLES[a.style] ? a.style : style;
   const spec = source.patterns[source.current]?.score;
   const sc = spec ? compose(spec) : null;
@@ -2163,7 +2164,8 @@ function buildNowPlaying(primary, feels = null) {
       // A listener hears a feeling, not a tempo and key (those stay in Studio); songs without one show tempo and key.
       h('div', { class: 'np-meta' }, [a.name || 'UNTERGRUND', STYLES[sid].name, ...(!sc && isFeel(source.feel) ? [FEELS[source.feel].label.toUpperCase()]
         : [`${source.bpm} BPM`, sc?.meta ? sc.meta.key.toUpperCase() : `${KEYS[source.key]} ${sc ? (spec.mode === 'm' ? 'MINOR' : 'MAJOR') : SCALES[source.scale]?.name || 'MINOR'}`])]
-        .flatMap((v, i) => [i ? ' ' : '', h('span', {}, i ? `· ${v}` : v)])))),
+        .flatMap((v, i) => [i ? ' ' : '', h('span', {}, i ? `· ${v}` : v)])),
+      a.title && ['generate', 'prompt', 'hum'].includes(src) ? compareArrangements(src === 'prompt') : null)),
       h('div', { class: 'np-transport', role: 'group', 'aria-label': 'Playback' },
         h('button', { class: 'np-play' + (playing ? ' on' : ''), type: 'button', ...(tuning ? { disabled: true } : {}),
           title: paused ? 'Resume from the start of this bar (Space)' : `${action} (Space)`,
@@ -3317,34 +3319,44 @@ requestAnimationFrame(frame);
 onPushChange(() => { if (dropOpen && !playing) renderHome(); });
 navigator.serviceWorker?.addEventListener('message', (e) => { if (e.data?.type === 'untergrund:open') openDropLink(new URL(e.data.url, location.href).searchParams); });
 const shared = readShareParams(location);
-const accountParams = new URLSearchParams(location.search);
-const googleResult = accountParams.get('account');
-const resetToken = new URLSearchParams(location.hash.slice(1)).get('reset-password');
-if (googleResult !== null || resetToken !== null) {
+function openAccountLink(resetOnly = false) {
+  const resetToken = new URLSearchParams(location.hash.slice(1)).get('reset-password');
+  if (resetOnly && !resetToken) return false;
+  const accountParams = new URLSearchParams(location.search);
+  const googleResult = accountParams.get('account');
+  if (googleResult === null && !resetToken) return false;
   accountParams.delete('account');
   const search = accountParams.toString();
-  window.history.replaceState(null, '', location.pathname + (search ? '?' + search : '') + (resetToken === null ? location.hash : ''));
-  openListenerAccount({ googleResult, resetToken });
-}
-else if (shared) setTimeout(() => {
-  // "Remix this track" from a release page goes straight into a credited remix.
-  // An account's release can outlive its crate copy, so the public record is tried first, as the release page does.
-  if (shared.id && new URLSearchParams(location.search).has('remix')) {
-    fetchReleaseTrack(shared.id)
-      .then((t) => t?.state && { ...normalizeSong(t), trackId: t.id })
-      .then((song) => (song ? remixSong(song, false) : toast('Could not open that song')), () => toast('Could not open that song'));
-    return;
+  window.history.replaceState(window.history.state, '', location.pathname + (search ? '?' + search : '') + (resetToken ? '' : location.hash));
+  if (resetToken) {
+    for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
+    closeOverlays();
   }
-  const load = shared.code ? decodeSong(shared.code)
-    : fetch(`/api/tracks?id=${encodeURIComponent(shared.id)}`).then((r) => (r.ok ? r.json().then((j) => j.track) : Promise.reject()))
-      .catch(() => fetchReleaseTrack(shared.id)).then((t) => t?.state && { ...normalizeSong(t), trackId: t.id, remixes: t.remixes || 0, children: t.children || [] }).catch(() => null);
-  openLanding(load, 'shared', shared.ref);
-});
-else if (new URLSearchParams(location.search).has('drop')) setTimeout(() => openDropLink(new URLSearchParams(location.search)));
-else if (new URLSearchParams(location.search).has('room')) setTimeout(showClub);
-else if (new URLSearchParams(location.search).has('jukebox')) setTimeout(showJukebox);
-else if (new URLSearchParams(location.search).has('track')) openShared(new URLSearchParams(location.search).get('track'));
-else if (new URLSearchParams(location.search).has('artist')) setTimeout(openArtist);
+  openListenerAccount({ googleResult, resetToken });
+  return true;
+}
+window.addEventListener('hashchange', () => openAccountLink(true));
+if (!openAccountLink()) {
+  if (shared) setTimeout(() => {
+    // "Remix this track" from a release page goes straight into a credited remix.
+    // An account's release can outlive its crate copy, so the public record is tried first, as the release page does.
+    if (shared.id && new URLSearchParams(location.search).has('remix')) {
+      fetchReleaseTrack(shared.id)
+        .then((t) => t?.state && { ...normalizeSong(t), trackId: t.id })
+        .then((song) => (song ? remixSong(song, false) : toast('Could not open that song')), () => toast('Could not open that song'));
+      return;
+    }
+    const load = shared.code ? decodeSong(shared.code)
+      : fetch(`/api/tracks?id=${encodeURIComponent(shared.id)}`).then((r) => (r.ok ? r.json().then((j) => j.track) : Promise.reject()))
+        .catch(() => fetchReleaseTrack(shared.id)).then((t) => t?.state && { ...normalizeSong(t), trackId: t.id, remixes: t.remixes || 0, children: t.children || [] }).catch(() => null);
+    openLanding(load, 'shared', shared.ref);
+  });
+  else if (new URLSearchParams(location.search).has('drop')) setTimeout(() => openDropLink(new URLSearchParams(location.search)));
+  else if (new URLSearchParams(location.search).has('room')) setTimeout(showClub);
+  else if (new URLSearchParams(location.search).has('jukebox')) setTimeout(showJukebox);
+  else if (new URLSearchParams(location.search).has('track')) openShared(new URLSearchParams(location.search).get('track'));
+  else if (new URLSearchParams(location.search).has('artist')) setTimeout(openArtist);
+}
 restoreSample();
 initMidi({
   state: () => state, selected: () => selected, playing: () => playing, persist, setParam, setMaster, toggle,
