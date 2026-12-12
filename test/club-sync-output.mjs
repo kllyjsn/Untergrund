@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { onsets } from './club-sync-audio.mjs';
+import { envelope, onsets } from './club-sync-audio.mjs';
 import { channelEnvelope, firstMixDownbeat } from './club-sync-mix.mjs';
 
 const rate = 48000, framesPerRow = 128, bytesPerFrame = 8;
@@ -105,7 +105,7 @@ export async function startOutputCapture(out, order, until, terminate) {
         assert.ok(routing.every(streams => streams.some(s => !s.corked)), 'Both Chrome outputs must be active on their assigned sinks');
         const captured = outputOnsets(pcm, bpm, order);
         assert.ok(captured.every(hits => hits.length > 0), 'Both monitor outputs must contain audio');
-        const mapped = raw.map(c => onsets(channelEnvelope(c, 'kick'), bpm));
+        const mapped = raw.map(c => onsets(c.channels?.kick ? channelEnvelope(c, 'kick') : envelope(c), bpm));
         const first = firstMixDownbeat(...captured, origin - firstAt, bpm);
         // The approximate epoch only identifies candidate kicks. Their delta is
         // always from sample indices, and ambiguous matches remain unassigned.
