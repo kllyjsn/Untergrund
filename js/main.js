@@ -41,7 +41,7 @@ import { HIPHOP, HIPHOP_STYLES } from './hiphop.js';
 import { PIECE, loadPiece } from './repertoire.js';
 import { followingRow } from './feed.js';
 import { flagshipShelf } from './flagship.js';
-import { compareArrangements, describeBar, syncLyrics } from './describe-ui.js';
+import { compareArrangements, describeBar, describeDraft, syncLyrics } from './describe-ui.js';
 import { firstSession } from './first-session.js';
 import { vocalStem } from './sing.js';
 import { songState } from './song-spec.js';
@@ -2362,6 +2362,7 @@ function guidedCreate() {
   }
   guideOwner = owner;
   if (guide === undefined) guide = firstSession({
+    initialPrompt: describeDraft(),
     style: () => style,
     quiet: () => { if (playing || tuning) stop(); },
     save: async (choice) => {

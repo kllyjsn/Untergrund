@@ -22,6 +22,7 @@ function restoreProPrompt() {
 }
 
 let last = null, hint = null, draft = restoreProPrompt(), recent = null, net = null, ticket = 0;
+export const describeDraft = () => draft;
 let lastSongPrompt = '';
 let lyricsDraft = '', lyricsOpen = false, planOff = false, view = null;
 let draftAvailability;

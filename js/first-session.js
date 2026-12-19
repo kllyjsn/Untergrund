@@ -19,7 +19,7 @@ const variants = [
   }) },
 ];
 
-export function firstSession({ style, quiet, save, done, close }) {
+export function firstSession({ style, quiet, save, done, close, initialPrompt = '' }) {
   try {
     if (localStorage.getItem(SEEN)) return null;
     localStorage.setItem(SEEN, '1');
@@ -161,6 +161,7 @@ export function firstSession({ style, quiet, save, done, close }) {
   }
   const input = h('input', { class: 'describe-input', 'aria-label': 'Your first song prompt', required: '',
     maxlength: PRO_DRAFT_PROMPT_LIMIT, placeholder: 'Warm deep house for a sunrise drive' });
+  input.value = initialPrompt;
   panel.append(title('1. Describe your first song'), h('p', {}, 'Try three free variations of your idea and keep your favorite.'),
     h('form', { class: 'first-session-actions', onsubmit: (event) => { event.preventDefault(); make(input.value.trim()); } },
       input, h('button', { class: 'describe-go', type: 'submit' }, 'Make variations')), skip());

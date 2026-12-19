@@ -9,10 +9,13 @@ for (const mode of ['signed-out', 'signed-in', 'offline']) {
       const fetchLive = window.fetch.bind(window);
       const uploads = [], publicSaves = [], draftRequests = [], events = [];
       const account = ${signedIn} ? { id: 'listener', providers: ['email'] } : null;
+      let finishAccount;
+      const delayedAccount = new Promise(resolve => { finishAccount = resolve; });
       let item;
       window.fetch = async (url, opts) => {
         if (url === '/api/account') {
           if (${mode === 'offline'}) throw new TypeError('Failed to fetch');
+          if (${mode === 'signed-out'}) return delayedAccount;
           return Response.json({ enabled: true, account });
         }
         if (url === '/api/song-drafts') {
@@ -47,11 +50,19 @@ for (const mode of ['signed-out', 'signed-in', 'offline']) {
       const { defaultState } = await import('/js/state.js');
       onTrack((n, p) => { if (n.startsWith('guide_')) events.push([n, p]); });
       await import('/js/main.js');
+      const prompt = 'Deep house for a sunrise drive at 123 bpm';
+      if (${mode === 'signed-out'}) {
+        const describe = document.querySelector('.describe .describe-input');
+        describe.value = prompt;
+        describe.dispatchEvent(new Event('input', { bubbles: true }));
+        finishAccount(Response.json({ enabled: true, account }));
+      }
       const guide = await wait(() => document.querySelector('.first-session'));
       const button = (label) => [...guide.querySelectorAll('button')].find(b => b.textContent === label);
       const ask = () => guide.querySelector('.first-session-pro:not([hidden]) a');
-      const prompt = 'Deep house for a sunrise drive at 123 bpm';
       const field = guide.querySelector('input');
+      const carriedPrompt = field.value;
+      const urlHasPrompt = decodeURIComponent(location.href).includes(prompt);
       const initialPro = Boolean(document.querySelector('.describe-pro') || ask());
       field.value = prompt;
       field.form.requestSubmit();
@@ -90,7 +101,7 @@ for (const mode of ['signed-out', 'signed-in', 'offline']) {
       return { initialPro, before, previews, savesBeforePick, count: uploads.length + device.length, devicePrivate: device[0]?.private || false,
         uploads: uploads.length, publicSaves, draftRequests, events, destination, promptHeld: sessionStorage.getItem('untergrund.pro-prompt') === prompt,
         sameSong: songFingerprint(saved.state) === songFingerprint(studio), owner: studio.libraryRef.owner || '',
-        bpm: saved.state.bpm, genre: saved.state.artist.style, seenAgain, family, undo };
+        bpm: saved.state.bpm, genre: saved.state.artist.style, seenAgain, family, undo, carriedPrompt, urlHasPrompt };
     })()`);
     assert.equal(result.initialPro, false);
     assert.deepEqual(result.before, { canPick: false, canSave: false, pro: false });
@@ -110,6 +121,8 @@ for (const mode of ['signed-out', 'signed-in', 'offline']) {
     assert.equal(result.bpm, 123);
     assert.equal(result.genre, 'deephouse');
     assert.equal(result.seenAgain, false);
+    assert.equal(result.carriedPrompt, mode === 'signed-out' ? 'Deep house for a sunrise drive at 123 bpm' : '');
+    assert.equal(result.urlHasPrompt, false);
     assert.deepEqual(result.family, { active: 'HOUSE', stored: 'HOUSE' }, 'reload will use the guided song’s genre family');
     assert.deepEqual(result.undo, { patterns: true, title: '', genre: '', family: 'TECHNO' });
     return true;
