@@ -138,7 +138,8 @@ for (const mode of ['signed-out', 'signed-in', 'offline']) {
       if (${mode === 'offline'}) {
         viewLibrary.click();
         const library = await wait(() => document.querySelector('.lib-ov'));
-        openedLibrary = library.textContent.includes(saved.title) && !document.querySelector('.first-session');
+        openedLibrary = library.textContent.includes(saved.title) && !document.querySelector('.first-session')
+          && library.contains(document.activeElement);
         [...library.querySelectorAll('button')].find(b => b.textContent === 'CLOSE').click();
       } else button('Done').click();
       const { firstSession } = await import('/js/first-session.js');
@@ -164,7 +165,7 @@ for (const mode of ['signed-out', 'signed-in', 'offline']) {
     assert.equal(result.stacked, mobile, 'mobile uses full-width comparison rows');
     assert.equal(result.playbackLayout, true, 'shared playback and progress sit together below the choices and above the nav');
     assert.equal(result.receiptActions, true, 'all receipt actions are grouped and View in Library fits above the nav');
-    assert.equal(result.openedLibrary, mode === 'offline' ? true : null, 'View in Library opens the saved song list and dismisses the receipt');
+    assert.equal(result.openedLibrary, mode === 'offline' ? true : null, 'View in Library opens and focuses the saved song list and dismisses the receipt');
     assert.equal(result.initialPro, false);
     assert.deepEqual(result.before, { canPick: false, canSave: false, pro: false });
     assert.equal(new Set(result.previews).size, 3, 'all three playable previews have different audio');

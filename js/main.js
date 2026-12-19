@@ -2388,7 +2388,10 @@ function guidedCreate() {
       } else renderHome();
     },
     close: () => { guide = null; renderHome(); ui.home?.querySelector('.describe-input')?.focus(); },
-    viewLibrary: showLibrary,
+    viewLibrary: () => {
+      showLibrary();
+      document.querySelector('.lib-ov .pub-head button')?.focus({ preventScroll: true });
+    },
   });
   if (studioOpen || playing || tuning) guide?.pause();
   return guide;
