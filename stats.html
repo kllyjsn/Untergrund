@@ -237,6 +237,12 @@
         ['pro_upsell_click', 'Upsell clicks'], ['pro_compare_click', 'Compare clicks'], ['pro_pricing_view', 'Pricing views'],
         ['pro_account_complete', 'Accounts signed in or created'], ['pro_checkout_start', 'Checkout starts'], ['pro_activation', 'Stripe-confirmed activations'],
       ].map(([event, label]) => `<div class="genre"><span>${label}</span><span class="num">${fmt(t[event])}</span></div>`).join('');
+      const guideFunnel = [
+        ['guide_shown', 'Guide shown'], ['guide_prompt', 'Prompts submitted'], ['guide_arrangements', 'Variation sets made'],
+        ['guide_preview', 'Distinct previews started'], ['guide_compared', 'All three previews started'], ['guide_pick', 'Arrangements picked'],
+        ['guide_saved', 'Saved to Library'], ['guide_pro_offer', 'Studio Pro offers shown'], ['guide_pro_click', 'Studio Pro offer clicks'],
+        ['guide_skip', 'Guides skipped'], ['guide_done', 'Guides closed after saving'],
+      ].map(([event, label]) => `<div class="genre"><span>${label}</span><span class="num">${fmt(t[event])}</span></div>`).join('');
       const funnel = s.funnel.map((f, i) => `<div class="step"><span>${LABEL[f.event]}</span>
         <div class="bar"><i style="width:${top ? (100 * f.sessions) / top : 0}%"></i></div>
         <span class="num">${fmt(f.sessions)}<small>${i ? `${pct(f.ofPrev)} of prev` : 'sessions'}</small></span></div>`).join('');
@@ -271,6 +277,7 @@
           <div class="genre"><span>Public tracks remixed</span><span class="num">${fmt(t['remix:published'])}</span></div></section>
         <section style="margin-top:14px"><h2>STUDIO PRO FUNNEL · EVENT COUNTS</h2>${proFunnel}
           <p class="empty">Counts for the selected range, not linked to individual journeys. Pricing return redirects are excluded. Activations count live Stripe transitions to active membership, including reactivations.</p></section>
+        <section style="margin-top:14px"><h2>GUIDED FIRST SESSION · EVENT COUNTS</h2>${guideFunnel}</section>
         <div class="grid2" style="margin-top:14px"><section><h2>TOP GENRES · SONGS MADE</h2>${genres.length ? genres.map(([k, v]) => `<div class="genre"><span>${esc(k.slice(9).toUpperCase())}</span><span class="num">${fmt(v)}</span></div>`).join('') : '<div class="empty">No songs made yet.</div>'}</section>
           <section><h2>RECENT ERRORS · ${fmt(t.error || 0)} IN RANGE</h2>${errors}</section></div>
         <div class="grid2" style="margin-top:14px"><section><h2>ENJOYMENT · PER LISTEN</h2>${listening}</section>

@@ -62,6 +62,15 @@ assert.equal((await post(pro, proBatch)).status, 202);
 const proStats = await summarize(pro, { days: 1, now: T0 });
 assert.deepEqual(proStats.totals, Object.fromEntries(stages.map((event) => [event, 1])));
 assert.equal(proStats.period[1].session, 0, 'Pro-only batches do not count as Studio sessions');
+const guide = memoryKv();
+const guideStages = ['guide_shown', 'guide_prompt', 'guide_arrangements', 'guide_preview', 'guide_compared', 'guide_pick',
+  'guide_saved', 'guide_pro_offer', 'guide_pro_click', 'guide_skip', 'guide_done'];
+const guideBatch = batch('abcdefgh12', ...guideStages.map((event) => [event, { kind: 'private', prompt: 'private prompt' }]));
+assert.deepEqual(parseBatch(guideBatch).events, guideStages.map((n) => ({ n, p: {} })));
+assert.equal((await post(guide, guideBatch)).status, 202);
+const guideStats = await summarize(guide, { days: 1, now: T0 });
+assert.deepEqual(guideStats.totals, Object.fromEntries(guideStages.map((event) => [event, 1])));
+assert.equal(guideStats.period[1].session, 0, 'guide-only batches are counts, not unique sessions');
 const publicTracks = memoryKv();
 const publicBatch = batch('abcdefgh12', ['share_link_copied', { what: 'public_track' }], ['remix', { kind: 'published' }]);
 assert.equal((await post(publicTracks, publicBatch)).status, 202);

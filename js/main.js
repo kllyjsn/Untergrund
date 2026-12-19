@@ -41,7 +41,8 @@ import { HIPHOP, HIPHOP_STYLES } from './hiphop.js';
 import { PIECE, loadPiece } from './repertoire.js';
 import { followingRow } from './feed.js';
 import { flagshipShelf } from './flagship.js';
-import { compareArrangements, describeBar, syncLyrics } from './describe-ui.js';
+import { compareArrangements, describeBar, describeDraft, syncLyrics } from './describe-ui.js';
+import { firstSession } from './first-session.js';
 import { vocalStem } from './sing.js';
 import { songState } from './song-spec.js';
 import { fetchReleaseTrack, getAccount, onAccount } from './account.js';
@@ -1798,7 +1799,7 @@ function build({ keepHeader = false } = {}) {
   document.body.classList.toggle('studio-open', studioOpen);
   document.body.dataset.stab = studioTab;
   document.body.dataset.spage = String(stepPage);
-  app.append(top?.parentNode === app ? '' : buildHeader(), studioOpen ? studioTabs() : '', buildGenerateHome(), state.patterns[0]?.score ? '' : timeline.mount(), h('main', { class: 'main studio-workspace' }, h('div', { class: 'left' }, buildGrid(), buildEditor()), buildMaster()), buildTabBar());
+  app.append(top?.parentNode === app ? '' : buildHeader(), studioOpen ? studioTabs() : '', buildGenerateHome(guidedCreate()), state.patterns[0]?.score ? '' : timeline.mount(), h('main', { class: 'main studio-workspace' }, h('div', { class: 'left' }, buildGrid(), buildEditor()), buildMaster()), buildTabBar());
   restoreListeningFocus(focused);
   guardPushOffer();
   renderPatterns();
@@ -2148,7 +2149,7 @@ function listeningArtwork(title, sid, source) {
   return listeningSleeve.canvas;
 }
 
-function buildNowPlaying(primary, feels = null) {
+function buildNowPlaying(primary, feels = null, pro = true) {
   const source = audibleState(), a = source.artist || {};
   const { src } = pendingListening?.previousTransport.songOrigin || songOrigin;
   const sid = STYLES[a.style] ? a.style : style;
@@ -2188,7 +2189,7 @@ function buildNowPlaying(primary, feels = null) {
       h('div', { class: 'np-meta' }, [a.name || 'UNTERGRUND', STYLES[sid].name, ...(!sc && isFeel(source.feel) ? [FEELS[source.feel].label.toUpperCase()]
         : [`${source.bpm} BPM`, sc?.meta ? sc.meta.key.toUpperCase() : `${KEYS[source.key]} ${sc ? (spec.mode === 'm' ? 'MINOR' : 'MAJOR') : SCALES[source.scale]?.name || 'MINOR'}`])]
         .flatMap((v, i) => [i ? ' ' : '', h('span', {}, i ? `· ${v}` : v)])),
-      a.title && ['generate', 'prompt', 'hum'].includes(src) ? compareArrangements(src === 'prompt') : null)),
+      pro && a.title && ['generate', 'prompt', 'hum'].includes(src) ? compareArrangements(src === 'prompt') : null)),
       h('div', { class: 'np-transport', role: 'group', 'aria-label': 'Playback' },
         h('button', { class: 'np-play' + (playing ? ' on' : ''), type: 'button', ...(tuning ? { disabled: true } : {}),
           title: paused ? 'Resume from the start of this bar (Space)' : `${action} (Space)`,
@@ -2340,7 +2341,7 @@ function renderHome() {
   if (!old?.isConnected) return;
   const focused = old.contains(document.activeElement) ? document.activeElement?.dataset.npFocus : null;
   const scroll = old.querySelector('.family-tabs')?.scrollLeft || 0;
-  old.replaceWith(buildGenerateHome());
+  old.replaceWith(buildGenerateHome(guidedCreate()));
   restoreListeningFocus(focused);
   const row = ui.home.querySelector('.family-tabs');
   if (row) row.scrollLeft = scroll;
@@ -2348,7 +2349,50 @@ function renderHome() {
 }
 
 const hasMade = () => studioOpen || playing || !!state.artist?.title || localStorage.getItem('untergrund.made') === '1' || cloudLibrary.recent().length > 0;
-function buildGenerateHome() {
+let guide, guideOwner;
+function guidedCreate() {
+  if (guide === undefined && (hasMade() || location.search || location.hash)) guide = null;
+  if (guide === null) return null;
+  if (!cloudLibrary.ready()) { guide?.pause(); return null; }
+  const owner = cloudLibrary.owner();
+  if (guide?.active && owner && owner !== guideOwner && cloudLibrary.tracks().length) {
+    guide.pause();
+    guide = null;
+    return null;
+  }
+  guideOwner = owner;
+  if (guide === undefined) guide = firstSession({
+    initialPrompt: describeDraft(),
+    style: () => style,
+    quiet: () => { if (playing || tuning) stop(); },
+    save: async (choice) => {
+      choice.previous = state;
+      choice.project ??= bindLibrary({ id: newLibraryId(), owner: cloudLibrary.owner() }, choice.state);
+      const { artist: { title, name: artist, style } } = choice.state;
+      return cloudLibrary.saveGenerated({ title, artist, style, state: choice.state }, choice.project.id, (owner, revision) => {
+        choice.project.owner = owner;
+        choice.project.updatedAt = revision;
+      }, { privateOnly: true });
+    },
+    done: (choice) => {
+      localStorage.setItem('untergrund.made', '1');
+      if (state === choice.previous && !guest) {
+        pushUndo('FIRST SESSION');
+        history.amend(() => snapshot({ artist: true, ui: true }));
+        style = choice.state.artist.style;
+        family = STYLES[style].family;
+        localStorage.setItem('untergrund.family', family);
+        songOrigin = { src: 'guide' };
+        replaceState(clone(choice.state), undefined, choice.project);
+        saveStudio();
+      } else renderHome();
+    },
+    close: () => { guide = null; renderHome(); ui.home?.querySelector('.describe-input')?.focus(); },
+  });
+  if (studioOpen || playing || tuning) guide?.pause();
+  return guide;
+}
+function buildGenerateHome(guidance = null) {
   ui.npCanvas = null; ui.npCells = null;
   const families = [...new Set(Object.values(STYLES).map((v) => v.family))];
   if (!families.includes(family)) family = STYLES[style].family;
@@ -2382,7 +2426,7 @@ function buildGenerateHome() {
   const hum = !made || STYLES[style].family === 'CLASSICAL' ? null : humButton(humApi);
   // Secondary like the length picker: first run keeps GENERATE the only choice.
   const feels = made && STYLES[style].family !== 'CLASSICAL' ? feelPicker() : null;
-  const left = showNp ? [dropCue && !playing ? dropPeek() : null, ...buildNowPlaying(primary, feels)] : [
+  const left = showNp ? [dropCue && !playing ? dropPeek() : null, ...buildNowPlaying(primary, feels, !guidance?.active)] : [
     h('div', { class: 'generate-copy' },
       h('h1', {}, 'Press Generate. Hear a finished track.'),
       h('p', {}, made ? 'Change it in words, refine it in Studio, or play it live in the Club.' : 'One tap writes, arranges and plays a whole song. Pick a sound first, or describe the song you want.'),
@@ -2404,7 +2448,7 @@ function buildGenerateHome() {
   const following = followingRow({ hue, onPlay: (t) => openShared(t.id, true), onLoad: renderHome });
   const flagship = flagshipShelf({ onPlay: playFlagship, onLoad: renderHome });
   const live = made ? liveStrip() : null;
-  const home = h('section', { role: studioOpen ? 'region' : 'main', 'aria-label': 'Create', class: 'generate-home' + (showNp ? ' is-playing' : '') + (concert ? ' has-concert' : '') + (live && !live.hidden ? ' has-live' : '') + (made ? '' : ' first-run') + (unlock ? ' unlock' : ''), style: `--hue:${hue(showNp ? currentStyle || style : style)}` + (unlock ? `;--ua:${-Math.round(since)}ms` : '') }, left, describeBox(), live, picker, concert, recents, following, flagship,
+  const home = h('section', { role: studioOpen ? 'region' : 'main', 'aria-label': 'Create', class: 'generate-home' + (showNp ? ' is-playing' : '') + (concert ? ' has-concert' : '') + (live && !live.hidden ? ' has-live' : '') + (made ? '' : ' first-run') + (unlock ? ' unlock' : ''), style: `--hue:${hue(showNp ? currentStyle || style : style)}` + (unlock ? `;--ua:${-Math.round(since)}ms` : '') }, left, !studioOpen && guidance ? h('div', { class: 'first-session-area' }, guidance.panel) : describeBox(!guidance?.active), live, picker, concert, recents, following, flagship,
     h('div', { class: 'home-foot-links' },
       h('a', { class: 'home-research', href: '/start/' }, 'GETTING STARTED', h('span', {}, 'Create, listen, remix and release')),
       h('a', { class: 'home-research', href: '/research/' }, 'RESEARCH', h('span', {}, 'How we measure the sound')),
@@ -2445,8 +2489,9 @@ function dropPeek() {
     h('i', { 'aria-hidden': 'true' }), h('span', {}, 'Today’s drop'), h('b', {}, d.title));
 }
 
-function describeBox() {
+function describeBox(pro = true) {
   return describeBar({
+    pro,
     state: () => state, style: () => style, styleName: (id) => STYLES[id].name, depth: () => history.depth, fresh: () => !hasMade(),
     pushUndo, undo, track: (p) => trackEvent('describe', p), prompted: (text) => { pendingPrompt = text; }, kind: () => (GROOVE_STYLES.has(style) ? 'groove' : 'club'),
     // Undo of a genre switch also brings back the old genre and song title.

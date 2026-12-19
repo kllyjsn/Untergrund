@@ -71,6 +71,7 @@ const checked = await withChrome(async (run) => {
     onTrack((name, props) => { if (name.startsWith('pro_')) proEvents.push([name, props]); });
     await import('/js/main.js');
     const q = selector => document.querySelector(selector);
+    (await waitFor(() => [...document.querySelectorAll('.first-session button')].find(b => b.textContent === 'Skip guide'))).click();
     const compare = '.np-caption .describe-pro-link:not([hidden])';
     const before = Boolean(q(compare));
     const brief = 'Deep house with a warm bass line & a quiet ending';
