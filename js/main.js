@@ -2349,34 +2349,43 @@ function renderHome() {
 }
 
 const hasMade = () => studioOpen || playing || !!state.artist?.title || localStorage.getItem('untergrund.made') === '1' || cloudLibrary.recent().length > 0;
-let guide;
+let guide, guideOwner;
 function guidedCreate() {
-  if (guide === undefined) guide = !hasMade() && !location.search && !location.hash
-    ? firstSession({
-      style: () => style,
-      quiet: () => { if (playing || tuning) stop(); },
-      save: async (choice) => {
-        choice.previous = state;
-        choice.project ??= bindLibrary({ id: newLibraryId(), owner: cloudLibrary.owner() }, choice.state);
-        const { artist: { title, name: artist, style } } = choice.state;
-        return cloudLibrary.saveGenerated({ title, artist, style, state: choice.state }, choice.project.id, (owner, revision) => {
-          choice.project.owner = owner;
-          choice.project.updatedAt = revision;
-        }, { privateOnly: true });
-      },
-      done: (choice) => {
-        localStorage.setItem('untergrund.made', '1');
-        if (state === choice.previous && !guest) {
-          pushUndo('FIRST SESSION');
-          style = choice.state.artist.style;
-          family = STYLES[style].family;
-          songOrigin = { src: 'guide' };
-          replaceState(clone(choice.state), undefined, choice.project);
-          saveStudio();
-        } else renderHome();
-      },
-      close: () => { guide = null; renderHome(); ui.home?.querySelector('.describe-input')?.focus(); },
-    }) : null;
+  if (guide === undefined && (hasMade() || location.search || location.hash)) guide = null;
+  if (guide === null) return null;
+  if (!cloudLibrary.ready()) { guide?.pause(); return null; }
+  const owner = cloudLibrary.owner();
+  if (guide?.active && owner && owner !== guideOwner && cloudLibrary.tracks().length) {
+    guide.pause();
+    guide = null;
+    return null;
+  }
+  guideOwner = owner;
+  if (guide === undefined) guide = firstSession({
+    style: () => style,
+    quiet: () => { if (playing || tuning) stop(); },
+    save: async (choice) => {
+      choice.previous = state;
+      choice.project ??= bindLibrary({ id: newLibraryId(), owner: cloudLibrary.owner() }, choice.state);
+      const { artist: { title, name: artist, style } } = choice.state;
+      return cloudLibrary.saveGenerated({ title, artist, style, state: choice.state }, choice.project.id, (owner, revision) => {
+        choice.project.owner = owner;
+        choice.project.updatedAt = revision;
+      }, { privateOnly: true });
+    },
+    done: (choice) => {
+      localStorage.setItem('untergrund.made', '1');
+      if (state === choice.previous && !guest) {
+        pushUndo('FIRST SESSION');
+        style = choice.state.artist.style;
+        family = STYLES[style].family;
+        songOrigin = { src: 'guide' };
+        replaceState(clone(choice.state), undefined, choice.project);
+        saveStudio();
+      } else renderHome();
+    },
+    close: () => { guide = null; renderHome(); ui.home?.querySelector('.describe-input')?.focus(); },
+  });
   if (studioOpen || playing || tuning) guide?.pause();
   return guide;
 }

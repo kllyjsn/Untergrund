@@ -42,7 +42,7 @@ for (const signedIn of [false, true]) {
       const { songFingerprint } = await import('/js/listen.js');
       onTrack((n, p) => { if (n.startsWith('guide_')) events.push([n, p]); });
       await import('/js/main.js');
-      const guide = document.querySelector('.first-session');
+      const guide = await wait(() => document.querySelector('.first-session'));
       const button = (label) => [...guide.querySelectorAll('button')].find(b => b.textContent === label);
       const ask = () => guide.querySelector('.first-session-pro:not([hidden]) a');
       const prompt = 'Deep house for a sunrise drive at 123 bpm';
@@ -100,4 +100,44 @@ for (const signedIn of [false, true]) {
     return true;
   });
   if (checked) console.log(`Guided first session passed: three playable free previews, one private ${signedIn ? 'cloud' : 'device'} save, then Studio Pro`);
+}
+
+for (const fromCloud of [false, true]) {
+  const checked = await withChrome(async (run) => {
+    const result = await run(`(async () => {
+      const fetchLive = window.fetch.bind(window);
+      const row = { id: 'previous-song', title: 'Previously saved', style: 'deephouse', bpm: 121, revision: 1 };
+      let finishAccount, finishLibrary, listing = false;
+      const account = new Promise(resolve => { finishAccount = resolve; });
+      const library = new Promise(resolve => { finishLibrary = resolve; });
+      window.fetch = (url, opts) => {
+        if (url === '/api/account') return account;
+        if (url.startsWith('/api/account?library=')) { listing = true; return library; }
+        if (url.startsWith('/api/')) return Promise.resolve(Response.json({ enabled: false }));
+        return fetchLive(url, opts);
+      };
+      const wait = async (fn) => {
+        for (let i = 0; i < 100; i++) {
+          if (fn()) return;
+          await new Promise(resolve => setTimeout(resolve, 25));
+        }
+        throw new Error('Timed out: ' + fn);
+      };
+      if (!${fromCloud}) localStorage.setItem('untergrund.crate.v1', JSON.stringify([{ ...row, private: true }]));
+      document.body.innerHTML = '<div id="app"></div>';
+      await import('/js/main.js');
+      const guide = () => Boolean(document.querySelector('.first-session'));
+      const beforeAccount = guide();
+      finishAccount(Response.json({ enabled: true, account: ${fromCloud} ? { id: 'listener' } : null }));
+      if (${fromCloud}) await wait(() => listing);
+      const beforeLibrary = guide();
+      finishLibrary(Response.json({ items: [row], removed: [], limit: 100 }));
+      await wait(() => document.querySelector('.recent b')?.textContent === row.title);
+      return { beforeAccount, beforeLibrary, after: guide(), describe: Boolean(document.querySelector('.describe-row')),
+        markedSeen: Boolean(localStorage.getItem('untergrund.first-session')) };
+    })()`);
+    assert.deepEqual(result, { beforeAccount: false, beforeLibrary: false, after: false, describe: true, markedSeen: false });
+    return true;
+  });
+  if (checked) console.log(`Guided first session skipped for a returning creator with a ${fromCloud ? 'cloud' : 'local'} song`);
 }
