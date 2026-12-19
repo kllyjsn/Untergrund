@@ -66,6 +66,7 @@ for (const signedIn of [false, true]) {
       button('Pick Quick lift').click();
       button('Save to Library').click();
       const link = await wait(ask);
+      const family = { active: document.querySelector('.family-tab.on').textContent, stored: localStorage.getItem('untergrund.family') };
       const studio = JSON.parse(localStorage.getItem('untergrund.v1'));
       const device = JSON.parse(localStorage.getItem('untergrund.crate.v1')) || [];
       const saved = ${signedIn} ? uploads[0] : device[0];
@@ -85,7 +86,7 @@ for (const signedIn of [false, true]) {
       return { initialPro, before, previews, savesBeforePick, count: uploads.length + device.length, devicePrivate: device[0]?.private || false,
         uploads: uploads.length, publicSaves, draftRequests, events, destination, promptHeld: sessionStorage.getItem('untergrund.pro-prompt') === prompt,
         sameSong: songFingerprint(saved.state) === songFingerprint(studio), owner: studio.libraryRef.owner || '',
-        bpm: saved.state.bpm, genre: saved.state.artist.style, seenAgain, undo };
+        bpm: saved.state.bpm, genre: saved.state.artist.style, seenAgain, family, undo };
     })()`);
     assert.equal(result.initialPro, false);
     assert.deepEqual(result.before, { canPick: false, canSave: false, pro: false });
@@ -105,6 +106,7 @@ for (const signedIn of [false, true]) {
     assert.equal(result.bpm, 123);
     assert.equal(result.genre, 'deephouse');
     assert.equal(result.seenAgain, false);
+    assert.deepEqual(result.family, { active: 'HOUSE', stored: 'HOUSE' }, 'reload will use the guided song’s genre family');
     assert.deepEqual(result.undo, { patterns: true, title: '', genre: '', family: 'TECHNO' });
     return true;
   });

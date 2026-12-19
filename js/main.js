@@ -2380,6 +2380,7 @@ function guidedCreate() {
         history.amend(() => snapshot({ artist: true, ui: true }));
         style = choice.state.artist.style;
         family = STYLES[style].family;
+        localStorage.setItem('untergrund.family', family);
         songOrigin = { src: 'guide' };
         replaceState(clone(choice.state), undefined, choice.project);
         saveStudio();
