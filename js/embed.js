@@ -9,6 +9,7 @@ import { createPlaybackAnalytics } from './playback-analytics.js';
 import { compose } from './classical.js';
 import { resumeStep } from './media-session.js';
 import { trackTiming, trackSection, formatTime } from './track-timing.js';
+import { track as trackEvent } from './analytics.js';
 
 const $ = (id) => document.getElementById(id);
 const track = (name, props = {}) => { try { window.untergrundTrack?.(name, props); } catch {} };
@@ -119,6 +120,15 @@ function pause() {
 }
 $('play').onclick = () => (playing ? pause() : play());
 $('stop').onclick = () => stop();
+$('link').onclick = async (e) => {
+  const button = e.currentTarget;
+  try {
+    await navigator.clipboard.writeText(pageLink);
+    trackEvent('share_link_copied', { what: params.id ? 'public_track' : 'song' });
+    button.textContent = 'COPIED';
+    setTimeout(() => { button.textContent = 'COPY LINK'; }, 1500);
+  } catch { prompt('Copy the link:', pageLink); }
+};
 $('copy').onclick = async () => {
   const code = embedCode(location.href, song?.title);
   try { await navigator.clipboard.writeText(code); $('copy').textContent = 'COPIED'; setTimeout(() => { $('copy').textContent = 'EMBED'; }, 1500); }
@@ -132,6 +142,7 @@ $('copy').onclick = async () => {
       : null;
   } catch { song = null; }
   if (!song) { $('title').textContent = 'Song not found'; $('meta').textContent = 'Open UNTERGRUND to make your own.'; return; }
+  $('link').disabled = false;
   document.title = `${song.title} · ${song.artist} · UNTERGRUND`;
   $('title').textContent = song.title;
   $('meta').textContent = [`${song.artist} · ${STYLES[song.style]?.name || ''} · ${song.state.bpm} BPM`, creditLine(song.remixOf)].filter(Boolean).join(' · ');

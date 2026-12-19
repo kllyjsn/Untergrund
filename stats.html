@@ -266,6 +266,9 @@
           <p class="empty">Liked means loved, replayed, or completed and kept. Skipped means ended early or downed. A listen can be in both groups.</p></section>
         <div class="grid2"><section><h2>FUNNEL · UNIQUE SESSIONS</h2>${funnel}</section>
           <section><h2>DAILY SESSIONS</h2>${chart(s.daily)}</section></div>
+        <section style="margin-top:14px"><h2>PUBLIC TRACKS · EVENT COUNTS</h2>
+          <div class="genre"><span>Public track links shared</span><span class="num">${fmt(t['share_link_copied:public_track'])}</span></div>
+          <div class="genre"><span>Public tracks remixed</span><span class="num">${fmt(t['remix:published'])}</span></div></section>
         <section style="margin-top:14px"><h2>STUDIO PRO FUNNEL · EVENT COUNTS</h2>${proFunnel}
           <p class="empty">Counts for the selected range, not linked to individual journeys. Pricing return redirects are excluded. Activations count live Stripe transitions to active membership, including reactivations.</p></section>
         <div class="grid2" style="margin-top:14px"><section><h2>TOP GENRES · SONGS MADE</h2>${genres.length ? genres.map(([k, v]) => `<div class="genre"><span>${esc(k.slice(9).toUpperCase())}</span><span class="num">${fmt(v)}</span></div>`).join('') : '<div class="empty">No songs made yet.</div>'}</section>

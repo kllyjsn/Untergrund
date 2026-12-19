@@ -14,26 +14,24 @@ const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(
 const art = (song, size) => drawArtwork(song.state, { title: song.title, style: STYLES[song.style]?.name, size });
 
 async function copy(text, toast, what) {
-  try { await navigator.clipboard.writeText(text); toast(`${what} copied`); } catch { prompt(`Copy the ${what.toLowerCase()}:`, text); }
+  try { await navigator.clipboard.writeText(text); toast(`${what} copied`); return true; }
+  catch { prompt(`Copy the ${what.toLowerCase()}:`, text); return false; }
 }
 
 // The /t/<id> release page when the crate backend stores it; otherwise the whole song rides in the URL.
 const linkCache = new Map();
 export async function shareLinks(song, origin = location.origin, shareRef = '', room = '') {
+  const id = song.trackId && !String(song.trackId).startsWith('local-') ? song.trackId : '';
+  if (id) return { link: songLink(origin, { id, room }, '/', shareRef), embed: songLink(origin, { id }, '/embed.html'), short: true };
   const code = await encodeSong(song);
   let ref = linkCache.get(code);
   if (!ref) {
-    const id = song.trackId && !String(song.trackId).startsWith('local-') ? song.trackId : '';
-    ref = id ? { id } : { code };
-    if (!id) {
-      const { shared, track: saved } = await saveTrack({ title: song.title, artist: song.artist, style: song.style, state: song.state }).catch(() => ({}));
-      if (shared && saved?.id) ref = { id: saved.id };
-    }
+    ref = { code };
+    const { shared, track: saved } = await saveTrack({ title: song.title, artist: song.artist, style: song.style, state: song.state }).catch(() => ({}));
+    if (shared && saved?.id) ref = { id: saved.id };
     linkCache.set(code, ref);
   }
-  // The release page's light player renders loop/chain songs; classical scores (and repertoire loading) need the full app.
-  const release = STYLES[song.style]?.family !== 'CLASSICAL';
-  return { link: songLink(origin, { ...ref, release, room }, '/', shareRef), embed: songLink(origin, ref, '/embed.html'), short: !!ref.id };
+  return { link: songLink(origin, { ...ref, room }, '/', shareRef), embed: songLink(origin, ref, '/embed.html'), short: !!ref.id };
 }
 
 export function countRemix(id) {
@@ -58,9 +56,11 @@ export function openShare({ song, toast, hue, download, source = 'studio', befor
 
   const linkBtns = h('div', { class: 'share-row' },
     canShare && h('button', { class: 'btn', onclick: withLinks(async (l) => {
-      try { await navigator.share({ title: song.title, text, url: l.link }); track('share_link_copied', { what: 'song_sent', ref }); } catch {}
+      try { await navigator.share({ title: song.title, text, url: l.link }); track('share_link_copied', { what: l.short ? 'public_track' : 'song_sent', ref }); } catch {}
     }) }, 'SEND'),
-    h('button', { class: 'btn ghost', onclick: withLinks((l) => { copy(l.link, toast, 'Link'); track('share_link_copied', { what: 'song', ref }); }) }, 'COPY LINK'));
+    h('button', { class: 'btn ghost', onclick: withLinks(async (l) => {
+      if (await copy(l.link, toast, 'Link')) track('share_link_copied', { what: l.short ? 'public_track' : 'song', ref });
+    }) }, 'COPY LINK'));
 
   let seconds = 15;
   const chosen = () => seconds;

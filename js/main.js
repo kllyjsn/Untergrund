@@ -225,7 +225,7 @@ function persist() {
   if (key === project.key) return;
   project.key = key;
   const edit = cloudLibrary.update(project.owner || '', project.id, { ...clone(state), fresh: 0 }, project.updatedAt);
-  if (edit) { project.updatedAt = edit.revision; saveStudio(); }
+  if (edit) { if (edit.kept && edit.owner) project.owner = edit.owner; project.updatedAt = edit.revision; saveStudio(); }
 }
 
 // ---------------- audio ----------------
@@ -790,7 +790,7 @@ function experimentFor(ctx) {
   return assignExperiment(lid, { ...ctx, co, dev });
 }
 // Publish, share, go live and export count as signals on the song you hear (or just heard).
-const SONG_SHARES = new Set(['song', 'song_sent', 'video_sent', 'video_saved', 'embed', 'soundcloud']);
+const SONG_SHARES = new Set(['song', 'song_sent', 'video_sent', 'video_saved', 'embed', 'soundcloud', 'public_track']);
 onTrack((name, p) => {
   const kind = name === 'publish' ? (['song', 'soundcloud'].includes(p.kind) && 'publish')
     : name === 'share_link_copied' ? (SONG_SHARES.has(p.what) && 'share')
@@ -1004,6 +1004,7 @@ function snapshot(like = {}) {
   const { patterns, params, master, bpm, swing, key, scale, mutes, solos, locks, chain, chainOn } = state;
   const snap = { patterns, params, master, bpm, swing, key, scale, mutes, solos, locks, chain, chainOn, chainEntries: state.chainEntries ?? null, labels: state.labels || null, lyrics: state.lyrics || null, sing: state.sing || null, feel: state.feel || null };
   if ('artist' in like) snap.artist = state.artist ?? null;
+  if ('remixOf' in like) snap.remixOf = state.remixOf ?? null;
   if (like.ui) snap.ui = { style, family };
   return JSON.stringify(snap);
 }
@@ -1033,6 +1034,7 @@ function restore(entry, verb) {
   if (!state.lyrics) delete state.lyrics;
   if (!state.sing) delete state.sing;
   if (!state.feel) delete state.feel;
+  if (snap.remixOf === null) delete state.remixOf;
   if (ref?.id !== previous?.id) songOrigin = { src: 'restored', library: bindLibrary(ref) };
   engine?.applyAll(); engine?.applyDelayTime();
   build(); persist(); toast(entry.label ? `${verb}: ${entry.label}` : verb);
@@ -1085,9 +1087,16 @@ function showSongPublish() {
   });
 }
 
+const releaseMatch = (song) => ({ fingerprint: songFingerprint(song), loop: song.chainOn ? null : song.current });
+
 function currentSong() {
   const source = audibleState(), a = source.artist || {};
-  return { state: clone(source), title: a.title || 'Untitled set', artist: a.name || 'UNTERGRUND', style: STYLES[a.style] ? a.style : style, remixOf: source.remixOf };
+  const release = playbackSources.get(source);
+  const match = release?.surface === 'public' && release.trackId && releaseMatch(source);
+  const trackId = match && release.fingerprint === match.fingerprint && release.loop === match.loop ? release.trackId : '';
+  const snapshot = clone(source);
+  if (match && !trackId) snapshot.fresh = 0;
+  return { state: snapshot, trackId, title: a.title || 'Untitled set', artist: a.name || 'UNTERGRUND', style: STYLES[a.style] ? a.style : style, remixOf: source.remixOf };
 }
 // The song whose share sheet is open, so a share made before pressing play still names the song it shared.
 let sharing = null;
@@ -1105,7 +1114,7 @@ function listen(song, src = 'shared', via = '') {
   state = sanitize(clone(song.state));
   state.artist = { ...(state.artist || {}), title: song.title, name: song.artist, style: song.style };
   if (song.trackId || src === 'shared' || src === 'drop') playbackSources.set(state, { surface: 'public', trackId: song.trackId, genre: song.style,
-    ...(song.trackId && { fingerprint: songFingerprint(state) }) });
+    ...(song.trackId && releaseMatch(state)) });
   if (engine) { engine.state = state; seq.s = state; engine.applyAll(); }
   build();
   play();
@@ -1152,17 +1161,31 @@ function remixSong(song, autoplay = playing) {
   listens.act('keep', listenPos());
   const own = guest ? guest.backup : clone(state);
   const ref = libraryRef((guest?.origin || songOrigin).library);
+  const priorStyle = guest?.style || style;
   songOrigin = { src: 'remix', tid: song.trackId || '' };
   guest = null;
-  history.push(JSON.stringify(ref ? { ...own, libraryRef: ref } : { patterns: own.patterns, params: own.params, master: own.master, bpm: own.bpm }), 'REMIX');
+  history.push(JSON.stringify({ ...own, ...(ref && { libraryRef: ref }), artist: own.artist ?? null,
+    remixOf: own.remixOf ?? null, ui: { style: priorStyle, family: STYLES[priorStyle]?.family || family } }), 'REMIX');
   if (STYLES[song.style]) { style = song.style; family = STYLES[style].family; }
-  replaceState(next);
+  const project = bindLibrary({ id: newLibraryId(), owner: cloudLibrary.owner() }, next);
+  replaceState(next, undefined, project);
   if (!studioOpen) toggleStudio();
   if (autoplay) play();
   if (readShareParams(location)) window.history.replaceState(null, '', location.pathname);
-  toast(`Remix of “${song.title}” by ${song.artist} is yours now`);
-  countRemix(song.trackId);
-  track('remix', { kind: song.trackId ? 'published' : 'link', genre: song.style });
+  const { title, name: artist, style: remixStyle } = next.artist;
+  cloudLibrary.saveGenerated({ title, artist, style: remixStyle, state: clone(next) }, project.id, (owner, revision) => {
+    project.owner = owner;
+    project.updatedAt = Math.max(project.updatedAt, revision);
+    if (songOrigin.library === project) saveStudio();
+  }, { privateOnly: true }).then((saved) => {
+    const kept = saved?.synced || saved?.kept;
+    if (kept) {
+      countRemix(song.trackId);
+      track('remix', { kind: song.trackId && !song.trackId.startsWith('local-') ? 'published' : 'link' });
+    }
+    toast(saved?.message || (kept ? 'Remix saved to your Library' : 'Remix opened, but could not save it to your Library'));
+  }).catch(() => toast('Remix opened, but could not save it to your Library'));
+  saveStudio();
 }
 
 function showJukebox() {
@@ -1289,7 +1312,7 @@ function switchRoomSet(at) {
   jamQueue = next.jamEdits;
   roomStatsItem = item;
   if (editRoom && track.trackId)
-    playbackSources.set(state, { surface:'public', trackId:track.trackId, fingerprint:songFingerprint(state) });
+    playbackSources.set(state, { surface:'public', trackId:track.trackId, ...releaseMatch(state) });
   else if (!editRoom && track.public !== false)
     playbackSources.set(state, { surface:'club', trackId:track.trackId, genre:style });
   play({ startsAt, editRoom, switchAt: switchAt === null ? null : inputAt ?? switchAt });
@@ -1431,7 +1454,7 @@ function showClub({ room = '', intent = '' } = {}) {
       const next = prepareTrack(track);
       style = next.style;
       replaceState(next.state);
-      if (next.trackId) playbackSources.set(state, { surface: 'public', trackId: next.trackId, fingerprint: songFingerprint(state) });
+      if (next.trackId) playbackSources.set(state, { surface: 'public', trackId: next.trackId, ...releaseMatch(state) });
     },
     // Rooms count steps from where the playing song started (a GENERATE handoff restarts the song, not the clock).
     getTransport: () => ({ playing, startsAt: transportOrigin + (seq?.origin || 0) * (15000 / state.bpm) }),
@@ -2057,7 +2080,7 @@ async function openRecent(t, stillNext, cursor = null) {
     const saved = track.style || t.style;
     if (STYLES[saved]) { style = saved; family = STYLES[saved].family; }
     const next = refreshSong(sanitize(track.state)), origin = { src: 'crate', tid: String(t.id || '').startsWith('local-') ? '' : t.id || '' };
-    if (project) origin.library = bindLibrary({ id: t.id, owner: project.owner, updatedAt: project.updatedAt }, next);
+    if (project || t.private) origin.library = bindLibrary({ id: t.id, owner: project?.owner || '', updatedAt: project?.updatedAt ?? t.revision }, next);
     const advanceQueue = () => {
       if (!cursor || queue !== cursor.queue) return;
       queue.i = cursor.i;
@@ -2088,7 +2111,7 @@ async function openShared(id, autoplay = false) {
     next.artist = { ...(next.artist || {}), title: track.title, name: track.artist || next.artist?.name, style: track.style };
     songOrigin = { src: 'shared', tid: track.id || id };
     replaceState(next, 'skip');
-    playbackSources.set(state, { surface: 'public', trackId: track.id || id, fingerprint: songFingerprint(state) });
+    playbackSources.set(state, { surface: 'public', trackId: track.id || id, ...releaseMatch(state) });
     if (autoplay) play(); else toast(`Loaded “${track.title}”. Press play.`);
   } catch { toast('Could not load that track'); }
 }

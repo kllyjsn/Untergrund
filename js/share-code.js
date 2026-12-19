@@ -100,6 +100,7 @@ export function remixState(song, me = {}) {
   const s = normalizeSong(song);
   if (!s) return null;
   const state = s.state;
+  state.fresh = 0;
   state.remixOf = { id: cleanId(song.trackId || song.id), title: s.title, artist: s.artist };
   state.artist = {
     ...(state.artist || {}),

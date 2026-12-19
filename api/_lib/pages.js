@@ -117,7 +117,7 @@ export function renderTrackPage({ track, artist, remixes = [] }, { site = SITE, 
     </div>
   </article>
   <section class="pp-yours" aria-label="Make your own">
-    <div><span class="pp-label">OPEN SOURCE SONG</span><h2>Make it yours.</h2><p>Every part of this track opens in UNTERGRUND. Change the beat, the sound or the hook, then release your own version.</p></div>
+    <div><span class="pp-label">OPEN SOURCE SONG</span><h2>Make it yours.</h2><p>Save an editable, credited copy to your Library and open it in Studio. The original stays unchanged.</p></div>
     <div class="pp-yours-go"><a class="pp-remix" href="${esc(remixHref)}">Remix this track</a><a class="pp-link" href="/">Start from scratch</a></div>
   </section>
   ${remixListHtml(remixes)}

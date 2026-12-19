@@ -7,6 +7,137 @@ import { peakWindow } from '../js/video.js';
 import { flagshipTrackHref } from '../js/flagship.js';
 import { handleCrate, handleRemix, memoryStore } from '../api/_lib/crate.js';
 import { artworkKey, artworkSeed } from '../js/artwork.js';
+import { withChrome } from './chrome.mjs';
+
+const publicState = defaultState();
+publicState.fresh = 0;
+const release = { id: 'published-source', title: 'Night Index', artist: 'Signal Study', style: 'acid', state: publicState };
+const verified = await withChrome(async (run) => {
+  for (const [i, evalInPage] of run.entries()) {
+    const signedIn = i === 1;
+    const result = await evalInPage(`(async () => {
+      localStorage.clear();
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (url) => { copied = url; } } });
+      const source = ${JSON.stringify(release)};
+      const account = ${signedIn} ? { id: 'test-listener', anon: false, providers: ['email'] } : null;
+      let copied, upload, publishedWrites = 0;
+      const events = [];
+      const waitFor = async (find) => {
+        for (let i = 0; i < 200; i++) {
+          const result = find();
+          if (result) return result;
+          await new Promise(resolve => setTimeout(resolve, 25));
+        }
+        throw new Error('Timed out: ' + find);
+      };
+      const realFetch = window.fetch.bind(window);
+      window.fetch = async (url, options) => {
+        const path = new URL(url, location.href);
+        if (path.pathname === '/api/account') {
+          if (path.searchParams.has('track')) return Response.json({ track: source });
+          if (!path.searchParams.has('library')) return Response.json({ enabled: true, account });
+          if (options?.method === 'POST') {
+            upload = JSON.parse(options.body);
+            const { id, title, artist, style, created, revision, state } = upload;
+            return Response.json({ item: { id, title, artist, style, created, revision, bpm: state.bpm } });
+          }
+          return Response.json({ items: [], removed: [], limit: 100 });
+        }
+        if (path.pathname === '/api/tracks' && options?.method === 'POST' && !path.search) publishedWrites++;
+        if (path.pathname.startsWith('/api/')) return Response.json({ enabled: false });
+        return realFetch(url, options);
+      };
+      history.replaceState(null, '', '/t/' + source.id);
+      document.body.innerHTML = '<main id="page"></main><script id="page-data" type="application/json"></script>';
+      document.querySelector('#page-data').textContent = JSON.stringify({ kind: 'track', site: location.origin, track: source });
+      const { onTrack } = await import('/js/analytics.js');
+      onTrack((name, props) => { if (['share_link_copied', 'remix'].includes(name)) events.push([name, props]); });
+      await import('/js/page.js');
+      document.querySelector('.pp-share').click();
+      const href = document.querySelector('.pp-remix').getAttribute('href');
+      const releaseCopy = copied;
+      const { shareLinks } = await import('/js/share.js');
+      const scoreLink = await shareLinks({ trackId: source.id, style: 'symphony' });
+      const embed = new DOMParser().parseFromString(await (await fetch('/embed.html')).text(), 'text/html');
+      document.body.replaceChildren(embed.querySelector('.player'));
+      history.replaceState(null, '', scoreLink.embed);
+      await import('/js/embed.js');
+      await waitFor(() => !document.querySelector('#link').disabled);
+      document.querySelector('#link').click();
+      const embedCopy = copied;
+      document.body.innerHTML = '<div id="app"></div>';
+      history.replaceState(null, '', href);
+      await import('/js/main.js');
+      const { libraryTracks, listCrate } = await import('/js/crate.js');
+      const copy = await waitFor(() => account ? upload : libraryTracks().find(t => t.private));
+      await waitFor(() => events.some(([name]) => name === 'remix'));
+      const editor = window.__untergrund.state;
+      const bpm = editor.bpm + 1;
+      document.querySelector('[aria-label="BPM"]').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp' }));
+      await waitFor(() => (account ? upload : libraryTracks().find(t => t.id === copy.id))?.state.bpm === bpm);
+      return { studio: document.body.classList.contains('studio-open'), path: location.pathname, search: location.search,
+        id: copy.id, title: copy.title, attribution: copy.state.remixOf, loaded: editor.artist.title, fresh: editor.fresh, publishedWrites,
+        copied: new URL(releaseCopy).pathname, embedCopy: new URL(embedCopy).pathname, scoreLink: new URL(scoreLink.link).pathname, events,
+        edited: editor.bpm === bpm && source.state.bpm !== bpm,
+        visibleInCrate: (await listCrate()).tracks.some(t => t.id === copy.id) };
+    })()`);
+    assert.match(result.id, /^local-/);
+    assert.deepEqual({ ...result, id: '' }, { id: '', studio: true, path: '/', search: '',
+      title: 'Night Index (Remix)', attribution: { id: release.id, title: release.title, artist: release.artist },
+      loaded: 'Night Index (Remix)', fresh: 0, publishedWrites: 0, copied: '/t/published-source', embedCopy: '/t/published-source',
+      scoreLink: '/t/published-source', edited: true,
+      events: [['share_link_copied', { what: 'public_track' }], ['share_link_copied', { what: 'public_track' }], ['remix', { kind: 'published' }]], visibleInCrate: false });
+  }
+  return true;
+}, { pages: 2 });
+console.log(verified ? 'public sharing and remix passed: canonical links, credited Studio copy, guest Library and signed-in sync'
+  : 'public sharing and remix browser test skipped, Chrome not installed');
+
+const playerShare = await withChrome((run) => run(`(async () => {
+  const release = ${JSON.stringify(release)};
+  release.state.chainOn = false;
+  release.state.current = 0;
+  const realFetch = window.fetch.bind(window);
+  window.fetch = (url, options) => {
+    const path = new URL(url, location.href);
+    if (path.pathname === '/api/account' && path.searchParams.has('track')) return Promise.resolve(Response.json({ track: release }));
+    if (path.pathname.startsWith('/api/')) return Promise.resolve(Response.json({ enabled: false }, { status: 503 }));
+    return realFetch(url, options);
+  };
+  history.replaceState(null, '', '/?track=' + release.id);
+  document.body.innerHTML = '<div id="app"></div>';
+  await import('/js/main.js');
+  const waitFor = async (find) => {
+    for (let i = 0; i < 200; i++) {
+      const result = find();
+      if (result) return result;
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    throw new Error('Timed out: ' + find);
+  };
+  const share = async () => {
+    document.querySelector('.np-share').click();
+    const link = await waitFor(() => {
+      const value = document.querySelector('.share-link')?.value;
+      return value?.startsWith(location.origin) && new URL(value);
+    });
+    document.querySelector('[aria-label="SHARE"] .pub-head button').click();
+    return link;
+  };
+  await waitFor(() => window.__untergrund.state.artist?.title === release.title);
+  const canonical = (await share()).pathname;
+  document.querySelector('.studio-toggle').click();
+  document.querySelector('[aria-label="Pattern B"]').click();
+  document.querySelector('.tab-create').click();
+  const actual = await share();
+  const { decodeSong } = await import('/js/share-code.js');
+  const copy = await decodeSong(actual.searchParams.get('s'));
+  return { canonical, fallback: actual.pathname, current: copy?.state.current, chainOn: copy?.state.chainOn };
+})()`));
+if (playerShare) {
+  assert.deepEqual(playerShare, { canonical: '/t/published-source', fallback: '/', current: 1, chainOn: false });
+  console.log('player share passed: canonical for the published loop, snapshot for the selected loop');
+}
 
 // One sleeve survives a code link, release metadata and playhead changes.
 // Include legacy seed-less snapshots and property-order changes from sanitization.
