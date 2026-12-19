@@ -93,6 +93,52 @@ const verified = await withChrome(async (run) => {
 console.log(verified ? 'public sharing and remix passed: canonical links, credited Studio copy, guest Library and signed-in sync'
   : 'public sharing and remix browser test skipped, Chrome not installed');
 
+const playerShare = await withChrome((run) => run(`(async () => {
+  const release = ${JSON.stringify(release)};
+  release.state.chainOn = false;
+  release.state.current = 0;
+  const realFetch = window.fetch.bind(window);
+  window.fetch = (url, options) => {
+    const path = new URL(url, location.href);
+    if (path.pathname === '/api/account' && path.searchParams.has('track')) return Promise.resolve(Response.json({ track: release }));
+    if (path.pathname.startsWith('/api/')) return Promise.resolve(Response.json({ enabled: false }, { status: 503 }));
+    return realFetch(url, options);
+  };
+  history.replaceState(null, '', '/?track=' + release.id);
+  document.body.innerHTML = '<div id="app"></div>';
+  await import('/js/main.js');
+  const waitFor = async (find) => {
+    for (let i = 0; i < 200; i++) {
+      const result = find();
+      if (result) return result;
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    throw new Error('Timed out: ' + find);
+  };
+  const share = async () => {
+    document.querySelector('.np-share').click();
+    const link = await waitFor(() => {
+      const value = document.querySelector('.share-link')?.value;
+      return value?.startsWith(location.origin) && new URL(value);
+    });
+    document.querySelector('[aria-label="SHARE"] .pub-head button').click();
+    return link;
+  };
+  await waitFor(() => window.__untergrund.state.artist?.title === release.title);
+  const canonical = (await share()).pathname;
+  document.querySelector('.studio-toggle').click();
+  document.querySelector('[aria-label="Pattern B"]').click();
+  document.querySelector('.tab-create').click();
+  const actual = await share();
+  const { decodeSong } = await import('/js/share-code.js');
+  const copy = await decodeSong(actual.searchParams.get('s'));
+  return { canonical, fallback: actual.pathname, current: copy?.state.current, chainOn: copy?.state.chainOn };
+})()`));
+if (playerShare) {
+  assert.deepEqual(playerShare, { canonical: '/t/published-source', fallback: '/', current: 1, chainOn: false });
+  console.log('player share passed: canonical for the published loop, snapshot for the selected loop');
+}
+
 // One sleeve survives a code link, release metadata and playhead changes.
 // Include legacy seed-less snapshots and property-order changes from sanitization.
 for (const legacy of [false, true]) {
