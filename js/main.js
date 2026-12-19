@@ -2388,6 +2388,10 @@ function guidedCreate() {
       } else renderHome();
     },
     close: () => { guide = null; renderHome(); ui.home?.querySelector('.describe-input')?.focus(); },
+    viewLibrary: () => {
+      showLibrary();
+      document.querySelector('.lib-ov .pub-head button')?.focus({ preventScroll: true });
+    },
   });
   if (studioOpen || playing || tuning) guide?.pause();
   return guide;
@@ -2416,6 +2420,9 @@ function buildGenerateHome(guidance = null) {
     : h('button', { class: 'generate-primary' + (performance.now() - generatedAt < 900 ? ' fired' : '') + (wait || band ? ' gen-queued' : ''), ...(pendingListening ? { disabled: true } : {}), style: wait ? `--gen-wait:${Math.round(handoff.total)}ms;--gen-at:${Math.round(wait - handoff.total)}ms` : null, onclick: () => generateNow() },
       h('span', {}, playing || paused || state.artist?.title ? 'GENERATE NEXT' : 'GENERATE A TRACK'), h('small', {}, [STYLES[style].name, handoff ? 'replaces queued track' : feelAsked() && FEELS[feelAsked()].label, STYLES[style].family === 'CLASSICAL' ? 'full piece' : songLength === 'sketch' ? 'sketch' : 'full song'].filter(Boolean).join(' · ')));
   const showNp = (playing || !!paused || !!state.artist?.title) && !studioOpen;
+  const guided = !studioOpen && guidance;
+  const guideFirst = guided && (!showNp || !guided.active);
+  const quickCreate = guideFirst && !showNp;
   // First visit shows only the essentials; the rest unlocks once a track has been made.
   const made = hasMade();
   if (playing) localStorage.setItem('untergrund.made', '1');
@@ -2427,7 +2434,7 @@ function buildGenerateHome(guidance = null) {
   // Secondary like the length picker: first run keeps GENERATE the only choice.
   const feels = made && STYLES[style].family !== 'CLASSICAL' ? feelPicker() : null;
   const left = showNp ? [dropCue && !playing ? dropPeek() : null, ...buildNowPlaying(primary, feels, !guidance?.active)] : [
-    h('div', { class: 'generate-copy' },
+    !quickCreate && h('div', { class: 'generate-copy' },
       h('h1', {}, 'Press Generate. Hear a finished track.'),
       h('p', {}, made ? 'Change it in words, refine it in Studio, or play it live in the Club.' : 'One tap writes, arranges and plays a whole song. Pick a sound first, or describe the song you want.'),
       made || dropCue ? dropPeek() : null),
@@ -2448,7 +2455,14 @@ function buildGenerateHome(guidance = null) {
   const following = followingRow({ hue, onPlay: (t) => openShared(t.id, true), onLoad: renderHome });
   const flagship = flagshipShelf({ onPlay: playFlagship, onLoad: renderHome });
   const live = made ? liveStrip() : null;
-  const home = h('section', { role: studioOpen ? 'region' : 'main', 'aria-label': 'Create', class: 'generate-home' + (showNp ? ' is-playing' : '') + (concert ? ' has-concert' : '') + (live && !live.hidden ? ' has-live' : '') + (made ? '' : ' first-run') + (unlock ? ' unlock' : ''), style: `--hue:${hue(showNp ? currentStyle || style : style)}` + (unlock ? `;--ua:${-Math.round(since)}ms` : '') }, left, !studioOpen && guidance ? h('div', { class: 'first-session-area' }, guidance.panel) : describeBox(!guidance?.active), live, picker, concert, recents, following, flagship,
+  const guideArea = guided ? h('div', { class: 'first-session-area' }, guided.panel) : null;
+  const secondary = quickCreate ? h('details', { class: 'guide-alternative' },
+    h('summary', {}, 'Or generate by genre'),
+    h('div', { class: 'guide-alternative-content' }, picker, left[1], made || dropCue ? dropPeek() : null, concert)) : null;
+  if (secondary) secondary.open = ui.home?.querySelector('.guide-alternative')?.open ?? false;
+  const home = h('section', { role: studioOpen ? 'region' : 'main', 'aria-label': 'Create', class: 'generate-home' + (showNp ? ' is-playing' : '') + (concert ? ' has-concert' : '') + (live && !live.hidden ? ' has-live' : '') + (made ? '' : ' first-run') + (unlock ? ' unlock' : '') + (guideFirst ? ' guide-first' : ''), style: `--hue:${hue(showNp ? currentStyle || style : style)}` + (unlock ? `;--ua:${-Math.round(since)}ms` : '') },
+    guideFirst ? guideArea : null, quickCreate ? secondary : left,
+    guideFirst ? null : guideArea || describeBox(!guidance?.active), live, quickCreate ? null : picker, quickCreate ? null : concert, recents, following, flagship,
     h('div', { class: 'home-foot-links' },
       h('a', { class: 'home-research', href: '/start/' }, 'GETTING STARTED', h('span', {}, 'Create, listen, remix and release')),
       h('a', { class: 'home-research', href: '/research/' }, 'RESEARCH', h('span', {}, 'How we measure the sound')),
@@ -3313,8 +3327,8 @@ window.addEventListener('keydown', (e) => {
   if (e.repeat && !['ArrowLeft', 'ArrowRight'].includes(e.key)) { if ([' ', 'r', 't', 'y'].includes(e.key.toLowerCase())) e.preventDefault(); return; }
   const k = e.key.toLowerCase();
   if (e.code === 'Space') {
-    // Native buttons own their Space activation; inputs and editable fields keep typing.
-    if (e.defaultPrevented || document.activeElement?.closest('button, a, [contenteditable="true"]')) return;
+    // Native controls own their Space activation; inputs and editable fields keep typing.
+    if (e.defaultPrevented || document.activeElement?.closest('button, a, summary, [contenteditable="true"]')) return;
     e.preventDefault(); playing || tuning ? remote.pause() : remote.play(); return;
   }
   if ((e.ctrlKey || e.metaKey) && !e.altKey && ((k === 'z' && e.shiftKey) || (k === 'y' && !e.shiftKey))) { e.preventDefault(); redo(); return; }

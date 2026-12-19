@@ -19,13 +19,14 @@ const variants = [
   }) },
 ];
 
-export function firstSession({ style, quiet, save, done, close, initialPrompt = '' }) {
+export function firstSession({ style, quiet, save, done, close, viewLibrary, initialPrompt = '' }) {
   try {
     if (localStorage.getItem(SEEN)) return null;
     localStorage.setItem(SEEN, '1');
   } catch { return null; }
   const panel = h('section', { class: 'first-session', 'aria-label': 'Guided first session' });
   const audio = h('audio', { controls: '', hidden: '', 'aria-label': 'Arrangement preview' });
+  const progress = h('span', { class: 'first-session-progress', role: 'status' }, `0 of ${variants.length} played`);
   const status = h('p', { class: 'first-session-status', role: 'status' });
   const heard = new Set();
   let prompt = '', playing = -1, picked = -1, busy = false, closed = false, saved = false, version = 0, url;
@@ -59,10 +60,11 @@ export function firstSession({ style, quiet, save, done, close, initialPrompt = 
     if (playing < 0 || heard.has(playing)) return;
     heard.add(playing);
     track('guide_preview');
+    progress.textContent = `${heard.size} of ${options.length} played`;
     if (heard.size === options.length) {
       track('guide_compared');
       status.textContent = 'Pick the arrangement you want to keep.';
-    } else status.textContent = `Previewed ${heard.size} of ${options.length} arrangements.`;
+    } else status.textContent = '';
     update();
   });
   async function preview(i) {
@@ -92,13 +94,17 @@ export function firstSession({ style, quiet, save, done, close, initialPrompt = 
     saved = true;
     const heading = title('Saved to your Library');
     const pro = guidedProLink(prompt);
+    const proNote = h('p', { hidden: '' }, 'You tried three free variations made in your browser. Studio Pro makes three AI-written arrangements designed around your brief.');
+    pro.link.hidden = true;
     panel.replaceChildren(heading, h('p', {}, result.synced ? 'Your arrangement is in your cloud Library.' :
       result.message || 'Your arrangement is saved on this device.'),
-    h('p', { class: 'first-session-pro', hidden: '' }, 'You tried three free variations made in your browser. Studio Pro makes three AI-written arrangements designed around your brief. ', pro.link),
-    button('Done', () => finish('guide_done')));
+    proNote,
+    h('div', { class: 'first-session-actions' },
+      button('View in Library', () => { finish('guide_done'); viewLibrary(); }, { class: 'btn accent' }),
+      button('Done', () => finish('guide_done')), pro.link));
     pro.ready.then((enabled) => {
       if (enabled && !closed) {
-        pro.link.parentElement.hidden = false;
+        proNote.hidden = pro.link.hidden = false;
         track('guide_pro_offer');
       }
     });
@@ -143,28 +149,30 @@ export function firstSession({ style, quiet, save, done, close, initialPrompt = 
     });
     track('guide_arrangements');
     const heading = title('2. Hear three free variations');
-    previews = options.map(({ name }, i) => button(`Preview ${name}`, () => preview(i)));
-    picks = options.map(({ name }, i) => button(`Pick ${name}`, () => {
+    previews = options.map(({ name }, i) => button('Play', () => preview(i), { 'aria-label': `Play ${name}` }));
+    picks = options.map(({ name }, i) => button('Pick', () => {
       if (picked === i) return;
       if (picked < 0) track('guide_pick');
       picked = i;
       status.textContent = `Picked ${name}.`;
       update();
-    }));
+    }, { 'aria-label': `Pick ${name}` }));
     saveButton = button('Save to Library', keep);
     panel.replaceChildren(heading, h('p', {}, 'Play each preview, then pick one to save.'),
       h('div', { class: 'first-session-choices' }, options.map(({ name, note }, i) =>
-        h('div', {}, h('strong', {}, name), h('small', {}, note), previews[i], picks[i]))),
-      audio, status, h('div', { class: 'first-session-actions' }, saveButton, skip()));
+        h('div', {}, h('div', {}, h('strong', {}, name), h('small', {}, note)),
+          h('div', { class: 'first-session-actions' }, previews[i], picks[i])))),
+      h('div', { class: 'first-session-playback' }, audio, progress),
+      status, h('div', { class: 'first-session-actions' }, saveButton, skip()));
     update();
     heading.focus({ preventScroll: true });
   }
   const input = h('input', { class: 'describe-input', 'aria-label': 'Your first song prompt', required: '',
     maxlength: PRO_DRAFT_PROMPT_LIMIT, placeholder: 'Warm deep house for a sunrise drive' });
   input.value = initialPrompt;
-  panel.append(title('1. Describe your first song'), h('p', {}, 'Try three free variations of your idea and keep your favorite.'),
+  panel.append(h('h1', { class: 'first-session-title' }, 'Describe your first song'), h('p', {}, 'Try three free variations of your idea and keep your favorite.'),
     h('form', { class: 'first-session-actions', onsubmit: (event) => { event.preventDefault(); make(input.value.trim()); } },
-      input, h('button', { class: 'describe-go', type: 'submit' }, 'Make variations')), skip());
+      input, h('button', { class: 'describe-go', type: 'submit' }, 'Make variations')), h('div', {}, skip()));
   track('guide_shown');
   return { panel, get active() { return !closed && !saved; }, pause: () => { if (playing >= 0) disposePreview(); } };
 }

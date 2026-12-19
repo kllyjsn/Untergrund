@@ -17,9 +17,9 @@ export function findChrome() {
   try { return execFileSync('which', ['google-chrome'], { encoding: 'utf8' }).trim() || null; } catch { return null; }
 }
 
-const TYPES = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.flac': 'audio/flac' };
+const TYPES = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.flac': 'audio/flac' };
 
-export async function withChrome(fn, { pages = 1 } = {}) {
+export async function withChrome(fn, { pages = 1, viewport } = {}) {
   const chrome = findChrome();
   if (!chrome) return null;
   const root = process.cwd();
@@ -49,6 +49,7 @@ export async function withChrome(fn, { pages = 1 } = {}) {
       const pending = new Map();
       ws.addEventListener('message', (e) => { const m = JSON.parse(e.data); if (pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); } });
       const send = (method, params) => new Promise((r) => { const i = ++id; pending.set(i, r); ws.send(JSON.stringify({ id: i, method, params })); });
+      if (viewport) await send('Emulation.setDeviceMetricsOverride', { deviceScaleFactor: 1, mobile: false, ...viewport });
       const deadline = Date.now() + 15000;
       const ready = `location.href === ${JSON.stringify(pageUrl)} && document.readyState === 'complete'`;
       while (true) {
