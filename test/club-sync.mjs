@@ -81,8 +81,11 @@ assert.ok(!selectedScenarios || selectedScenarios.every(name => !!SCENARIOS.find
   'Listener audit scenarios require --listener-audit STYLES and cannot be mixed with sync scenarios');
 assert.ok(!options['output-capture'] || (process.platform === 'linux' &&
   ['host-first', 'listener-first'].includes(options['output-capture']) &&
-  selectedScenarios?.every(name => SCENARIOS.find(s => s.name === name).coldDownbeat || options['whole-step-test']) &&
-  !options['mute-audio'] && !options['no-audio-device']), 'Output capture requires Linux, host-first or listener-first routing, and a cold-downbeat or whole-step scenario with audio enabled');
+  selectedScenarios?.every(name => {
+    const s = SCENARIOS.find(s => s.name === name);
+    return s.coldDownbeat || s.freezeMs || options['whole-step-test'];
+  }) &&
+  !options['mute-audio'] && !options['no-audio-device']), 'Output capture requires Linux, host-first or listener-first routing, and a cold-downbeat, wake, or whole-step scenario with audio enabled');
 assert.ok(/^\d+$/.test(String(options.repeat)) && +options.repeat >= 1 && +options.repeat <= 20, '--repeat must be 1..20');
 assert.match(options.output, /^[a-z0-9-]+\.json$/, '--output must be a JSON filename under test/out');
 assert.ok(options['cpu-throttle'] === undefined || (Number.isFinite(+options['cpu-throttle']) && +options['cpu-throttle'] >= 1 && +options['cpu-throttle'] <= 20), '--cpu-throttle must be 1..20');
@@ -816,7 +819,7 @@ async function scenario(base, spec, network, run, auditStyle) {
       assert.ok(diagnostics.every(d => d.roomClock?.best && d.starts.length && d.schedulerSamples >= 5), 'Diagnostic breakpoints captured both app paths');
       console.log(`  diagnostics host/listener: clock shift=${diagnostics.map(d => ms(d.roomClock.shiftMs)).join('/')}ms; origin−server=${diagnostics.map(d => ms(d.originMinusServerMs)).join('/')}ms; scheduled output offset=${diagnostics.map(d => ms(d.scheduledOutputOffsetMs)).join('/')}ms; output clock lead=${diagnostics.map(d => ms(d.outputClockLeadMs)).join('/')}ms; smoothing residual=${diagnostics.map(d => ms(d.smoothingResidualMs)).join('/')}ms; tolerance residual=${diagnostics.map(d => ms(d.toleranceResidualMs)).join('/')}ms`);
     }
-    return { name: spec.name, ...stats, hostFixture, ...(spec.replay ? { chromeHostFixture } : {}), phases, events, transition, diagnostics, injectedEvidence, navigationToFirstKickMs: lo[0] - navigation,
+    return { name: spec.name, ...stats, hostFixture, ...(spec.replay ? { chromeHostFixture } : {}), ...(independentOutput ? { independentOutput } : {}), phases, events, transition, diagnostics, injectedEvidence, navigationToFirstKickMs: lo[0] - navigation,
       navigationToFirstAlignedKickMs: aligned ? aligned - navigation : null, broadcast, navigation,
       detected: { host: ho.length, listener: lo.length }, detectorValidation: { selfMaxMs: self.max },
       spec, join: joined, raw: { captures: raw, hostOnsets: ho, listenerOnsets: lo } };

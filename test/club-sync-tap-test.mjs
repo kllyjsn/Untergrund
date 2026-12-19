@@ -49,6 +49,19 @@ assert.deepEqual(schedulerTapEnvelope({...resumed, lifecycle:[]}, origin, 'kick'
 assert.deepEqual(schedulerTapEnvelope({...resumed, lifecycle:[]}, origin, 'kick', {since:origin + 25000}), [[124000,1], [125000,2], [126000,3]], 'reconnect pins once before its first queued kick');
 assert.throws(() => schedulerTapEnvelope({...resumed, lifecycle:[{name:'resume', at:origin + 25000}]}, origin, 'kick', {segmented:true}), /Missing resume context/);
 assert.throws(() => schedulerTapEnvelope(host, origin, 'kick', {after:true}), /Missing resume PCM/);
+const wholeStepResumed = {
+  ...resumed,
+  forcedWholeStep: { at: origin + 8000, deltaMs: -243.9 },
+  scheduler: [
+    { at: origin, transportOrigin: origin, clockOffset: 100 },
+    { at: origin + 8000, transportOrigin: origin - 243.9, clockOffset: 100 },
+    { at: origin + 25000, transportOrigin: origin - 243.9, clockOffset: 115 },
+    { at: origin + 26000, transportOrigin: origin - 243.9, clockOffset: 115.06 },
+  ],
+};
+assert.deepEqual(schedulerTapEnvelope(wholeStepResumed, origin, 'kick', {segmented:true}), [[109000,1], [125000,2], [126000,3]], 'whole-step forced shift preserves post-resume transport mapping');
+assert.deepEqual(schedulerTapEnvelope(wholeStepResumed, origin, 'kick', {segmented:true, after:true, since:origin + 25000}), [[125000,2], [126000,3]]);
+assert.throws(() => schedulerTapEnvelope({...wholeStepResumed, forcedWholeStep: undefined}, origin, 'kick', {segmented:true}), /Missing scheduler/, 'unforced transport shift still fails mapping');
 assert.equal(tapFirstDownbeat([host, listener], origin, BPM).status, 'aligned');
 const delayed = capture(60);
 assert.equal(delayed.sources[0].when - listener.sources[0].when, .06);
