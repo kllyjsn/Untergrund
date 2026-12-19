@@ -1,0 +1,103 @@
+import assert from 'node:assert/strict';
+import { withChrome } from './chrome.mjs';
+
+for (const signedIn of [false, true]) {
+  const checked = await withChrome(async (run) => {
+    const result = await run(`(async () => {
+      localStorage.clear();
+      const fetchLive = window.fetch.bind(window);
+      const uploads = [], publicSaves = [], draftRequests = [], events = [];
+      const account = ${signedIn} ? { id: 'listener', providers: ['email'] } : null;
+      let item;
+      window.fetch = async (url, opts) => {
+        if (url === '/api/account') return Response.json({ enabled: true, account });
+        if (url === '/api/song-drafts') {
+          if (opts?.method === 'POST') draftRequests.push(opts.body);
+          return Response.json({ enabled: true });
+        }
+        if (url.startsWith('/api/account?library=')) {
+          if (opts?.method === 'POST') {
+            const body = JSON.parse(opts.body);
+            uploads.push(body);
+            const { state, ...meta } = body;
+            item = { ...meta, bpm: state.bpm };
+            return Response.json({ item });
+          }
+          return Response.json({ items: item ? [item] : [], removed: [], limit: 100 });
+        }
+        if (url === '/api/tracks' && opts?.method === 'POST') publicSaves.push(opts.body);
+        if (url.startsWith('/api/')) return Response.json({ enabled: false });
+        return fetchLive(url, opts);
+      };
+      const wait = async (fn) => {
+        for (let i = 0; i < 300; i++) {
+          const result = fn();
+          if (result) return result;
+          await new Promise(resolve => setTimeout(resolve, 25));
+        }
+        throw new Error('Timed out: ' + fn + ' ' + document.querySelector('.first-session')?.textContent);
+      };
+      document.body.innerHTML = '<div id="app"></div>';
+      const { onTrack } = await import('/js/analytics.js');
+      const { songFingerprint } = await import('/js/listen.js');
+      onTrack((n, p) => { if (n.startsWith('guide_')) events.push([n, p]); });
+      await import('/js/main.js');
+      const guide = document.querySelector('.first-session');
+      const button = (label) => [...guide.querySelectorAll('button')].find(b => b.textContent === label);
+      const ask = () => guide.querySelector('.first-session-pro:not([hidden]) a');
+      const prompt = 'Deep house for a sunrise drive at 123 bpm';
+      const field = guide.querySelector('input');
+      const initialPro = Boolean(document.querySelector('.describe-pro') || ask());
+      field.value = prompt;
+      field.form.requestSubmit();
+      const names = ['Balanced', 'Quick lift', 'Spacious'];
+      const before = { canPick: !button('Pick Quick lift').disabled, canSave: !button('Save to Library').disabled, pro: Boolean(ask()) };
+      const audio = guide.querySelector('audio');
+      const previews = [];
+      for (const [i, name] of names.entries()) {
+        button('Preview ' + name).click();
+        await wait(() => events.filter(([n]) => n === 'guide_preview').length === i + 1 && audio.currentTime > 0);
+        const wav = await (await fetch(audio.src)).arrayBuffer();
+        const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', wav));
+        previews.push([...digest].join(','));
+      }
+      const savesBeforePick = uploads.length + (JSON.parse(localStorage.getItem('untergrund.crate.v1')) || []).length;
+      button('Pick Quick lift').click();
+      button('Save to Library').click();
+      const link = await wait(ask);
+      const studio = JSON.parse(localStorage.getItem('untergrund.v1'));
+      const device = JSON.parse(localStorage.getItem('untergrund.crate.v1')) || [];
+      const saved = ${signedIn} ? uploads[0] : device[0];
+      let destination;
+      link.addEventListener('click', event => { event.preventDefault(); destination = event.currentTarget.getAttribute('href'); });
+      link.click();
+      button('Done').click();
+      const { firstSession } = await import('/js/first-session.js');
+      const seenAgain = Boolean(firstSession({}));
+      return { initialPro, before, previews, savesBeforePick, count: uploads.length + device.length, devicePrivate: device[0]?.private || false,
+        uploads: uploads.length, publicSaves, draftRequests, events, destination, promptHeld: sessionStorage.getItem('untergrund.pro-prompt') === prompt,
+        sameSong: songFingerprint(saved.state) === songFingerprint(studio), owner: studio.libraryRef.owner || '',
+        bpm: saved.state.bpm, genre: saved.state.artist.style, seenAgain };
+    })()`);
+    assert.equal(result.initialPro, false);
+    assert.deepEqual(result.before, { canPick: false, canSave: false, pro: false });
+    assert.equal(new Set(result.previews).size, 3, 'all three playable previews have different audio');
+    assert.equal(result.savesBeforePick, 0);
+    assert.equal(result.count, 1);
+    assert.equal(result.uploads, Number(signedIn));
+    assert.equal(result.devicePrivate, !signedIn);
+    assert.deepEqual(result.publicSaves, []);
+    assert.deepEqual(result.draftRequests, []);
+    assert.deepEqual(result.events, ['guide_shown', 'guide_prompt', 'guide_arrangements', 'guide_preview', 'guide_preview', 'guide_preview',
+      'guide_compared', 'guide_pick', 'guide_saved', 'guide_pro_offer', 'guide_pro_click', 'guide_done'].map(n => [n, {}]));
+    assert.equal(result.destination, '/pricing');
+    assert.equal(result.promptHeld, true);
+    assert.equal(result.sameSong, true);
+    assert.equal(result.owner, signedIn ? 'listener' : '');
+    assert.equal(result.bpm, 123);
+    assert.equal(result.genre, 'deephouse');
+    assert.equal(result.seenAgain, false);
+    return true;
+  });
+  if (checked) console.log(`Guided first session passed: three playable free previews, one private ${signedIn ? 'cloud' : 'device'} save, then Studio Pro`);
+}

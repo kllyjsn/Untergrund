@@ -51,6 +51,10 @@ export function compareArrangements(fromPrompt) {
   draftsEnabled().then((enabled) => { link.hidden = !enabled; });
   return link;
 }
+
+export function guidedProLink(prompt) {
+  return { link: proPlansLink('See Studio Pro', () => prompt, 'guide_pro_click'), ready: draftsEnabled() };
+}
 // A song prompt goes to /api/song-plan (an env-gated LLM); null when it's off, slow or wrong, and the local rules plan instead.
 async function askPlan(prompt, lyrics, style) {
   if (planOff || (typeof navigator !== 'undefined' && navigator.onLine === false)) return null;
@@ -132,7 +136,7 @@ export function describeBar(ctx) {
   lyricsBox.value = lyricsDraft;
   lyricsBox.hidden = !lyricsOpen;
   const lyricsChip = h('button', { type: 'button', class: 'describe-chip lyrics-chip' + (lyricsOpen ? ' on' : ''), 'aria-pressed': String(lyricsOpen), onclick: () => toggleLyrics() }, 'Lyrics');
-  const draftsChip = ctx.song && h('button', { type: 'button', class: 'describe-chip describe-pro', onclick: makeDrafts }, '3 drafts · Pro');
+  const draftsChip = ctx.song && ctx.pro !== false && h('button', { type: 'button', class: 'describe-chip describe-pro', onclick: makeDrafts }, '3 drafts · Pro');
   const chips = h('div', { class: 'describe-chips' }, lyricsChip, ...chipList(ctx).map((c) => h('button', { type: 'button', class: 'describe-chip', onclick: () => run(c) }, c)));
   if (draftsChip) draftsEnabled().then((enabled) => { if (enabled) chips.append(draftsChip); });
   const box = h('form', { class: 'describe', onsubmit: (e) => { e.preventDefault(); run(input.value); } },
@@ -259,7 +263,7 @@ export function describeBar(ctx) {
     }
     if (hint) {
       receipt.append(h('div', { class: 'describe-line' }, h('span', { class: 'describe-note' }, hint.note),
-        hint.plans ? proPlansLink('See Studio Pro', () => input.value, 'pro_upsell_click') : null,
+        hint.plans && ctx.pro !== false ? proPlansLink('See Studio Pro', () => input.value, 'pro_upsell_click') : null,
         ...hint.suggestions.map((s) => h('button', { type: 'button', class: 'describe-chip sm', onclick: () => run(s) }, s))));
       if (hint.drafts) receipt.append(h('div', { class: 'describe-line describe-drafts', role: 'group', 'aria-label': 'Song drafts' },
         ...hint.drafts.specs.map((spec, i) => {

@@ -1,4 +1,6 @@
 export const PRO_CLIENT_EVENTS = ['pro_upsell_click', 'pro_compare_click', 'pro_pricing_view', 'pro_account_complete', 'pro_checkout_start'];
+export const GUIDE_EVENTS = ['guide_shown', 'guide_prompt', 'guide_arrangements', 'guide_preview', 'guide_compared',
+  'guide_pick', 'guide_saved', 'guide_pro_offer', 'guide_pro_click', 'guide_skip', 'guide_done'];
 export const PRO_ACTIVATION = 'pro_activation';
 export const DAILY_STATS_TTL = 400 * 86400;
 export const dailyStatsKey = (day) => `untergrund:ev:d:${day}`;

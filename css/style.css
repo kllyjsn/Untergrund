@@ -1380,6 +1380,19 @@ body.recording .np-actions .btn.rec .dot { background: var(--accent); animation:
 
 /* Describe it: plain-language steering on Create + Studio */
 .describe { grid-area: describe; display: flex; flex-direction: column; gap: 10px; min-width: 0; max-width: 640px; }
+.first-session-area { grid-area: describe; min-width: 0; max-width: 640px; }
+.first-session { display: grid; gap: 12px; padding: 16px; border: 1px solid var(--hair); border-radius: var(--r2); background: var(--well); }
+.first-session h2, .first-session p { margin: 0; }
+.first-session h2 { font-size: 1.1rem; }
+.first-session p, .first-session small { color: #cfcfd6; line-height: 1.4; }
+.first-session-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.first-session-actions .describe-input { min-width: min(100%, 220px); }
+.first-session .btn, .first-session-pro a { min-height: 44px; }
+.first-session-pro a { display: inline-flex; align-items: center; }
+.first-session-choices { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 148px), 1fr)); }
+.first-session-choices > div { display: grid; gap: 4px; padding: 8px; border: 1px solid var(--hair); border-radius: var(--r1); }
+.first-session button[aria-pressed="true"] { border-color: var(--hue); color: var(--hue); }
+.first-session audio { width: 100%; }
 .describe-row { display: flex; gap: 8px; }
 .describe-input { flex: 1 1 auto; min-width: 0; height: 48px; padding: 0 16px; border-radius: var(--r2); border: 1px solid rgba(255,255,255,.12); background: rgba(255,255,255,.04); color: #fff; font: 500 15px var(--sans); transition: border-color .15s, box-shadow .15s; }
 .describe-input::placeholder { color: #7f7f89; }

@@ -7,8 +7,9 @@ import { tasteReport, toMarkdown as tasteMarkdown } from './taste.js';
 import { EXPERIMENTS, ARMS, XP_ID } from '../../js/experiments.js';
 import { isFeel } from '../../js/feel.js';
 import { generationSettings } from '../../js/listen.js';
-import { DAILY_STATS_TTL as TTL, dailyStatsKey, PRO_CLIENT_EVENTS } from './pro-funnel.js';
+import { DAILY_STATS_TTL as TTL, dailyStatsKey, GUIDE_EVENTS, PRO_CLIENT_EVENTS } from './pro-funnel.js';
 
+const COUNTS_ONLY = new Set([...PRO_CLIENT_EVENTS, ...GUIDE_EVENTS]);
 export const EVENTS = ['app_open', 'generate', 'play_start', 'play_30s', 'save_track', 'publish', 'share_link_copied',
   'room_join', 'room_go_live', 'export_wav', 'export_stems', 'export_midi', 'return_visit', 'shared_open', 'remix', 'video_export', 'hum', 'voice_chops', 'song_edit', 'set_replay', 'daily_drop', 'describe', 'push', 'live_rooms', 'go_live_nudge', 'room_create', 'room_privacy', 'listen', 'radio', 'library', 'error'];
 export const FUNNEL = ['app_open', 'generate', 'play_start', 'play_30s', 'publish', 'share_link_copied'];
@@ -96,7 +97,7 @@ export function parseBatch(body) {
   const route = text(b.route, 120);
   const events = [];
   for (const e of b.events.slice(0, MAX_EVENTS)) {
-    if (PRO_CLIENT_EVENTS.includes(e?.n)) { events.push({ n: e.n, p: {} }); continue; }
+    if (COUNTS_ONLY.has(e?.n)) { events.push({ n: e.n, p: {} }); continue; }
     const name = EVENTS.includes(e?.n) ? e.n : null;
     if (!name) continue;
     if (name === 'listen') {
@@ -186,7 +187,7 @@ async function ingest(batch, kv, client, now) {
       }
     }
     cmds.push(['HINCRBY', dk, e.n, 1]);
-    if (PRO_CLIENT_EVENTS.includes(e.n)) continue;
+    if (COUNTS_ONLY.has(e.n)) continue;
     const dim = DIMENSION[e.n], v = dim && !(e.n === 'listen' && !e.l.lis) ? e.p[dim] : undefined;
     if (v !== undefined && v !== '') cmds.push(['HINCRBY', dk, `${e.n}:${v}`, 1]);
     if (batch.sid && !seen.has(e.n)) { seen.add(e.n); cmds.push(['PFADD', `${P}:u:${day}:${e.n}`, batch.sid], ['EXPIRE', `${P}:u:${day}:${e.n}`, TTL]); }

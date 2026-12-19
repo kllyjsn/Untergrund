@@ -252,7 +252,7 @@ function fakeSession({ throwOn = [] } = {}) {
     contains(node) { return this === node || this.children.some((child) => child.contains(node)); }
   }
   const main = readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
-  const render = main.match(/function buildGenerateHome\(\) \{[\s\S]*?\n\}/)[0];
+  const render = main.match(/function buildGenerateHome\([^)]*\) \{[\s\S]*?\n\}/)[0];
   const h = readFileSync(new URL('../js/ui.js', import.meta.url), 'utf8').match(/export function h\([\s\S]*?\n\}/)[0].replace('export ', '');
   for (const fixture of [
     { playing: true, paused: null, title: 'Playing', cue: false, player: true, drop: false },
