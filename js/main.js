@@ -3324,8 +3324,8 @@ window.addEventListener('keydown', (e) => {
   if (e.repeat && !['ArrowLeft', 'ArrowRight'].includes(e.key)) { if ([' ', 'r', 't', 'y'].includes(e.key.toLowerCase())) e.preventDefault(); return; }
   const k = e.key.toLowerCase();
   if (e.code === 'Space') {
-    // Native buttons own their Space activation; inputs and editable fields keep typing.
-    if (e.defaultPrevented || document.activeElement?.closest('button, a, [contenteditable="true"]')) return;
+    // Native controls own their Space activation; inputs and editable fields keep typing.
+    if (e.defaultPrevented || document.activeElement?.closest('button, a, summary, [contenteditable="true"]')) return;
     e.preventDefault(); playing || tuning ? remote.pause() : remote.play(); return;
   }
   if ((e.ctrlKey || e.metaKey) && !e.altKey && ((k === 'z' && e.shiftKey) || (k === 'y' && !e.shiftKey))) { e.preventDefault(); redo(); return; }

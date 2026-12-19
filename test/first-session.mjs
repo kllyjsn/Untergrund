@@ -76,7 +76,11 @@ for (const mode of ['signed-out', 'signed-in', 'offline']) {
       const picker = () => alternative().querySelector('.generate-families');
       const freshLayout = rect(guide).bottom < rect(alternative()).top && rect(alternative()).bottom < navTop()
         && !rect(generate()).height && !rect(picker()).height;
-      alternative().querySelector('summary').click();
+      const summary = alternative().querySelector('summary');
+      summary.focus();
+      const space = new KeyboardEvent('keydown', { key: ' ', code: 'Space', bubbles: true, cancelable: true });
+      const nativeSpace = summary.dispatchEvent(space);
+      summary.click();
       await wait(() => alternative().open);
       const alternativesVisible = rect(picker()).height > 0 && rect(generate()).height > 0
         && rect(generate()).top > rect(picker()).bottom && rect(generate()).right < rect(alternative()).right;
@@ -146,13 +150,14 @@ for (const mode of ['signed-out', 'signed-in', 'offline']) {
       });
       const undo = { patterns: JSON.stringify(undone.patterns) === JSON.stringify(defaultState().patterns),
         title: undone.artist?.title || '', genre: undone.artist?.style || '', family: document.querySelector('.family-tab.on').textContent };
-      return { freshLayout, alternativesVisible, disclosurePreserved, concise, stacked, playbackLayout, receiptActions, openedLibrary,
+      return { freshLayout, nativeSpace, alternativesVisible, disclosurePreserved, concise, stacked, playbackLayout, receiptActions, openedLibrary,
         initialPro, before, previews, savesBeforePick, count: uploads.length + device.length, devicePrivate: device[0]?.private || false,
         uploads: uploads.length, publicSaves, draftRequests, events, destination, promptHeld: sessionStorage.getItem('untergrund.pro-prompt') === prompt,
         sameSong: songFingerprint(saved.state) === songFingerprint(studio), owner: studio.libraryRef.owner || '',
         bpm: saved.state.bpm, genre: saved.state.artist.style, seenAgain, family, undo, carriedPrompt, urlHasPrompt };
     })()`);
     assert.equal(result.freshLayout, true, 'the whole guide and collapsed alternative fit above the fold');
+    assert.equal(result.nativeSpace, true, 'the playback shortcut does not cancel Space on the disclosure');
     assert.equal(result.alternativesVisible, true, 'the genre picker and Generate are available on demand');
     assert.equal(result.disclosurePreserved, true, 'changing genre does not close the alternative');
     assert.equal(result.concise, true, 'comparison buttons do not repeat arrangement titles');
