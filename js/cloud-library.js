@@ -1,5 +1,5 @@
 import { getAccount, onAccount } from './account.js';
-import { libraryTracks, recentTracks, saveLocalTrack, saveTrack } from './crate.js';
+import { libraryTracks, recentTracks, saveLocalProject, saveLocalTrack, saveTrack } from './crate.js';
 import { sanitize } from './state.js';
 import { songFingerprint } from './listen.js';
 
@@ -228,17 +228,22 @@ export function createCloudLibrary({ get = getAccount, subscribe = onAccount, de
     return sync();
   }
 
-  async function saveGenerated(track, trackId = newLibraryId(), onPrivate = () => {}) {
+  async function saveGenerated(track, trackId = newLibraryId(), onPrivate = () => {}, { privateOnly = false } = {}) {
     const expected = account;
     const unowned = pending('', trackId);
     const original = pending(expected, trackId) || unowned ||
-      { ...track, id: trackId, revision: Date.now(), bpm: track.state.bpm, created: new Date().toISOString() };
+      { ...track, id: trackId, revision: Date.now(), bpm: track.state.bpm, created: new Date().toISOString(), ...(privateOnly && { private: true }) };
     stage(expected, original);
     const info = await get(true);
     setAccount(info);
     const row = pending(expected, trackId) || original;
     if (expected && expected !== account) return { private: true, synced: false, kept: !!pending(expected, trackId) };
     if (!account) {
+      if (row.private) {
+        const kept = saveLocalProject(row);
+        if (kept) { write('', read('').filter((item) => item.id !== trackId)); change(); }
+        return { private: true, synced: false, kept };
+      }
       const { title, artist, style, state } = row;
       const local = { title, artist, style, state };
       const saved = await (info.unavailable ? saveLocal(local) : savePublic(local));
@@ -276,7 +281,14 @@ export function createCloudLibrary({ get = getAccount, subscribe = onAccount, de
 
   function update(owner, id, state, after = 0) {
     const queued = pending(owner, id);
-    if (!owner && !queued || owner && known && owner !== account || owner === account && removed.has(id)) return;
+    const deviceRow = !owner && device().find((row) => row.id === id && row.private);
+    if (!owner && !queued && !deviceRow || owner && known && owner !== account || owner === account && removed.has(id)) return;
+    if (deviceRow && !queued) {
+      const revision = Math.max(Date.now(), after + 1);
+      const kept = saveLocalProject({ ...deviceRow, state, revision });
+      if (kept) change();
+      return { revision, kept };
+    }
     const saved = owner === account && cloud.get(id);
     const local = cached(owner, id);
     const row = queued || saved || local?.item || device().find((row) => row.id === id) ||
@@ -284,7 +296,7 @@ export function createCloudLibrary({ get = getAccount, subscribe = onAccount, de
     const revision = Math.max(Date.now(), after + 1, revisionOf(saved) + 1, revisionOf(queued) + 1, revisionOf(local) + 1);
     const { title, artist, style, created } = row;
     const baseRevision = queued ? queued.baseRevision || 0 : after || revisionOf(local) || revisionOf(saved);
-    const kept = stage(owner, { id, title, artist, style, created, state, bpm: state.bpm, revision, baseRevision, conflictCopy: queued?.conflictCopy });
+    const kept = stage(owner, { id, title, artist, style, created, state, bpm: state.bpm, revision, baseRevision, conflictCopy: queued?.conflictCopy, private: queued?.private });
     if (kept) schedule(owner, id);
     else if (owner) { notice = 'Could not save the Library edit on this device.'; change(); }
     return { revision, kept };

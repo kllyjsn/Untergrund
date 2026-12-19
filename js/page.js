@@ -7,8 +7,8 @@ import { TRAITS } from './artist.js';
 import { createPlayer, songBars, songOf } from './player.js';
 import { follow, getAccount, fetchPublicTrack } from './account.js';
 import { createListens, songFingerprint, generationSettings } from './listen.js';
-import { analytics, signal, flushEvents } from './analytics.js';
-import { SHARE_REF, newShareRef } from './share-code.js';
+import { analytics, signal, flushEvents, track as trackEvent } from './analytics.js';
+import { SHARE_REF, newShareRef, songLink } from './share-code.js';
 import { publicSongShape } from './song-shape.js';
 import { isFeel } from './feel.js';
 import { formatTime, trackSection } from './track-timing.js';
@@ -24,11 +24,10 @@ function toast(msg) {
   el.textContent = msg; el.classList.add('on');
   clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('on'), 2200);
 }
-// Resolves false when the visitor cancelled the share sheet; true once the link was sent, copied or shown to copy.
-async function share(url, title) {
-  if (navigator.share && matchMedia('(pointer: coarse)').matches) { try { await navigator.share({ title, url }); return true; } catch (e) { if (e.name === 'AbortError') return false; } }
-  try { await navigator.clipboard.writeText(url); toast('Link copied'); } catch { toast(url); }
-  return true;
+async function share(url, title, native = matchMedia('(pointer: coarse)').matches) {
+  if (navigator.share && native) { try { await navigator.share({ title, url }); return true; } catch (e) { if (e.name === 'AbortError') return false; } }
+  try { await navigator.clipboard.writeText(url); toast('Link copied'); return true; }
+  catch { prompt('Copy the link:', url); return false; }
 }
 const art = (track, size = 900) => {
   const c = drawArtwork(track.state, { title: track.title, style: STYLES[track.style]?.name, size });
@@ -134,16 +133,15 @@ function trackView(track, artist, { localOnly = false } = {}) {
   stopBtn.onclick = () => { if (current === ctl) { player.stop(); listens.end(heardPos); } reset(); };
   // Sharing from the release page mints its own ref, like the app's share sheet: one per page view, so every link
   // shared from it joins to the listen's single share signal.
-  const shareRelease = () => {
+  const shareRelease = async (native) => {
     const ref = analytics?.enabled ? (pageRef ||= newShareRef()) : '';
-    share(ref ? `${url}?r=${ref}` : url, `${track.title} — ${artist?.name || track.artist || 'UNTERGRUND'}`)
-      .then((sent) => {
-        if (sent) listens.share(ctx, heardPos, ref ? { ref } : {}, { matchSong: true });
-      });
+    if (await share(songLink(location.origin, { id: track.id }, '/', ref), `${track.title} — ${artist?.name || track.artist || 'UNTERGRUND'}`, native)) {
+      trackEvent('share_link_copied', { what: 'public_track' });
+      listens.share(ctx, heardPos, ref ? { ref } : {}, { matchSong: true });
+    }
   };
   if ('mediaSession' in navigator) navigator.mediaSession.metadata = new MediaMetadata({ title: track.title, artist: artist?.name || track.artist || 'UNTERGRUND', album: 'UNTERGRUND' });
   const by = artist ? h('a', { class: 'pp-by', href: `/a/${artist.handle}` }, artist.name) : h('span', { class: 'pp-by' }, track.artist || 'UNTERGRUND');
-  const url = `${location.origin}/t/${track.id}`;
   page.classList.add('pp-release');
   const created = new Date(track.created), date = Number.isFinite(created.getTime()) ? created.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' }) : '';
   const fact = (k, v) => (v ? h('div', {}, h('dt', {}, k), h('dd', {}, v)) : null);
@@ -156,8 +154,10 @@ function trackView(track, artist, { localOnly = false } = {}) {
       h('div', { class: 'pp-meta' }, line(track)),
       remixOf(track),
       status,
-      h('div', { class: 'pp-actions' }, btn, stopBtn, react,
-        localOnly ? null : h('button', { class: 'pp-share', type: 'button', onclick: shareRelease }, 'Share'),
+      h('div', { class: 'pp-actions' },
+        !localOnly && track.state.patterns?.some((p) => p.score) ? h('a', { class: 'pp-link', href: songLink('', { id: track.id, release: false }, '/', arrivedVia) }, 'Open player') : [btn, stopBtn, react],
+        localOnly ? null : h('button', { class: 'pp-share', type: 'button', onclick: () => shareRelease(false) }, 'Copy link'),
+        !localOnly && navigator.share ? h('button', { class: 'pp-share', type: 'button', onclick: () => shareRelease(true) }, 'Share') : null,
         data.room ? h('a', { class: 'pp-link', href: `/?room=${encodeURIComponent(data.room)}` }, 'Join the live room') : null),
       h('div', { class: 'pp-progress', role: 'group', 'aria-label': 'Song arrangement (not seekable)' }, section, time,
         h('div', { class: total > 64 ? 'pp-cells dense' : 'pp-cells', 'aria-hidden': 'true' }, cells)),
@@ -166,7 +166,7 @@ function trackView(track, artist, { localOnly = false } = {}) {
   if (!page.isConnected) main.replaceChildren(page);
   if (!main.querySelector('.pp-yours')) page.after(h('section', { class: 'pp-yours', 'aria-label': 'Make your own' },
     h('div', {}, h('span', { class: 'pp-label' }, 'OPEN SOURCE SONG'), h('h2', {}, 'Make it yours.'),
-      h('p', {}, 'Every part of this track opens in UNTERGRUND. Change the beat, the sound or the hook, then release your own version.')),
+      h('p', {}, 'Save an editable, credited copy to your Library and open it in Studio. The original stays unchanged.')),
     h('div', { class: 'pp-yours-go' }, h('a', { class: 'pp-remix', href: `/?t=${encodeURIComponent(track.id)}&remix=1` }, 'Remix this track'), h('a', { class: 'pp-link', href: '/' }, 'Start from scratch'))));
   const remixes = localOnly ? [] : data.remixes || [];
   main.querySelector('.pp-remixes')?.remove();

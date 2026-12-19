@@ -62,6 +62,12 @@ assert.equal((await post(pro, proBatch)).status, 202);
 const proStats = await summarize(pro, { days: 1, now: T0 });
 assert.deepEqual(proStats.totals, Object.fromEntries(stages.map((event) => [event, 1])));
 assert.equal(proStats.period[1].session, 0, 'Pro-only batches do not count as Studio sessions');
+const publicTracks = memoryKv();
+const publicBatch = batch('abcdefgh12', ['share_link_copied', { what: 'public_track' }], ['remix', { kind: 'published' }]);
+assert.equal((await post(publicTracks, publicBatch)).status, 202);
+assert.deepEqual((await summarize(publicTracks, { days: 1, now: T0 })).totals, {
+  share_link_copied: 1, 'share_link_copied:public_track': 1, remix: 1, 'remix:published': 1,
+});
 console.log('events endpoint passed');
 
 // Rate limits: batches per client per hour, and a tighter cap on stored errors.

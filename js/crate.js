@@ -9,7 +9,7 @@ export const trackTitle = (seed) => `${FIRST[seed % FIRST.length]} ${SECOND[Math
 const localTracks = () => { try { return JSON.parse(localStorage.getItem(LOCAL_KEY)) || []; } catch { return []; } };
 function keepLocal(track) {
   const tracks = [track, ...localTracks().filter((t) => t.id !== track.id)].slice(0, 30);
-  try { localStorage.setItem(LOCAL_KEY, JSON.stringify(tracks)); } catch {}
+  try { localStorage.setItem(LOCAL_KEY, JSON.stringify(tracks)); return true; } catch { return false; }
 }
 const meta = ({ state, ...rest }) => rest;
 
@@ -22,11 +22,11 @@ export async function listCrate() {
     const res = await fetch('/api/tracks');
     if (res.ok) {
       const shared = (await res.json()).tracks || [];
-      const pending = localTracks().filter((t) => String(t.id).startsWith('local-')).map((t) => ({ ...meta(t), localOnly: true }));
+      const pending = localTracks().filter((t) => !t.private && String(t.id).startsWith('local-')).map((t) => ({ ...meta(t), localOnly: true }));
       return { shared: true, tracks: [...pending, ...shared] };
     }
   } catch {}
-  return { shared: false, tracks: localTracks().map((t) => ({ ...meta(t), localOnly: true })) };
+  return { shared: false, tracks: localTracks().filter((t) => !t.private).map((t) => ({ ...meta(t), localOnly: true })) };
 }
 
 export async function fetchTrack(id) {
@@ -42,6 +42,10 @@ export function saveLocalTrack(track) {
   keepLocal(local);
   trackEvent('save_track', { shared: false });
   return { shared: false, track: local };
+}
+
+export function saveLocalProject(track) {
+  return keepLocal({ ...track, private: true, bpm: track.state.bpm });
 }
 
 export async function saveTrack(track) {
@@ -63,7 +67,7 @@ export async function listDrop(date) {
     const res = await fetch(`/api/tracks?drop=${encodeURIComponent(date)}`);
     if (res.ok) return { shared: true, tracks: (await res.json()).tracks || [] };
   } catch {}
-  return { shared: false, tracks: localTracks().filter((t) => (t.drop || t.state?.drop) === date).map((t) => ({ ...meta(t), localOnly: true })) };
+  return { shared: false, tracks: localTracks().filter((t) => !t.private && (t.drop || t.state?.drop) === date).map((t) => ({ ...meta(t), localOnly: true })) };
 }
 
 const counted = new Set();
