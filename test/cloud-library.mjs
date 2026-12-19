@@ -158,6 +158,42 @@ assert.equal(cloud.recent()[0].title, draft.title, 'a newly saved private song a
 assert.equal(cloud.recent()[0].cloud, true);
 update({ account: null });
 assert.deepEqual(cloud.recent(), [], 'private recents do not survive sign-out');
+
+{
+  const cookie = await session('remixer');
+  const id = 'local-remix-write-through';
+  let active = { account: null }, changed, local;
+  const rows = new Map();
+  const remix = createCloudLibrary({
+    get: async () => active, subscribe: (fn) => { changed = fn; },
+    device: () => local ? [local] : [],
+    saveDevice: (row) => { local = row; return true; },
+    read: (owner) => rows.get(owner) || [], write: (owner, items) => { rows.set(owner, items); return true; },
+    request: async (owner, body, id) => {
+      const r = await call(cookie, owner, body, id);
+      if (r.status !== 200) throw new Error(r.json.error);
+      return r.json;
+    },
+  });
+  await remix.saveGenerated({ ...draft, state: { ...draft.state, bpm: 130 } }, id, undefined, { privateOnly: true });
+  changed(active = { account: { id: 'remixer' } });
+  await remix.refresh();
+  assert.equal((await remix.load(id)).state.bpm, 130);
+  assert.equal(remix.update('', id, { ...local.state, bpm: 131 }).owner, 'remixer');
+  await remix.refresh();
+  assert.equal((await remix.load(id)).state.bpm, 131, 'an open guest remix writes through after sign-in');
+  changed(active = { account: null });
+  remix.update('', id, { ...local.state, bpm: 132 });
+  changed(active = { account: { id: 'remixer' } });
+  await remix.refresh();
+  assert.equal((await remix.load(id)).state.bpm, 131, 'a later offline edit does not overwrite the cloud revision it diverged from');
+  const copy = (await call(cookie, 'remixer')).json.items.find((t) => t.id !== id);
+  assert.equal(copy?.bpm, 132, 'a newer browser edit is uploaded as a separate copy on conflict');
+  await remix.refresh();
+  assert.equal((await call(cookie, 'remixer')).json.items.length, 2, 'the same browser edit is not uploaded repeatedly');
+  console.log('guest remix sync passed: 130 BPM guest save, 131 BPM after sign-in, and a later browser conflict copy');
+}
+
 for (const [error, message] of [
   ['library_full', 'Your cloud Library is full (100 songs). Remove a song to sync more. It stays on this device.'],
   ['too_large', 'This song is too large to sync (200 KB limit). It stays on this device.'],

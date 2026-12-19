@@ -225,7 +225,7 @@ function persist() {
   if (key === project.key) return;
   project.key = key;
   const edit = cloudLibrary.update(project.owner || '', project.id, { ...clone(state), fresh: 0 }, project.updatedAt);
-  if (edit) { project.updatedAt = edit.revision; saveStudio(); }
+  if (edit) { if (edit.kept && edit.owner) project.owner = edit.owner; project.updatedAt = edit.revision; saveStudio(); }
 }
 
 // ---------------- audio ----------------

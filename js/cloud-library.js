@@ -41,7 +41,7 @@ async function api(account, body, id) {
 
 export function createCloudLibrary({ get = getAccount, subscribe = onAccount, device = libraryTracks, deviceRecent = recentTracks, request = api,
   read = readPending, write = writePending, readSaved = readCache, writeSaved = writeCache,
-  savePublic = saveTrack, saveLocal = saveLocalTrack, change = () => {}, onConflict = () => {} } = {}) {
+  savePublic = saveTrack, saveLocal = saveLocalTrack, saveDevice = saveLocalProject, change = () => {}, onConflict = () => {} } = {}) {
   let account = '', known = false, epoch = 0, syncing = null;
   let cloud = new Map(), removed = new Set(), notice = '', conflictNotice = '';
   const flights = new Map(), timers = new Map();
@@ -50,6 +50,15 @@ export function createCloudLibrary({ get = getAccount, subscribe = onAccount, de
   const pending = (owner, id) => read(owner).find((row) => row.id === id);
   const cached = (owner, id) => readSaved(owner).find((row) => row.id === id);
   const forget = (owner, id) => writeSaved(owner, readSaved(owner).filter((row) => row.id !== id));
+  const localRemix = (id) => device().find((row) => row.id === id && row.private);
+  const deviceBase = (row, owner, saved) => row.syncedOwner === owner ? row.syncedRevision :
+    revisionOf(row) === revisionOf(saved) ? revisionOf(saved) : 0;
+  function markDevice(owner, sent, revision) {
+    if (!sent.deviceRevision) return;
+    const row = localRemix(sent.id);
+    if (!row) return;
+    saveDevice({ ...row, syncedOwner: owner, syncedRevision: revision, reconciledRevision: sent.deviceRevision });
+  }
   function cache(owner, id, project) {
     const rows = readSaved(owner), previous = rows.find((row) => row.id === id);
     if (revisionOf(previous) <= revisionOf(project)) {
@@ -85,6 +94,7 @@ export function createCloudLibrary({ get = getAccount, subscribe = onAccount, de
     if (!write(owner, [...read(owner).filter((item) => item.id !== id), copy])) {
       return null;
     }
+    markDevice(owner, row, row.baseRevision);
     const { created } = row;
     const item = { id, title, artist, style, created, ...cloud.get(id), bpm: project.state.bpm, revision: revisionOf(project), cloud: true };
     cloud.set(id, item);
@@ -132,6 +142,7 @@ export function createCloudLibrary({ get = getAccount, subscribe = onAccount, de
         const playable = sanitize(current.state);
         if (item.fps?.includes(songFingerprint(playable))) cache(owner, id, { state: playable, revision: item.revision, item });
         acknowledge(owner, current, item);
+        markDevice(owner, current, current.deviceRevision === revisionOf(item) ? revisionOf(item) : current.baseRevision);
         if (revisionOf(item) >= revisionOf(cloud.get(id))) cloud.set(id, { ...item, cloud: true });
         if (pending(owner, id)) schedule(owner, id);
         return { item };
@@ -189,14 +200,18 @@ export function createCloudLibrary({ get = getAccount, subscribe = onAccount, de
           if (seen.has(row.id) || removed.has(row.id)) continue;
           seen.add(row.id);
           let queued = pending(id, row.id);
-          if (!queued && cloud.has(row.id)) continue;
+          const saved = cloud.get(row.id);
+          const deviceEdit = row.private && revisionOf(row) >
+            (row.syncedOwner === id ? row.reconciledRevision : revisionOf(saved));
+          if (!queued && saved && !deviceEdit) continue;
           if (!cloud.has(row.id) && cloud.size >= list.limit) {
             notice = (row.conflictCopy ? conflictMessage + ' ' : '') + saveNotice('library_full', true);
             continue;
           }
           if (!revisionOf(queued)) {
-            queued = { ...row, revision: Date.now() };
-            stage(id, queued);
+            queued = row.private ? { ...row, deviceRevision: revisionOf(row), baseRevision: deviceBase(row, id, saved) }
+              : { ...row, revision: Date.now() };
+            if (!stage(id, queued) && row.private) continue;
           }
           const { error } = await flush(id, row.id, queued);
           if (error && !['too_large', 'library_full', 'invalid_state', 'track_deleted'].includes(error)) break;
@@ -240,7 +255,7 @@ export function createCloudLibrary({ get = getAccount, subscribe = onAccount, de
     if (expected && expected !== account) return { private: true, synced: false, kept: !!pending(expected, trackId) };
     if (!account) {
       if (row.private) {
-        const kept = saveLocalProject(row);
+        const kept = saveDevice(row);
         if (kept) { write('', read('').filter((item) => item.id !== trackId)); change(); }
         return { private: true, synced: false, kept };
       }
@@ -280,26 +295,28 @@ export function createCloudLibrary({ get = getAccount, subscribe = onAccount, de
   }
 
   function update(owner, id, state, after = 0) {
+    const deviceRow = !owner && localRemix(id);
+    if (deviceRow && account) owner = account;
     const queued = pending(owner, id);
-    const deviceRow = !owner && device().find((row) => row.id === id && row.private);
     if (!owner && !queued && !deviceRow || owner && known && owner !== account || owner === account && removed.has(id)) return;
-    if (deviceRow && !queued) {
-      const revision = Math.max(Date.now(), after + 1);
-      const kept = saveLocalProject({ ...deviceRow, state, revision });
+    if (!owner && deviceRow && !queued) {
+      const revision = Math.max(Date.now(), after + 1, revisionOf(deviceRow) + 1);
+      const kept = saveDevice({ ...deviceRow, state, revision });
       if (kept) change();
       return { revision, kept };
     }
     const saved = owner === account && cloud.get(id);
     const local = cached(owner, id);
-    const row = queued || saved || local?.item || device().find((row) => row.id === id) ||
+    const row = queued || saved || local?.item || deviceRow || device().find((row) => row.id === id) ||
       { id, title: state.artist?.title, artist: state.artist?.name, style: state.artist?.style };
-    const revision = Math.max(Date.now(), after + 1, revisionOf(saved) + 1, revisionOf(queued) + 1, revisionOf(local) + 1);
+    const revision = Math.max(Date.now(), after + 1, revisionOf(saved) + 1, revisionOf(queued) + 1, revisionOf(local) + 1, revisionOf(deviceRow) + 1);
     const { title, artist, style, created } = row;
-    const baseRevision = queued ? queued.baseRevision || 0 : after || revisionOf(local) || revisionOf(saved);
-    const kept = stage(owner, { id, title, artist, style, created, state, bpm: state.bpm, revision, baseRevision, conflictCopy: queued?.conflictCopy, private: queued?.private });
+    const baseRevision = queued ? queued.baseRevision || 0 : deviceRow ? deviceBase(deviceRow, owner, saved) : after || revisionOf(local) || revisionOf(saved);
+    const kept = stage(owner, { id, title, artist, style, created, state, bpm: state.bpm, revision, baseRevision,
+      conflictCopy: queued?.conflictCopy, private: queued?.private, deviceRevision: queued?.deviceRevision || (deviceRow ? revisionOf(deviceRow) : undefined) });
     if (kept) schedule(owner, id);
     else if (owner) { notice = 'Could not save the Library edit on this device.'; change(); }
-    return { revision, kept };
+    return { revision, kept, owner };
   }
 
   async function remove(id) {
