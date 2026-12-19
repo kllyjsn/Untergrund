@@ -2377,6 +2377,7 @@ function guidedCreate() {
       localStorage.setItem('untergrund.made', '1');
       if (state === choice.previous && !guest) {
         pushUndo('FIRST SESSION');
+        history.amend(() => snapshot({ artist: true, ui: true }));
         style = choice.state.artist.style;
         family = STYLES[style].family;
         songOrigin = { src: 'guide' };

@@ -40,6 +40,7 @@ for (const signedIn of [false, true]) {
       document.body.innerHTML = '<div id="app"></div>';
       const { onTrack } = await import('/js/analytics.js');
       const { songFingerprint } = await import('/js/listen.js');
+      const { defaultState } = await import('/js/state.js');
       onTrack((n, p) => { if (n.startsWith('guide_')) events.push([n, p]); });
       await import('/js/main.js');
       const guide = await wait(() => document.querySelector('.first-session'));
@@ -74,10 +75,17 @@ for (const signedIn of [false, true]) {
       button('Done').click();
       const { firstSession } = await import('/js/first-session.js');
       const seenAgain = Boolean(firstSession({}));
+      document.querySelector('.undo-btn').click();
+      const undone = await wait(() => {
+        const state = JSON.parse(localStorage.getItem('untergrund.v1'));
+        return !state.libraryRef && state;
+      });
+      const undo = { patterns: JSON.stringify(undone.patterns) === JSON.stringify(defaultState().patterns),
+        title: undone.artist?.title || '', genre: undone.artist?.style || '', family: document.querySelector('.family-tab.on').textContent };
       return { initialPro, before, previews, savesBeforePick, count: uploads.length + device.length, devicePrivate: device[0]?.private || false,
         uploads: uploads.length, publicSaves, draftRequests, events, destination, promptHeld: sessionStorage.getItem('untergrund.pro-prompt') === prompt,
         sameSong: songFingerprint(saved.state) === songFingerprint(studio), owner: studio.libraryRef.owner || '',
-        bpm: saved.state.bpm, genre: saved.state.artist.style, seenAgain };
+        bpm: saved.state.bpm, genre: saved.state.artist.style, seenAgain, undo };
     })()`);
     assert.equal(result.initialPro, false);
     assert.deepEqual(result.before, { canPick: false, canSave: false, pro: false });
@@ -97,6 +105,7 @@ for (const signedIn of [false, true]) {
     assert.equal(result.bpm, 123);
     assert.equal(result.genre, 'deephouse');
     assert.equal(result.seenAgain, false);
+    assert.deepEqual(result.undo, { patterns: true, title: '', genre: '', family: 'TECHNO' });
     return true;
   });
   if (checked) console.log(`Guided first session passed: three playable free previews, one private ${signedIn ? 'cloud' : 'device'} save, then Studio Pro`);
