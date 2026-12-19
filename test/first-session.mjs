@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { withChrome } from './chrome.mjs';
+
+const styles = [...(await readFile('index.html', 'utf8')).matchAll(/rel="stylesheet" href="(css\/[^"]+)"/g)].map(([, path]) => '/' + path);
 
 for (const mode of ['signed-out', 'signed-in', 'offline']) {
   const signedIn = mode === 'signed-in';
+  const mobile = !signedIn;
+  const viewport = mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 };
   const checked = await withChrome(async (run) => {
     const result = await run(`(async () => {
       localStorage.clear();
@@ -44,6 +49,10 @@ for (const mode of ['signed-out', 'signed-in', 'offline']) {
         }
         throw new Error('Timed out: ' + fn + ' ' + document.querySelector('.first-session')?.textContent);
       };
+      await Promise.all(${JSON.stringify(styles)}.map(href => new Promise((resolve, reject) => {
+        const link = Object.assign(document.createElement('link'), { href, rel: 'stylesheet', onload: resolve, onerror: reject });
+        document.head.append(link);
+      })));
       document.body.innerHTML = '<div id="app"></div>';
       const { onTrack } = await import('/js/analytics.js');
       const { songFingerprint } = await import('/js/listen.js');
@@ -58,8 +67,23 @@ for (const mode of ['signed-out', 'signed-in', 'offline']) {
         finishAccount(Response.json({ enabled: true, account }));
       }
       const guide = await wait(() => document.querySelector('.first-session'));
-      const button = (label) => [...guide.querySelectorAll('button')].find(b => b.textContent === label);
-      const ask = () => guide.querySelector('.first-session-pro:not([hidden]) a');
+      const button = (label) => [...guide.querySelectorAll('button')].find(b => (b.getAttribute('aria-label') || b.textContent) === label);
+      const ask = () => guide.querySelector('.describe-pro-link:not([hidden])');
+      const rect = el => el.getBoundingClientRect();
+      const navTop = () => rect(document.querySelector('.tabbar')).top || innerHeight;
+      const alternative = () => document.querySelector('.guide-alternative');
+      const generate = () => alternative().querySelector('.generate-primary');
+      const picker = () => alternative().querySelector('.generate-families');
+      const freshLayout = rect(guide).bottom < rect(alternative()).top && rect(alternative()).bottom < navTop()
+        && !rect(generate()).height && !rect(picker()).height;
+      alternative().querySelector('summary').click();
+      await wait(() => alternative().open);
+      const alternativesVisible = rect(picker()).height > 0 && rect(generate()).height > 0
+        && rect(generate()).top > rect(picker()).bottom && rect(generate()).right < rect(alternative()).right;
+      alternative().querySelector('.family-tab.on').click();
+      const disclosurePreserved = alternative().open;
+      alternative().querySelector('summary').click();
+      await wait(() => !alternative().open);
       const field = guide.querySelector('input');
       const carriedPrompt = field.value;
       const urlHasPrompt = decodeURIComponent(location.href).includes(prompt);
@@ -69,10 +93,24 @@ for (const mode of ['signed-out', 'signed-in', 'offline']) {
       const names = ['Balanced', 'Quick lift', 'Spacious'];
       const before = { canPick: !button('Pick Quick lift').disabled, canSave: !button('Save to Library').disabled, pro: Boolean(ask()) };
       const audio = guide.querySelector('audio');
+      const progress = guide.querySelector('.first-session-progress');
+      const rows = [...guide.querySelector('.first-session-choices').children];
+      const concise = rows.every((row, i) => row.querySelector('strong').textContent === names[i]
+        && [...row.querySelectorAll('button')].map(b => b.textContent).join('/') === 'Play/Pick');
+      const stacked = rows.every((row, i) => rect(row).width === rect(row.parentElement).width
+        && (i === 0 || rect(row).top > rect(rows[i - 1]).top));
       const previews = [];
+      let playbackLayout;
       for (const [i, name] of names.entries()) {
-        button('Preview ' + name).click();
+        button('Play ' + name).click();
         await wait(() => events.filter(([n]) => n === 'guide_preview').length === i + 1 && audio.currentTime > 0);
+        if (i === 0) {
+          const player = rect(audio), count = rect(progress);
+          playbackLayout = progress.textContent === '1 of 3 played'
+            && player.width > 0 && count.left >= player.right && count.top < player.bottom
+            && count.right < rect(guide).right
+            && player.top >= rect(rows.at(-1)).bottom && Math.max(player.bottom, count.bottom) < navTop();
+        }
         const wav = await (await fetch(audio.src)).arrayBuffer();
         const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', wav));
         previews.push([...digest].join(','));
@@ -88,7 +126,17 @@ for (const mode of ['signed-out', 'signed-in', 'offline']) {
       let destination;
       link.addEventListener('click', event => { event.preventDefault(); destination = event.currentTarget.getAttribute('href'); });
       link.click();
-      button('Done').click();
+      const viewLibrary = button('View in Library');
+      const receiptActions = viewLibrary.parentElement === button('Done').parentElement
+        && viewLibrary.parentElement === link.parentElement && rect(guide).bottom < navTop()
+        && rect(guide).top < rect(document.querySelector('.now-playing')).top;
+      let openedLibrary = null;
+      if (${mode === 'offline'}) {
+        viewLibrary.click();
+        const library = await wait(() => document.querySelector('.lib-ov'));
+        openedLibrary = library.textContent.includes(saved.title) && !document.querySelector('.first-session');
+        [...library.querySelectorAll('button')].find(b => b.textContent === 'CLOSE').click();
+      } else button('Done').click();
       const { firstSession } = await import('/js/first-session.js');
       const seenAgain = Boolean(firstSession({}));
       document.querySelector('.undo-btn').click();
@@ -98,11 +146,20 @@ for (const mode of ['signed-out', 'signed-in', 'offline']) {
       });
       const undo = { patterns: JSON.stringify(undone.patterns) === JSON.stringify(defaultState().patterns),
         title: undone.artist?.title || '', genre: undone.artist?.style || '', family: document.querySelector('.family-tab.on').textContent };
-      return { initialPro, before, previews, savesBeforePick, count: uploads.length + device.length, devicePrivate: device[0]?.private || false,
+      return { freshLayout, alternativesVisible, disclosurePreserved, concise, stacked, playbackLayout, receiptActions, openedLibrary,
+        initialPro, before, previews, savesBeforePick, count: uploads.length + device.length, devicePrivate: device[0]?.private || false,
         uploads: uploads.length, publicSaves, draftRequests, events, destination, promptHeld: sessionStorage.getItem('untergrund.pro-prompt') === prompt,
         sameSong: songFingerprint(saved.state) === songFingerprint(studio), owner: studio.libraryRef.owner || '',
         bpm: saved.state.bpm, genre: saved.state.artist.style, seenAgain, family, undo, carriedPrompt, urlHasPrompt };
     })()`);
+    assert.equal(result.freshLayout, true, 'the whole guide and collapsed alternative fit above the fold');
+    assert.equal(result.alternativesVisible, true, 'the genre picker and Generate are available on demand');
+    assert.equal(result.disclosurePreserved, true, 'changing genre does not close the alternative');
+    assert.equal(result.concise, true, 'comparison buttons do not repeat arrangement titles');
+    assert.equal(result.stacked, mobile, 'mobile uses full-width comparison rows');
+    assert.equal(result.playbackLayout, true, 'shared playback and progress sit together below the choices and above the nav');
+    assert.equal(result.receiptActions, true, 'all receipt actions are grouped and View in Library fits above the nav');
+    assert.equal(result.openedLibrary, mode === 'offline' ? true : null, 'View in Library opens the saved song list and dismisses the receipt');
     assert.equal(result.initialPro, false);
     assert.deepEqual(result.before, { canPick: false, canSave: false, pro: false });
     assert.equal(new Set(result.previews).size, 3, 'all three playable previews have different audio');
@@ -126,7 +183,7 @@ for (const mode of ['signed-out', 'signed-in', 'offline']) {
     assert.deepEqual(result.family, { active: 'HOUSE', stored: 'HOUSE' }, 'reload will use the guided song’s genre family');
     assert.deepEqual(result.undo, { patterns: true, title: '', genre: '', family: 'TECHNO' });
     return true;
-  });
+  }, { viewport });
   if (checked) console.log(`Guided first session passed: three playable free previews, one private ${signedIn ? 'cloud' : 'device'} save, then Studio Pro (${mode})`);
 }
 
@@ -162,9 +219,11 @@ for (const fromCloud of [false, true]) {
       finishLibrary(Response.json({ items: [row], removed: [], limit: 100 }));
       await wait(() => document.querySelector('.recent b')?.textContent === row.title);
       return { beforeAccount, beforeLibrary, after: guide(), describe: Boolean(document.querySelector('.describe-row')),
+        generate: Boolean(document.querySelector('.generate-home > .generate-actions .generate-primary')),
+        alternative: Boolean(document.querySelector('.guide-alternative')),
         markedSeen: Boolean(localStorage.getItem('untergrund.first-session')) };
     })()`);
-    assert.deepEqual(result, { beforeAccount: false, beforeLibrary: false, after: false, describe: true, markedSeen: false });
+    assert.deepEqual(result, { beforeAccount: false, beforeLibrary: false, after: false, describe: true, generate: true, alternative: false, markedSeen: false });
     return true;
   });
   if (checked) console.log(`Guided first session skipped for a returning creator with a ${fromCloud ? 'cloud' : 'local'} song`);

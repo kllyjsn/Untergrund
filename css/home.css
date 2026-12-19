@@ -1,3 +1,26 @@
+/* Guided Create */
+body:not(.studio-open) .generate-home.guide-first { align-content: start; grid-template-rows: none; grid-template-areas: 'guide guide' 'copy styles' 'actions styles' 'status styles' 'recents recents'; }
+body:not(.studio-open) .generate-home.guide-first.has-concert { grid-template-areas: 'guide guide' 'copy styles' 'actions styles' 'status styles' 'concert concert' 'recents recents'; }
+body:not(.studio-open) .generate-home.guide-first:not(.is-playing) { grid-template-areas: 'guide guide' 'secondary secondary' 'recents recents'; }
+.guide-first .first-session-area, .guide-alternative { justify-self: center; width: 100%; max-width: 720px; }
+.guide-first .first-session-area { grid-area: guide; }
+.guide-first > .live-now { grid-area: auto; grid-column: 1 / -1; }
+.guide-first .first-session { padding: clamp(16px, 3vw, 32px); border-color: var(--hair2); background: var(--equipment); }
+.guide-first .first-session .describe-go { background: var(--sleeve); color: var(--canvas); }
+.guide-first .first-session .describe-go:hover { background: var(--signal); }
+.guide-alternative { grid-area: secondary; border: 1px solid var(--hair); border-radius: var(--r2); background: var(--well); }
+.guide-alternative summary { padding: 12px 16px; min-height: 44px; color: var(--dim); font-weight: 700; cursor: pointer; }
+.guide-alternative summary:hover { color: var(--text); }
+.guide-alternative-content { display: flex; flex-direction: column; gap: 16px; padding: 0 16px 16px; }
+.guide-alternative-content > .generate-families { align-self: stretch; }
+.guide-alternative:not([open]) > .guide-alternative-content { display: none; }
+.guide-alternative .generate-primary { min-height: 56px; border: 1px solid var(--hair2); background: var(--raised); color: var(--text); }
+@media (max-width: 900px) {
+  body:not(.studio-open) .generate-home.guide-first { grid-template-areas: 'guide' 'copy' 'actions' 'styles' 'status' 'recents'; }
+  body:not(.studio-open) .generate-home.guide-first.has-concert { grid-template-areas: 'guide' 'copy' 'actions' 'styles' 'concert' 'status' 'recents'; }
+  body:not(.studio-open) .generate-home.guide-first:not(.is-playing) { grid-template-areas: 'guide' 'secondary' 'recents'; }
+}
+
 /* Create home: essentials first; the rest unlocks once a track exists. */
 .np-identity { display: grid; grid-template-columns: minmax(96px, 144px) minmax(0, 1fr); align-items: center; gap: var(--space-6); margin-top: var(--space-6); }
 .np-sleeve { aspect-ratio: 1; overflow: hidden; border: 1px solid var(--rule); background: var(--equipment); }
