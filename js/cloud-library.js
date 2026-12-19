@@ -42,7 +42,7 @@ async function api(account, body, id) {
 export function createCloudLibrary({ get = getAccount, subscribe = onAccount, device = libraryTracks, deviceRecent = recentTracks, request = api,
   read = readPending, write = writePending, readSaved = readCache, writeSaved = writeCache,
   savePublic = saveTrack, saveLocal = saveLocalTrack, saveDevice = saveLocalProject, change = () => {}, onConflict = () => {} } = {}) {
-  let account = '', known = false, listed = false, epoch = 0, syncing = null;
+  let account = '', known = false, checked = false, listed = false, epoch = 0, syncing = null;
   let cloud = new Map(), removed = new Set(), notice = '', conflictNotice = '';
   const flights = new Map(), timers = new Map();
   const connected = () => !!account;
@@ -230,8 +230,9 @@ export function createCloudLibrary({ get = getAccount, subscribe = onAccount, de
   }
 
   function setAccount(info) {
-    if (info?.unavailable) return;
-    const first = !known;
+    const first = !checked;
+    checked = true;
+    if (info?.unavailable) { if (first) change(); return; }
     known = true;
     const id = info?.account && !info.account.anon ? info.account.id : '';
     if (id === account) { if (first) change(); return; }
@@ -335,7 +336,7 @@ export function createCloudLibrary({ get = getAccount, subscribe = onAccount, de
   }
 
   subscribe(setAccount);
-  return { connected, owner: () => account, ready: () => known && (!account || listed), refresh, tracks, recent: () => (account ? tracks() : deviceRecent()).slice(0, 8),
+  return { connected, owner: () => account, ready: () => checked && (!account || listed), refresh, tracks, recent: () => (account ? tracks() : deviceRecent()).slice(0, 8),
     saveGenerated, resumeDraft: (id, onPrivate) => {
       const row = pending('', id);
       if (account && row) return saveGenerated(row, id, onPrivate);

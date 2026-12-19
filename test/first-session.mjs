@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { withChrome } from './chrome.mjs';
 
-for (const signedIn of [false, true]) {
+for (const mode of ['signed-out', 'signed-in', 'offline']) {
+  const signedIn = mode === 'signed-in';
   const checked = await withChrome(async (run) => {
     const result = await run(`(async () => {
       localStorage.clear();
@@ -10,7 +11,10 @@ for (const signedIn of [false, true]) {
       const account = ${signedIn} ? { id: 'listener', providers: ['email'] } : null;
       let item;
       window.fetch = async (url, opts) => {
-        if (url === '/api/account') return Response.json({ enabled: true, account });
+        if (url === '/api/account') {
+          if (${mode === 'offline'}) throw new TypeError('Failed to fetch');
+          return Response.json({ enabled: true, account });
+        }
         if (url === '/api/song-drafts') {
           if (opts?.method === 'POST') draftRequests.push(opts.body);
           return Response.json({ enabled: true });
@@ -110,7 +114,7 @@ for (const signedIn of [false, true]) {
     assert.deepEqual(result.undo, { patterns: true, title: '', genre: '', family: 'TECHNO' });
     return true;
   });
-  if (checked) console.log(`Guided first session passed: three playable free previews, one private ${signedIn ? 'cloud' : 'device'} save, then Studio Pro`);
+  if (checked) console.log(`Guided first session passed: three playable free previews, one private ${signedIn ? 'cloud' : 'device'} save, then Studio Pro (${mode})`);
 }
 
 for (const fromCloud of [false, true]) {
