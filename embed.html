@@ -15,7 +15,7 @@
     .player { min-height: 100%; display: grid; grid-template-columns: 96px minmax(0,1fr) 48px; align-items: center; gap: 14px; padding: 12px; border: 1px solid var(--rule); background: var(--equipment); }
     #art { width: 96px; height: 96px; overflow: hidden; border: 1px solid var(--rule); background: var(--canvas); }
     #art canvas { width: 100%; height: 100%; display: block; }
-    .info { min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+    .info { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
     .brand { display: flex; flex-wrap: wrap; gap: 4px 10px; color: var(--sleeve); font-weight: 700; letter-spacing: .14em; font-size: 9px; }
     #state { color: var(--secondary); font-size: 8px; letter-spacing: .08em; }
     #title { margin: 0; font: 900 20px/1.05 'Inter Tight', system-ui, sans-serif; color: var(--sleeve); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-transform: uppercase; }
@@ -24,9 +24,13 @@
     #section { color: var(--secondary); }
     .track { height: 3px; background: var(--rule); overflow: hidden; }
     #bar { height: 100%; width: 0; background: var(--signal); }
-    .links { display: flex; flex-wrap: wrap; gap: 0 12px; align-items: center; }
-    .links a, .links button { display: inline-flex; align-items: center; min-height: 24px; color: var(--secondary); background: none; border: 0; padding: 0; font: 700 9px 'JetBrains Mono', monospace; letter-spacing: .04em; cursor: pointer; text-decoration: none; }
-    .links a:hover, .links button:hover { color: var(--sleeve); }
+    .links { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; margin-top: 2px; }
+    .links a, .links button { display: inline-flex; align-items: center; justify-content: center; min-height: 36px; font: 700 11px/1 'JetBrains Mono', monospace; letter-spacing: .04em; cursor: pointer; text-decoration: none; white-space: nowrap; }
+    .links a { color: var(--secondary); padding: 0 4px 0 0; }
+    .links a:hover { color: var(--sleeve); }
+    .links button { color: var(--sleeve); background: transparent; border: 1px solid var(--edge); border-radius: 3px; padding: 0 10px; }
+    .links button:hover:not(:disabled) { border-color: var(--sleeve); background: rgba(238,234,223,.08); }
+    .links button:disabled { opacity: .45; cursor: default; }
     .controls { display: flex; flex-direction: column; align-items: center; gap: 6px; }
     #play { width: 48px; height: 48px; border-radius: 50%; border: 0; background: var(--sleeve); color: var(--canvas); cursor: pointer; display: grid; place-items: center; }
     #play:hover { background: var(--signal); }
@@ -36,7 +40,7 @@
     #stop { min-height: 32px; width: 100%; padding: 0; border: 1px solid var(--edge); border-radius: 3px; background: transparent; color: var(--sleeve); font: 700 9px 'JetBrains Mono', monospace; cursor: pointer; }
     #stop:disabled { opacity: .45; cursor: default; }
     a:focus-visible, button:focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; }
-    @media (max-width: 400px) { .player { grid-template-columns: 56px minmax(0,1fr) 44px; gap: 10px; } #art { width: 56px; height: 56px; } #play { width: 44px; height: 44px; } #title { font-size: 18px; } }
+    @media (max-width: 400px) { .player { grid-template-columns: 56px minmax(0,1fr) 44px; gap: 10px; } #art { width: 56px; height: 56px; } #play { width: 44px; height: 44px; } #title { font-size: 18px; } .links a { flex-basis: 100%; justify-content: flex-start; min-height: 32px; } .links button { min-height: 40px; } }
     @media (max-width: 260px) {
       .player { grid-template-columns: 40px minmax(0,1fr) 40px; padding: 8px; gap: 8px; }
       #art { width: 40px; height: 40px; grid-column: 1; grid-row: 1; }
@@ -58,7 +62,7 @@
       <div id="meta"></div>
       <div class="clock"><span id="time"></span><span id="section"></span></div>
       <div class="track" aria-hidden="true"><div id="bar"></div></div>
-      <div class="links"><a id="open" target="_blank" rel="noopener">OPEN FULL PLAYER ↗</a><button id="link" type="button" disabled>COPY LINK</button><button id="copy" type="button">EMBED</button></div>
+      <div class="links"><a id="open" target="_blank" rel="noopener">OPEN FULL PLAYER ↗</a><button id="link" type="button" title="Copy track link" disabled>COPY LINK</button><button id="copy" type="button" title="Copy HTML iframe embed code" aria-label="Copy embed code (HTML iframe)">COPY EMBED</button></div>
     </div>
     <div class="controls" role="group" aria-label="Playback">
       <button id="play" type="button" aria-label="Play" disabled><i aria-hidden="true"></i></button>

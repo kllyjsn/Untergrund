@@ -131,7 +131,7 @@ $('link').onclick = async (e) => {
 };
 $('copy').onclick = async () => {
   const code = embedCode(location.href, song?.title);
-  try { await navigator.clipboard.writeText(code); $('copy').textContent = 'COPIED'; setTimeout(() => { $('copy').textContent = 'EMBED'; }, 1500); }
+  try { await navigator.clipboard.writeText(code); $('copy').textContent = 'COPIED'; setTimeout(() => { $('copy').textContent = 'COPY EMBED'; }, 1500); }
   catch { prompt('Copy the embed code:', code); }
 };
 

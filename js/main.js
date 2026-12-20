@@ -47,7 +47,7 @@ import { vocalStem } from './sing.js';
 import { songState } from './song-spec.js';
 import { fetchReleaseTrack, getAccount, onAccount } from './account.js';
 import { openListenerAccount } from './listener-account.js';
-import { openShare, openSharedLanding, countRemix, track } from './share.js';
+import { openShare, openSharedLanding, countRemix, remixAttributionBanner, track } from './share.js';
 import { readShareParams, decodeSong, normalizeSong, remixState } from './share-code.js';
 import { dailyDrop, dropSong, isDropDate } from './daily.js';
 import { songTimeline } from './timeline-ui.js';
@@ -1799,7 +1799,7 @@ function build({ keepHeader = false } = {}) {
   document.body.classList.toggle('studio-open', studioOpen);
   document.body.dataset.stab = studioTab;
   document.body.dataset.spage = String(stepPage);
-  app.append(top?.parentNode === app ? '' : buildHeader(), studioOpen ? studioTabs() : '', buildGenerateHome(guidedCreate()), state.patterns[0]?.score ? '' : timeline.mount(), h('main', { class: 'main studio-workspace' }, h('div', { class: 'left' }, buildGrid(), buildEditor()), buildMaster()), buildTabBar());
+  app.append(top?.parentNode === app ? '' : buildHeader(), studioOpen ? remixAttributionBanner({ title: state.artist?.title, remixOf: state.remixOf, onShare: () => showShare() }) : '', studioOpen ? studioTabs() : '', buildGenerateHome(guidedCreate()), state.patterns[0]?.score ? '' : timeline.mount(), h('main', { class: 'main studio-workspace' }, h('div', { class: 'left' }, buildGrid(), buildEditor()), buildMaster()), buildTabBar());
   restoreListeningFocus(focused);
   guardPushOffer();
   renderPatterns();

@@ -254,3 +254,135 @@ assert.equal((await handleRemix('POST', id, store, 'a')).json.remixes, 1);
 assert.equal((await handleRemix('POST', id, store, 'b')).json.remixes, 2);
 assert.equal((await handleCrate('GET', null, store, id)).json.track.remixes, 2);
 console.log('share links and remix attribution passed');
+
+// Layout & flow verification at 1440x900 desktop and 390x844 mobile:
+// 1. Release page hierarchy (no orphan COPY LINK wrap; Remix above fold on 390px)
+// 2. Studio remix attribution banner (track title + "Remix of <track> by <artist>" + Share button)
+// 3. Embed controls (comfortable touch/read size + clear COPY EMBED label & tooltip)
+for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+  const layout = await withChrome(async ([releasePage, studioPage, embedPage]) => {
+    const loadCss = (hrefs) => `await Promise.all(${JSON.stringify(hrefs)}.map((href) => new Promise((res, rej) => { const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = href; l.onload = res; l.onerror = rej; document.head.append(l); })));`;
+    const releaseMetrics = await releasePage(`(async () => {
+      document.body.className = 'pp';
+      ${loadCss(['/css/style.css', '/css/pages.css'])}
+      const source = ${JSON.stringify(release)};
+      history.replaceState(null, '', '/t/' + source.id);
+      document.body.innerHTML = '<header class="pp-top"><a class="pp-brand" href="/"><span class="logo"><b></b></span><span>UNTERGRUND</span></a><a class="pp-make" href="/">Make a track</a></header><main id="page" class="pp-main"></main><script id="page-data" type="application/json"></script>';
+      document.querySelector('#page-data').textContent = JSON.stringify({ kind: 'track', site: location.origin, track: source, cat: 'UG-TEST01' });
+      await import('/js/page.js');
+      document.body.offsetHeight;
+      const remix = document.querySelector('.pp-remix-hero').getBoundingClientRect();
+      const share = document.querySelector('.pp-share').getBoundingClientRect();
+      const play = document.querySelector('.pp-play').getBoundingClientRect();
+      return {
+        overflow: document.documentElement.scrollWidth > window.innerWidth,
+        sameRow: Math.abs(remix.top - share.top) < 4,
+        remixTop: Math.round(remix.top),
+        remixBottom: Math.round(remix.bottom),
+        shareLeft: Math.round(share.left),
+        remixRight: Math.round(remix.right),
+        playHeight: Math.round(play.height),
+      };
+    })()`);
+
+    const studioMetrics = await studioPage(`(async () => {
+      localStorage.clear();
+      ${loadCss(['/css/style.css'])}
+      const source = ${JSON.stringify(release)};
+      const realFetch = window.fetch.bind(window);
+      window.fetch = async (url, options) => {
+        const path = new URL(url, location.href);
+        if (path.pathname === '/api/account' && path.searchParams.has('track')) return Response.json({ track: source });
+        if (path.pathname.startsWith('/api/')) return Response.json({ enabled: false });
+        return realFetch(url, options);
+      };
+      history.replaceState(null, '', '/?t=' + source.id + '&remix=1');
+      document.body.innerHTML = '<div id="app"></div>';
+      await import('/js/main.js');
+      const waitFor = async (find) => {
+        for (let i = 0; i < 200; i++) {
+          const v = find();
+          if (v) return v;
+          await new Promise((r) => setTimeout(r, 25));
+        }
+        throw new Error('Timed out waiting for Studio remix banner');
+      };
+      const banner = await waitFor(() => document.querySelector('.studio-remix-banner'));
+      document.body.offsetHeight;
+      const rect = banner.getBoundingClientRect();
+      const title = banner.querySelector('.studio-remix-title')?.textContent;
+      const credit = banner.querySelector('.studio-remix-credit')?.textContent;
+      const href = banner.querySelector('.studio-remix-link')?.getAttribute('href');
+      banner.querySelector('.studio-remix-share').click();
+      const shareDialog = await waitFor(() => document.querySelector('[aria-label="SHARE"]'));
+      return {
+        overflow: document.documentElement.scrollWidth > window.innerWidth,
+        visible: rect.height > 0 && rect.width > 0 && rect.top >= 0 && rect.bottom <= window.innerHeight,
+        title, credit, href, shareOpened: !!shareDialog,
+      };
+    })()`);
+
+    const embedMetrics = await embedPage(`(async () => {
+      let copied = '';
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text) => { copied = text; } } });
+      const source = ${JSON.stringify(release)};
+      const realFetch = window.fetch.bind(window);
+      window.fetch = async (url, options) => {
+        const path = new URL(url, location.href);
+        if (path.pathname === '/api/account' && path.searchParams.has('track')) return Response.json({ track: source });
+        if (path.pathname.startsWith('/api/')) return Response.json({ enabled: false });
+        return realFetch(url, options);
+      };
+      const doc = new DOMParser().parseFromString(await (await fetch('/embed.html')).text(), 'text/html');
+      document.head.replaceChildren(...doc.head.querySelectorAll('style'));
+      document.body.replaceChildren(doc.querySelector('.player'));
+      history.replaceState(null, '', '/embed.html?t=' + source.id);
+      await import('/js/embed.js');
+      for (let i = 0; i < 200 && document.querySelector('#link').disabled; i++) await new Promise((r) => setTimeout(r, 25));
+      document.body.offsetHeight;
+      const linkBtn = document.querySelector('#link');
+      const copyBtn = document.querySelector('#copy');
+      const linkRect = linkBtn.getBoundingClientRect();
+      const copyRect = copyBtn.getBoundingClientRect();
+      const linkFont = parseFloat(getComputedStyle(linkBtn).fontSize);
+      const copyFont = parseFloat(getComputedStyle(copyBtn).fontSize);
+      const initialCopyLabel = copyBtn.textContent;
+      copyBtn.click();
+      await new Promise((r) => setTimeout(r, 20));
+      return {
+        overflow: document.documentElement.scrollWidth > window.innerWidth,
+        initialCopyLabel,
+        copyLabel: copyBtn.textContent,
+        copyTitle: copyBtn.getAttribute('title'),
+        linkHeight: Math.round(linkRect.height),
+        copyHeight: Math.round(copyRect.height),
+        linkFont, copyFont,
+        copiedIframe: copied.startsWith('<iframe '),
+      };
+    })()`);
+
+    return { releaseMetrics, studioMetrics, embedMetrics };
+  }, { pages: 3, viewport });
+  if (layout) {
+    const minEmbedHeight = viewport.width <= 400 ? 40 : 36;
+    assert.equal(layout.releaseMetrics.overflow, false, `release page no horizontal overflow at ${viewport.width}px`);
+    assert.equal(layout.releaseMetrics.sameRow, true, `Remix and Copy Link sit on the same row at ${viewport.width}px`);
+    assert.ok(layout.releaseMetrics.remixBottom <= viewport.height, `Remix CTA is above the fold at ${viewport.width}x${viewport.height} (bottom=${layout.releaseMetrics.remixBottom})`);
+    assert.equal(layout.studioMetrics.overflow, false, `Studio remix landing no overflow at ${viewport.width}px`);
+    assert.equal(layout.studioMetrics.visible, true, `Studio remix attribution banner visible above fold at ${viewport.width}px`);
+    assert.equal(layout.studioMetrics.title, 'Night Index (Remix)');
+    assert.equal(layout.studioMetrics.credit, 'Remix of Night Index by Signal Study');
+    assert.equal(layout.studioMetrics.href, '/t/published-source');
+    assert.equal(layout.studioMetrics.shareOpened, true, `Studio remix banner SHARE button opens share sheet at ${viewport.width}px`);
+    assert.equal(layout.embedMetrics.overflow, false, `embed player no overflow at ${viewport.width}px`);
+    assert.equal(layout.embedMetrics.initialCopyLabel, 'COPY EMBED', `embed button says COPY EMBED at ${viewport.width}px`);
+    assert.equal(layout.embedMetrics.copyLabel, 'COPIED', `embed COPY EMBED feedback after click at ${viewport.width}px`);
+    assert.match(layout.embedMetrics.copyTitle, /iframe.*embed/i, `embed button tooltip explains iframe embed code`);
+    assert.ok(layout.embedMetrics.linkHeight >= minEmbedHeight, `embed COPY LINK height >= ${minEmbedHeight}px (got ${layout.embedMetrics.linkHeight})`);
+    assert.ok(layout.embedMetrics.copyHeight >= minEmbedHeight, `embed COPY EMBED height >= ${minEmbedHeight}px (got ${layout.embedMetrics.copyHeight})`);
+    assert.ok(layout.embedMetrics.linkFont >= 11, `embed COPY LINK font >= 11px (got ${layout.embedMetrics.linkFont})`);
+    assert.ok(layout.embedMetrics.copyFont >= 11, `embed COPY EMBED font >= 11px (got ${layout.embedMetrics.copyFont})`);
+    assert.equal(layout.embedMetrics.copiedIframe, true, `embed COPY EMBED copies iframe HTML`);
+    console.log(`layout & flow verified at ${viewport.width}x${viewport.height}: release remix bottom=${layout.releaseMetrics.remixBottom}px, studio banner visible, embed buttons=${layout.embedMetrics.copyHeight}px/${layout.embedMetrics.copyFont}px`);
+  }
+}

@@ -39,6 +39,20 @@ export function countRemix(id) {
   fetch(`/api/tracks?remix=${encodeURIComponent(id)}`, { method: 'POST' }).catch(() => {});
 }
 
+export function remixAttributionBanner({ title, remixOf, onShare }) {
+  const credit = creditLine(remixOf);
+  if (!credit) return '';
+  const origin = remixOf.id
+    ? ['Remix of ', h('a', { class: 'studio-remix-link', href: `/t/${encodeURIComponent(remixOf.id)}`, target: '_blank', rel: 'noopener' }, remixOf.title), ` by ${remixOf.artist || 'UNTERGRUND'}`]
+    : [credit];
+  return h('div', { class: 'studio-remix-banner', role: 'region', 'aria-label': 'Remix attribution' },
+    h('div', { class: 'studio-remix-meta' },
+      h('span', { class: 'studio-remix-badge' }, 'REMIX'),
+      h('strong', { class: 'studio-remix-title', title: title || '' }, title || `${remixOf.title} (Remix)`),
+      h('span', { class: 'studio-remix-credit', title: credit }, ...origin)),
+    onShare ? h('button', { class: 'btn ghost studio-remix-share', type: 'button', onclick: onShare }, 'SHARE') : '');
+}
+
 export function openShare({ song, toast, hue, download, source = 'studio', beforeExport, room = '' }) {
   let ctrl = null, videoUrl = '';
   const { body } = sheet('SHARE', { onClose: () => { ctrl?.abort(); if (videoUrl) URL.revokeObjectURL(videoUrl); } });
