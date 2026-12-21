@@ -541,7 +541,12 @@ export function clubActions({ isHost, live, canListen, queued, queueLength = 0 }
 }
 
 export function openClub({ getState, getStyle, loadTrack, prepareTrack, getTransport, getReplayScene = (set) => set, getReleaseId = () => '', startRoomBroadcast, unlockAudio, joinRoomSet: joinSet, reanchorRoomSet, onLeaveRoom, onPlaybackUnavailable, replayToRoom, jam: jamHooks = null, toast, room: requestedRoom = '', intent = '', hue = null }) {
-  const joinRoomSet = (set, options) => { joinSet(set, options); bus?.follow(set); };
+  const joinRoomSet = (set, options) => {
+    const deck = bus, id = set?.broadcastId;
+    const getStartsAt = () => id && bus === deck && deck?.currentSet?.broadcastId === id ? deck.currentSet.startsAt : undefined;
+    joinSet(set, { ...options, getStartsAt });
+    bus?.follow(set);
+  };
   let audioReady = false;
   const unlock = () => unlockAudio().then((ok) => (audioReady = ok));
   unlock().then(() => {

@@ -1351,7 +1351,7 @@ async function joinRoomReplay(item) {
   trackEvent('set_replay', { kind: 'room_listener' });
 }
 
-function joinRoomSet(item, { initial = false } = {}) {
+function joinRoomSet(item, { initial = false, getStartsAt } = {}) {
   if (mediaRoute && initial && roomMediaSync.duplicate(item, playing, roomPlayback, mediaRoute)) return;
   queuedRoomSwitch = roomReplayLoad = roomScoreJoin = null;
   const sameSet = roomStatsItem === item || !!(item?.broadcastId && item.broadcastId === roomStatsItem?.broadcastId);
@@ -1391,7 +1391,9 @@ function joinRoomSet(item, { initial = false } = {}) {
   const sync = () => {
     if (scoreJoin && (roomScoreJoin !== scoreJoin || state !== roomState)) return;
     roomScoreJoin = null;
-    if (!continuous) play({ startsAt });
+    const calibratedStart = scoreJoin ? getStartsAt?.() : undefined;
+    if (Number.isFinite(calibratedStart) && calibratedStart !== startsAt) item = { ...item, startsAt: calibratedStart };
+    if (!continuous) play({ startsAt: Number.isFinite(calibratedStart) ? calibratedStart : startsAt });
     else if (!sameSet) recordPlayback(playbackSources.get(state), ctx.currentTime, abs - Math.max(0, nextTime - ctx.currentTime) / engine.stepDur);
     if (mediaRoute) roomMediaSync.remember(item);
     roomResume = () => joinRoomSet(item);
