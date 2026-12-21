@@ -287,7 +287,8 @@ assert.equal(stepAt(tempo, 12000).bpm, 150);
   const realNow = Date.now, interval = globalThis.setInterval, clear = globalThis.clearInterval;
   const { promise, resolve } = Promise.withResolvers();
   let now = 0, start, tick;
-  const state = { ...defaultState(), artist: { style: 'symphony' } };
+  const state = { ...defaultState(), bpm: 120, artist: { style: 'symphony' } };
+  state.patterns[state.current].score = { form: 'symphony', seed: 1, mode: 'M' };
   const env = {
     state, playing: false, roomScoreJoin: null, queuedRoomSwitch: null, roomReplayLoad: null, roomJoinTimer: 0,
     mediaRoute: null, ROOM_LEAD: .42, Date: { now: () => now }, prepareRoomScore: () => promise,
@@ -309,8 +310,12 @@ assert.equal(stepAt(tempo, 12000).bpm, 150);
     assert.equal(env.playing, false);
     resolve(); await promise;
     assert.equal(env.playing, true);
+    now = 7500; state.params.stab.level = 0; tick?.();
     now = 25000; tick?.();
-    assert.ok(endLiveSet({ offer: false })?.duration >= 15000, 'a cold DJ still records after the score exceeds the startup grace');
+    const replay = endLiveSet({ offer: false });
+    assert.ok(replay?.duration >= 15000, 'a cold DJ still records after the score exceeds the startup grace');
+    assert.equal(replay.events[0].t, 6500, 'the edit stays at its broadcast score position');
+    assert.equal(replay.duration, 24000, 'the replay reaches the original ending position');
   } finally {
     endLiveSet({ offer: false });
     if (storage) Object.defineProperty(globalThis, 'localStorage', storage);

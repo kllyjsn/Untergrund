@@ -757,6 +757,7 @@ export function openClub({ getState, getStyle, loadTrack, prepareTrack, getTrans
     const deck = bus, isDJ = () => (parkedBus || bus) === deck && (!deck.hostId || deck.hostId === deck.clientId);
     startRoomBroadcast(startsAt, prepared ? set : null, () => isDJ() && startLiveSet({
       getState: () => prepared && Date.now() < startsAt ? state : getState(), startsAt, toast, dj: avatar.name, room: activeRoom, title: track.title,
+      startAtCurrentBar: transport.playing,
       isPlaying: () => getTransport().playing,
       isDJ,
     }));
