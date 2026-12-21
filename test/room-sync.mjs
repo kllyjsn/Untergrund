@@ -919,7 +919,7 @@ console.log('Room skipped boundaries PASS: sub-step Jam downbeat retained; skipp
   close(sandbox.transportOrigin, rebasedOrigin + 8);
 }
 const joinSource = main.slice(main.indexOf('function joinRoomSet('), main.indexOf('\nfunction startRoomBroadcast'));
-function roomJoin(change = () => {}, options = {}) {
+function roomJoin(change = () => {}, options = {}, throughClub = null) {
   const state = freshSong('hypnotic', 7, { length:'sketch', bpm:123 });
   state.artist = {name:'Sync fixture', title:'Seed 7', style:'hypnotic', seed:7};
   state.sing = {on:true, voice:'gwen', db:0, ms:0};
@@ -930,14 +930,32 @@ function roomJoin(change = () => {}, options = {}) {
   const sandbox = {state, engine, seq, playing:true, roomPlayback:true, roomEditor:true, artistLive:null, handoff:null, jamQueue:[], mediaRoute:null,
     transportOrigin:origin, vocalGridDirty:false, style:'hypnotic', songOrigin:{}, STYLES, sanitize, clone, songFingerprint,
     roomStatsItem:null, playbackSources:new WeakMap(), playbackStats:{end:(outcome) => analytics.push(outcome)},
+    prepareRoomScore:() => null, roomScoreJoin:null, activeRoomReplay:'',
     ctx:{currentTime:8}, abs:65, nextTime:8.125, recordPlayback:(source) => analytics.push(source),
     Date:{now:() => origin + 8000}, ROOM_LEAD:.42, roomJoinTimer:0, stopTimeline(){}, joinRoomReplay(){calls.push('replay');},
     replaceState(){calls.push('replace');}, play({startsAt}){calls.push('play'); starts.push(startsAt);}, build(){}, persist(){}, syncNowPlaying(){}, toast(){},
     setTimeout(fn, delay){calls.push('timer'); return timers.push({fn, delay});}, ...options};
   change(item, sandbox);
   const join = runInNewContext(`${joinSource}\njoinRoomSet`, sandbox);
-  join(item);
+  if (throughClub) throughClub(join, item);
+  else join(item);
   return {calls, sandbox, item, join, analytics, timers, starts};
+}
+{
+  const club = await readFile(new URL('../js/club.js', import.meta.url), 'utf8');
+  const wrapper = club.slice(club.indexOf('  const joinRoomSet = (set, options)'), club.indexOf('\n  let audioReady'));
+  const { promise, resolve } = Promise.withResolvers();
+  const bus = { currentSet: null, follow() {} };
+  const { starts, item } = roomJoin((set, sandbox) => {
+    sandbox.playing = false;
+    sandbox.replaceState = (next) => { sandbox.state = next; };
+    set.broadcastId = 'cold-score';
+    bus.currentSet = set;
+  }, { prepareRoomScore: () => promise },
+  (joinSet, set) => runInNewContext(`${wrapper}\njoinRoomSet(set);`, { joinSet, set, bus }));
+  bus.currentSet = { ...item, startsAt: origin - 200 };
+  resolve(); await promise;
+  assert.deepEqual(starts, [origin - 200], 'a cold score uses the bus clock calibration that landed before the banks decoded');
 }
 {
   const {calls, timers, starts, item} = roomJoin((_, s) => { s.playing = false; }, {Date:{now:() => origin - 1600}});

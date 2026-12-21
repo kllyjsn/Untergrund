@@ -202,7 +202,14 @@ export const REPERTOIRE = [
   "bpm": 144,
   "bars": 192,
   "license": "Public Domain",
-  "source": "Mutopia Project"
+  "source": "Mutopia Project",
+  "parts": [
+   "cb",
+   "vc",
+   "vla",
+   "vln1",
+   "vln2"
+  ]
  },
  {
   "id": "haydn-emperor",
@@ -214,7 +221,13 @@ export const REPERTOIRE = [
   "bpm": 132,
   "bars": 105,
   "license": "CC0-1.0",
-  "source": "OpenScore String Quartets"
+  "source": "OpenScore String Quartets",
+  "parts": [
+   "vc",
+   "vla",
+   "vln1",
+   "vln2"
+  ]
  },
  {
   "id": "mozart-k387-1",
@@ -226,7 +239,13 @@ export const REPERTOIRE = [
   "bpm": 126,
   "bars": 170,
   "license": "CC0-1.0",
-  "source": "OpenScore String Quartets"
+  "source": "OpenScore String Quartets",
+  "parts": [
+   "vc",
+   "vla",
+   "vln1",
+   "vln2"
+  ]
  },
  {
   "id": "beethoven-op18-1",
@@ -238,7 +257,13 @@ export const REPERTOIRE = [
   "bpm": 168,
   "bars": 313,
   "license": "CC0-1.0",
-  "source": "OpenScore String Quartets"
+  "source": "OpenScore String Quartets",
+  "parts": [
+   "vc",
+   "vla",
+   "vln1",
+   "vln2"
+  ]
  },
  {
   "id": "schubert-death-and-the-maiden",
@@ -250,6 +275,12 @@ export const REPERTOIRE = [
   "bpm": 108,
   "bars": 180,
   "license": "CC0-1.0",
-  "source": "OpenScore String Quartets"
+  "source": "OpenScore String Quartets",
+  "parts": [
+   "vc",
+   "vla",
+   "vln1",
+   "vln2"
+  ]
  }
 ];

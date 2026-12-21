@@ -3,6 +3,7 @@
 import { h } from './ui.js';
 import { createTimelineRecorder, createReplayer, trimTimeline, stateAt, stepAt, applyOps, MIN_SET_MS } from './set-timeline.js';
 import { liveSets, loadSets } from './livekit.js';
+import { preloadScore, prepareRoomScore } from './score-audio.js';
 import { sheet, fmtTime, publishReplay, drawPeaks } from './sets.js';
 import { track as trackEvent } from './analytics.js';
 
@@ -12,11 +13,11 @@ let live = null;
 
 export const liveSetRecording = () => !!live;
 
-export function startLiveSet({ getState, isPlaying, isDJ, startsAt, dj, room, title, toast }) {
+export function startLiveSet({ getState, isPlaying, isDJ, startsAt, startAtCurrentBar = true, dj, room, title, toast }) {
   if (live || !recordingOn()) return;
   // Already playing: the set starts at the current bar, not when the transport first started.
   const state = getState(), barMs = 240000 / (state.bpm || 132), now = Date.now();
-  if (now > startsAt) startsAt += Math.floor((now - startsAt) / barMs) * barMs;
+  if (startAtCurrentBar && now > startsAt) startsAt += Math.floor((now - startsAt) / barMs) * barMs;
   const rec = createTimelineRecorder({ state, style: state.artist?.style || 'hypnotic', startsAt, dj, room, title });
   live = { rec, startsAt, toast };
   live.timer = setInterval(() => {
@@ -38,30 +39,54 @@ export function endLiveSet({ offer = true } = {}) {
 // Replays a saved set from its timeline in lockstep with startsAt, so every listener in a room hears the same moment.
 let replayTimer = 0;
 export function stopTimeline() { clearInterval(replayTimer); replayTimer = 0; }
-export function timelineSets(timeline) {
+function* timelineStates(timeline) {
   const state = JSON.parse(JSON.stringify(timeline?.initial || {}));
   let style = timeline?.style;
-  const names = new Set(liveSets(state, style));
+  yield { state, style };
   for (const event of timeline?.events || []) {
     for (const op of event.ops) {
       if (op[0][0] === 'style') style = op[1];
       else applyOps(state, [op]);
     }
-    for (const name of liveSets(state, style)) names.add(name);
+    yield { state, style };
   }
+}
+
+export function timelineSets(timeline) {
+  const names = new Set();
+  for (const { state, style } of timelineStates(timeline)) for (const name of liveSets(state, style)) names.add(name);
   return [...names];
 }
-export async function prepareTimeline(timeline, startsAt = null) {
+
+function preloadTimelineScores(timeline) {
+  const seen = new Set();
+  for (const { state } of timelineStates(timeline)) {
+    const score = state.patterns?.[state.current]?.score;
+    if (!score) continue;
+    const key = JSON.stringify(score);
+    if (!seen.has(key)) {
+      seen.add(key);
+      preloadScore(score, { includePiano: false }).catch(() => {});
+    }
+  }
+}
+
+export async function prepareTimeline(timeline, startsAt = null, { room = false } = {}) {
   const at = stateAt(timeline, startsAt === null ? 0 : Math.max(0, Date.now() - startsAt));
   const opening = loadSets(liveSets(at.state, at.style)).catch(() => {});
+  const score = room ? prepareRoomScore(at.state) : null;
   const wait = startsAt === null ? 8000 : Math.max(0, startsAt - Date.now() - 200);
   let timer;
   try {
     if (wait) await Promise.race([opening, new Promise(resolve => { timer = setTimeout(resolve, wait); })]);
   } finally {
     clearTimeout(timer);
-    setTimeout(() => { loadSets(timelineSets(timeline)).catch(() => {}); }, 0);
+    setTimeout(() => {
+      loadSets(timelineSets(timeline)).catch(() => {});
+      if (room) preloadTimelineScores(timeline);
+    }, 0);
   }
+  if (score) await score;
 }
 export function playTimeline(timeline, startsAt, { load, apply, play, isPlaying, onEnd }) {
   stopTimeline();

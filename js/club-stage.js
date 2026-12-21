@@ -1,4 +1,5 @@
 import { h } from './ui.js';
+import { compose } from './classical.js';
 import { REPERTOIRE } from './repertoire-index.js';
 
 // The Club stage: a persistent DOM that stays locked to the room's beat grid, follows the song's sections,
@@ -26,7 +27,7 @@ export function sectionMood(name = '') {
   return 'groove';
 }
 
-const PIECE_ENSEMBLE = Object.fromEntries(REPERTOIRE.map((p) => [p.id, p.ensemble]));
+const PIECE_PARTS = Object.fromEntries(REPERTOIRE.map((p) => [p.id, p.parts || ['pno']]));
 // STAB voice (js/engine.js STAB_VOICES) -> who plays it on stage.
 const STAB_PLAYER = { 1: 'keys', 3: 'keys', 7: 'keys', 8: 'egtr', 9: 'sax', 10: 'violin', 11: 'egtr', 12: 'agtr', 13: 'egtr', 14: 'agtr', 15: 'egtr', 16: 'cello', 17: 'clarinet' };
 const BANDS = {
@@ -41,8 +42,8 @@ const BANDS = {
   rnb: { set: 'lounge', lead: 'mic', band: ['bass', 'drums'] },
   neosoul: { set: 'lounge', lead: 'keys', band: ['bass', 'drums'] },
 };
-const ORCHESTRA = ['violin', 'violin', 'viola', 'cello', 'contrabass', 'flute', 'clarinet', 'horn', 'trumpet', 'timpani', 'harp'];
-const ACCOMPANY = ['baton', 'violin', 'violin', 'cello', 'contrabass', 'flute', 'horn', 'timpani'];
+const ORCHESTRAL_PLAYERS = { vln1: 'violin', vln2: 'violin', vla: 'viola', vc: 'cello', cb: 'contrabass', fl: 'flute', ob: 'oboe', cl: 'clarinet', hn: 'horn', tpt: 'trumpet', timp: 'timpani', harp: 'harp' };
+const classicalPlayers = (parts) => Object.entries(ORCHESTRAL_PLAYERS).filter(([part]) => parts.has(part)).map(([, inst]) => inst);
 export const DJ_SCENE = { kind: 'dj', set: 'club', lead: 'decks', mic: false, players: [], crowd: 'dance', verb: 'NOW SPINNING' };
 
 // Which stage a song gets, from its genre and what is actually playing in it.
@@ -50,12 +51,17 @@ export function stageScene(style, state = null) {
   const pats = state?.patterns || [];
   const score = (pats[state?.current | 0] || pats[0])?.score;
   const hall = (kind, lead, players, verb) => ({ kind, set: 'hall', lead, mic: false, players, crowd: 'seated', verb });
-  if (score?.piece || style === 'repertoire')
-    return PIECE_ENSEMBLE[score?.piece] === 'strings' ? hall('chamber', 'violin', ['violin', 'viola', 'cello'], 'NOW ON STAGE') : hall('recital', 'grand', [], 'AT THE PIANO');
-  const form = score?.form || style;
+  if (score?.piece || (!pats.length && style === 'repertoire')) {
+    const [lead, ...players] = classicalPlayers(new Set(PIECE_PARTS[score?.piece]));
+    return lead ? hall('chamber', lead, players, 'NOW ON STAGE') : hall('recital', 'grand', [], 'AT THE PIANO');
+  }
+  const form = score?.form || (!pats.length && style);
   if (form === 'nocturne') return hall('recital', 'grand', [], 'AT THE PIANO');
-  if (form === 'concerto') return hall('orchestra', 'grand', ACCOMPANY, 'AT THE PIANO');
-  if (form === 'symphony') return hall('orchestra', 'baton', ORCHESTRA, 'ON THE PODIUM');
+  if (form === 'concerto' || form === 'symphony') {
+    const players = classicalPlayers(new Set(compose(score || { form }).notes.map((n) => n[4])));
+    return form === 'concerto' ? hall('orchestra', 'grand', ['baton', ...players], 'AT THE PIANO')
+      : hall('orchestra', 'baton', players, 'ON THE PODIUM');
+  }
   const band = BANDS[style];
   if (!band) return DJ_SCENE;
   const players = [...band.band];
@@ -66,7 +72,7 @@ export function stageScene(style, state = null) {
 export const sceneKey = (sc) => [sc.kind, sc.set, sc.lead, sc.mic, ...sc.players].join(':');
 
 // Where everyone stands: the lead out front, players fanned around them, rhythm and brass on the riser.
-const ROW = { drums: 2, timpani: 2, harp: 2, horn: 2, trumpet: 2, flute: 1, clarinet: 1, sax: 1, keys: 1, contrabass: 1 };
+const ROW = { drums: 2, timpani: 2, harp: 2, horn: 2, trumpet: 2, flute: 1, oboe: 1, clarinet: 1, sax: 1, keys: 1, contrabass: 1 };
 export function ensembleLayout(sc) {
   const big = sc.kind === 'orchestra', piano = sc.lead === 'grand';
   const Y = big ? [0, 66, 120] : [4, 58, 92], S = big ? [.74, .64, .58] : [1.05, .92, .86];
@@ -109,6 +115,7 @@ const INSTRUMENTS = {
   contrabass: { floor: () => parts('cello contrabass', 2), right: 'bow' },
   flute: { held: () => parts('flute', 1), chair: true },
   clarinet: { held: () => parts('clarinet', 1), chair: true },
+  oboe: { held: () => parts('clarinet oboe', 0), chair: true },
   sax: { held: () => parts('sax', 1) },
   trumpet: { held: () => parts('trumpet', 1), chair: true },
   horn: { held: () => parts('horn', 1), chair: true },

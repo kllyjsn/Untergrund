@@ -3,29 +3,19 @@
 import { h } from './ui.js';
 import { SECTIONS, PART_SECTION, COMPOSERS, compose } from './classical.js';
 import { MODELS } from './composer-models.js';
-import { loadBand, bandKit } from './livekit.js';
-import { scoreKinds } from './engine.js';
-import { loadPiece, REPERTOIRE, PIECE, writtenScore, pieceScore } from './repertoire.js';
+import { loadPiano } from './score-audio.js';
+import { REPERTOIRE, PIECE, writtenScore } from './repertoire.js';
 import { practiceView, practiceOpen, practiceInput, closePractice } from './practice-ui.js';
 
 const LABEL = { strings: 'STRINGS', winds: 'WOODWINDS', brass: 'BRASS', harp: 'HARP', timpani: 'TIMPANI', piano: 'PIANO' };
 const KEYS = ['a', 'w', 's', 'e', 'd', 'f', 't', 'g', 'y', 'h', 'u', 'j', 'k', 'o', 'l', 'p', ';', "'"];
 const NAMES = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'];
 const BLACK = new Set([1, 3, 6, 8, 10]);
-const PIANO_KINDS = ['pianoext', 'pianoextsoft', 'piano', 'pianosoft'];
 
 let deps = null, octave = 4, sustain = false, pedal = false, computerKeys = true, midi = null;
 const held = new Map(), ringing = new Map(), keyEls = new Map(), typed = new Map();
 // PRACTICE: the keyboard spans the piece's range and a falling-notes canvas sits on top of it.
 let span = null, overlay = null;
-
-export async function preloadScore(spec) {
-  if (spec?.piece) await loadPiece(spec.piece);
-  return Promise.all([...new Set([...scoreKinds(spec), ...PIANO_KINDS])].map((k) => loadBand(k)));
-}
-// True when the score and every recording it plays are already here (then playback needn't wait at all).
-export const scoreReady = (spec) => (!spec?.piece || !!pieceScore(spec.piece)) && scoreKinds(spec).every((k) => bandKit(k));
-export const loadPiano = () => Promise.all(PIANO_KINDS.map((k) => loadBand(k)));
 
 function lit(m, on) { keyEls.get(m)?.classList.toggle('down', on); }
 function noteOn(m, vel = 0.7) {

@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict';
-import { clubActions } from '../js/club.js';
+import { clubActions, clubKey } from '../js/club.js';
 import { withChrome } from './chrome.mjs';
 
 const ids = ({ primary, secondary }) => [primary?.id || null, secondary.map((a) => a.id)];
 const base = { isHost: false, live: false, canListen: false, queued: false, queueLength: 0 };
+
+const playlist = { key: 0, scale: 'minor', patterns: [{}, { score: { piece: 'mozart-nachtmusik-1' } }, { score: { form: 'symphony', mode: 'M' } }] };
+assert.equal(clubKey({ ...playlist, current: 1 }, 'C MINOR'), 'G MAJOR');
+assert.equal(clubKey({ ...playlist, current: 2 }), 'C MAJOR');
+assert.equal(clubKey({ ...playlist, current: 0 }), 'C MINOR');
 
 assert.deepEqual(ids(clubActions({ ...base, isHost: true })), ['live', []], 'an idle deck offers GO LIVE');
 assert.deepEqual(ids(clubActions({ ...base, isHost: true, live: true })), [null, ['rebroadcast']], 'a live DJ has no competing primary');

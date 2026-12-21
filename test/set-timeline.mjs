@@ -20,6 +20,7 @@ function rng(seed) { let x = seed >>> 0; return () => ((x = (x * 1664525 + 10139
     const timers = new Map(), calls = [];
     const env = {
       stateAt, liveSets, timelineSets, Date: { now: () => now },
+      prepareRoomScore: () => null, preloadTimelineScores() {},
       loadSets: names => { calls.push(names); return load(names); },
       setTimeout: (fn, delay) => { timers.set(++next, { fn, delay }); return next; },
       clearTimeout: id => timers.delete(id),
@@ -267,6 +268,54 @@ assert.equal(stepAt(tempo, 12000).bpm, 150);
     assert.equal(stateAt(replay, 0).style, 'drill');
     assert.equal(stateAt(replay, 500).style, 'drill');
     assert.equal(stateAt(replay, 1000).style, 'trap');
+  } finally {
+    endLiveSet({ offer: false });
+    if (storage) Object.defineProperty(globalThis, 'localStorage', storage);
+    else delete globalThis.localStorage;
+    Date.now = realNow;
+    globalThis.setInterval = interval;
+    globalThis.clearInterval = clear;
+  }
+}
+
+{
+  const main = await readFile(new URL('../js/main.js', import.meta.url), 'utf8');
+  const club = await readFile(new URL('../js/club.js', import.meta.url), 'utf8');
+  const broadcast = main.slice(main.indexOf('function startRoomBroadcast('), main.indexOf('\nfunction showClub('));
+  const goLive = club.slice(club.indexOf('  function broadcastSet('), club.indexOf('\n  const roomIsPublic'));
+  const storage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const realNow = Date.now, interval = globalThis.setInterval, clear = globalThis.clearInterval;
+  const { promise, resolve } = Promise.withResolvers();
+  let now = 0, start, tick;
+  const state = { ...defaultState(), bpm: 120, artist: { style: 'symphony' } };
+  state.patterns[state.current].score = { form: 'symphony', seed: 1, mode: 'M' };
+  const env = {
+    state, playing: false, roomScoreJoin: null, queuedRoomSwitch: null, roomReplayLoad: null, roomJoinTimer: 0,
+    mediaRoute: null, ROOM_LEAD: .42, Date: { now: () => now }, prepareRoomScore: () => promise,
+    clearTimeout() {}, setTimeout: (fn) => { start = fn; },
+    play() { env.playing = true; }, getTransport: () => ({ playing: env.playing }), getState: () => state,
+    getStyle: () => 'symphony', getReleaseId: () => '', nextSetStart: () => 1000, nowPlaying: () => ({ title: 'Score' }),
+    room: { hostId: 'dj' }, avatar: { name: 'DJ' }, activeRoom: 'hall', clientId: () => 'dj',
+    parkedBus: null, bus: { hostId: 'dj', clientId: 'dj', initiatedSets: new Set(), send() {}, follow() {} },
+    unlock() {}, roomIsPublic: () => true, clone, startLiveSet, toast() {}, trackEvent() {},
+  };
+  try {
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: () => null } });
+    Date.now = () => now;
+    globalThis.setInterval = (fn) => { tick = fn; return 1; };
+    globalThis.clearInterval = () => {};
+    runInNewContext(`${broadcast}\n${goLive}\nbroadcastSet();`, env);
+    start();
+    now = 5000; tick?.();
+    assert.equal(env.playing, false);
+    resolve(); await promise;
+    assert.equal(env.playing, true);
+    now = 7500; state.params.stab.level = 0; tick?.();
+    now = 25000; tick?.();
+    const replay = endLiveSet({ offer: false });
+    assert.ok(replay?.duration >= 15000, 'a cold DJ still records after the score exceeds the startup grace');
+    assert.equal(replay.events[0].t, 6500, 'the edit stays at its broadcast score position');
+    assert.equal(replay.duration, 24000, 'the replay reaches the original ending position');
   } finally {
     endLiveSet({ offer: false });
     if (storage) Object.defineProperty(globalThis, 'localStorage', storage);

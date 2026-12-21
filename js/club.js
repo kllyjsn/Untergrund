@@ -4,13 +4,14 @@ import { listCrate, fetchTrack } from './crate.js';
 import { h } from './ui.js';
 import { createClientCredentials } from './client-id.js';
 import { track as trackEvent } from './analytics.js';
-import { startLiveSet, endLiveSet, liveSetRecording } from './live-sets.js';
+import { startLiveSet, endLiveSet, liveSetRecording, prepareTimeline } from './live-sets.js';
 import { listReplays, loadReplay, fmtTime } from './sets.js';
 import { PARTS, PART_IDS, extractPart, jamKey, jamStep, stepWall, jammable, partIdea } from './jam.js';
 import { fetchLiveRooms, liveDirectory, roomCard, goLiveTile, isRoomPublic, setRoomPublic, myRoom, setMyRoom, roomInviteUrl } from './live-rooms.js';
 import { SHAPES, COLORS, GEAR, FALLBACK_NAME, generateName, randomLook, migrateAvatar, chatGroups } from './club-identity.js';
 import { createStage, stageScene } from './club-stage.js';
 import { createRoomClock, shiftRoomSet, calibrateRoomClock, roomBoundary } from './room-sync.js';
+import { PIECE } from './repertoire.js';
 
 const AVATAR_KEY = 'untergrund.avatar.v1';
 const ROOM_KEY = 'untergrund.room.v1';
@@ -531,6 +532,14 @@ let parkedBus = null;
 // The room this tab is still broadcasting to after the Club was closed (shown as "YOU'RE LIVE" on Home).
 export const hostingRoom = () => parkedBus?.id || '';
 
+export function clubKey(state, fallback) {
+  const score = state.patterns?.[state.current ?? 0]?.score;
+  const writtenKey = PIECE[score?.piece]?.key;
+  if (writtenKey) return writtenKey.toUpperCase();
+  if (score?.form) return `${KEYS[state.key]} ${score.mode === 'm' ? 'MINOR' : 'MAJOR'}`;
+  return fallback ?? `${KEYS[state.key]} ${SCALES[state.scale]?.name || 'MINOR'}`;
+}
+
 // The Club header shows one contextual primary action; everything else is secondary.
 export function clubActions({ isHost, live, canListen, queued, queueLength = 0 }) {
   const queue = { id: queued ? 'unqueue' : 'queue', label: queued ? 'LEAVE QUEUE' : 'JOIN DJ QUEUE' };
@@ -540,8 +549,13 @@ export function clubActions({ isHost, live, canListen, queued, queueLength = 0 }
   return queued ? { primary: null, secondary: [queue] } : { primary: queue, secondary: [] };
 }
 
-export function openClub({ getState, getStyle, loadTrack, prepareTrack, getTransport, getReleaseId = () => '', startRoomBroadcast, unlockAudio, joinRoomSet: joinSet, reanchorRoomSet, onLeaveRoom, onPlaybackUnavailable, replayToRoom, jam: jamHooks = null, toast, room: requestedRoom = '', intent = '', hue = null }) {
-  const joinRoomSet = (set, options) => { joinSet(set, options); bus?.follow(set); };
+export function openClub({ getState, getStyle, loadTrack, prepareTrack, getTransport, getReplayScene = (set) => set, getReleaseId = () => '', startRoomBroadcast, unlockAudio, joinRoomSet: joinSet, reanchorRoomSet, onLeaveRoom, onPlaybackUnavailable, replayToRoom, jam: jamHooks = null, toast, room: requestedRoom = '', intent = '', hue = null }) {
+  const joinRoomSet = (set, options) => {
+    const deck = bus, id = set?.broadcastId;
+    const getStartsAt = () => id && bus === deck && deck?.currentSet?.broadcastId === id ? deck.currentSet.startsAt : undefined;
+    joinSet(set, { ...options, getStartsAt });
+    bus?.follow(set);
+  };
   let audioReady = false;
   const unlock = () => unlockAudio().then((ok) => (audioReady = ok));
   unlock().then(() => {
@@ -628,7 +642,10 @@ export function openClub({ getState, getStyle, loadTrack, prepareTrack, getTrans
     stageView.step(e.detail);
     modal.classList.toggle('club-kick', e.detail.kick);
     modal.classList.toggle('club-accent', e.detail.accent);
-    if (e.detail.step % 16 === 0) paintCountdowns();
+    if (e.detail.step % 16 === 0) {
+      paintCountdowns();
+      if (room.currentSet?.replay) stage();
+    }
     clearTimeout(kickTimer);
     kickTimer = setTimeout(() => modal.classList.remove('club-kick', 'club-accent'), 120);
   };
@@ -707,7 +724,7 @@ export function openClub({ getState, getStyle, loadTrack, prepareTrack, getTrans
       artist: state.artist?.name || 'UNTERGRUND',
       bpm: state.bpm,
       style: STYLES[getStyle()]?.name || getStyle(),
-      key: `${KEYS[state.key]} ${SCALES[state.scale]?.name || 'MINOR'}`,
+      key: clubKey(state),
     };
   }
 
@@ -737,12 +754,13 @@ export function openClub({ getState, getStyle, loadTrack, prepareTrack, getTrans
       startsAt, orderAt: Date.now(), broadcastId, by: bus.clientId, public: listed };
     bus.send('set', set);
     bus.follow(bus.currentSet);
-    startRoomBroadcast(startsAt, prepared ? set : null);
-    startLiveSet({
+    const deck = bus, isDJ = () => (parkedBus || bus) === deck && (!deck.hostId || deck.hostId === deck.clientId);
+    startRoomBroadcast(startsAt, prepared ? set : null, () => isDJ() && startLiveSet({
       getState: () => prepared && Date.now() < startsAt ? state : getState(), startsAt, toast, dj: avatar.name, room: activeRoom, title: track.title,
+      startAtCurrentBar: transport.playing,
       isPlaying: () => getTransport().playing,
-      isDJ: () => { const b = parkedBus || bus; return !b.hostId || b.hostId === b.clientId; },
-    });
+      isDJ,
+    }));
     trackEvent('room_go_live', { kind: room.currentSet ? 'rebroadcast' : 'first', public: listed });
     toast(`Broadcasting “${track.title}” to ${activeRoom}`);
   }
@@ -957,10 +975,12 @@ export function openClub({ getState, getStyle, loadTrack, prepareTrack, getTrans
   function stage() {
     const members = (room.members.length ? room.members : [{ id: clientId(), ...avatar }]).map(normalizeMember);
     const set = room.currentSet;
+    const sceneSource = set?.replay ? getReplayScene(set) : set;
+    const current = set || nowPlaying();
     return stageView.update({
       members, hostId: room.hostId,
-      current: { ...(set || nowPlaying()), startsAt: set?.startsAt },
-      scene: set ? stageScene(set.style, set.state) : stageScene(getStyle(), getState()),
+      current: { ...current, startsAt: set?.startsAt, key: sceneSource?.state ? clubKey(sceneSource.state, current.key) : current.key },
+      scene: sceneSource ? stageScene(sceneSource.style, sceneSource.state) : stageScene(getStyle(), getState()),
       label: set ? `${set.replay ? 'REPLAY' : 'LIVE'} IN THIS ROOM${liveSetRecording() ? ' · RECORDING' : ''}` : 'READY TO BROADCAST',
     });
   }
@@ -976,21 +996,25 @@ export function openClub({ getState, getStyle, loadTrack, prepareTrack, getTrans
   // Saved live sets: the DJ replays one to the whole room, in sync, from its state timeline.
   async function replaySet(item) {
     unlock();
+    const deck = bus;
     let timeline;
     try { timeline = await loadReplay(item); } catch { return toast('That set is no longer in the jukebox'); }
+    await prepareTimeline(timeline, Date.now(), { room: true });
+    if (closed || bus !== deck || (room.hostId && room.hostId !== clientId())) return;
     endLiveSet({ offer: false });
     // Take the first outgoing bar after the invite warmup, so the replay starts on a phrase.
     const startsAt = nextSetStart(getTransport());
     const broadcastId = `${bus.clientId}:${Date.now()}:${++bus.localSetVersion}`;
     bus.initiatedSets.add(broadcastId);
     const s = timeline.initial;
-    bus.send('set', {
-      title: item.title, artist: item.artist, bpm: s.bpm, key: `${KEYS[s.key]} ${SCALES[s.scale]?.name || 'MINOR'}`,
+    const set = {
+      title: item.title, artist: item.artist, bpm: s.bpm, key: clubKey(s),
       state: clone(s), style: timeline.style, startsAt, orderAt: Date.now(), broadcastId, by: bus.clientId, public: roomIsPublic(),
       replay: { ...(item.local ? { timeline } : { id: item.id }), title: item.title, dj: item.artist },
-    });
+    };
+    bus.send('set', set);
     bus.follow(bus.currentSet);
-    replayToRoom(timeline, startsAt);
+    replayToRoom(timeline, startsAt, set);
     trackEvent('set_replay', { kind: 'room' });
     toast(`Replaying “${item.title}” to ${activeRoom}`);
   }

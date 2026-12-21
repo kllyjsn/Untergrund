@@ -29,7 +29,8 @@ import { initPush, onPushChange, recordDropPlay, shouldOffer } from './push.js';
 import { getSample, prepareSample, onSample, loadAudioFile, startRecording, useSynthVox, restoreSample } from './sampler.js';
 import { roomTransportPosition, syncAudioClock, transportResync, slewTransport, roomTransportCorrection } from './room-sync.js';
 import { createRoomMediaSync, roomMediaLead, roomMediaTime } from './room-media-sync.js';
-import { concertPanel, concertBar, preloadScore, scoreReady, loadPiano } from './concert.js';
+import { concertPanel, concertBar } from './concert.js';
+import { preloadScore, scoreReady, loadPiano, prepareRoomScore } from './score-audio.js';
 import { liveSets, loadSets, setsReady } from './livekit.js';
 import { closePractice } from './practice-ui.js';
 import { initMidi, midiStrip, midiClockStart, midiClockStep, midiClockStop } from './midi-studio.js';
@@ -77,6 +78,7 @@ let roomPlayback = false;
 let roomEditor = false;
 let roomFirstNote = null;
 let queuedRoomSwitch = null, roomReplayLoad = null;
+let roomScoreJoin = null, activeRoomReplay = '';
 // A song waiting for its downbeat: { step, from, plan, out } (see queueSong).
 let handoff = null;
 // The scheduler adopts the next state ahead of its audible downbeat. Keep its old
@@ -309,7 +311,7 @@ function schedule(lead) {
   roomAudioClock = clock.state ?? null;
   const outputLead = roomPlayback ? engine.finalPeakLatency ?? 0 : 0;
   const outputOffset = clockOffset + outputLead;
-  const switchAt = queuedRoomSwitch ? roomMediaTime(queuedRoomSwitch.startsAt / 1000 - clockOffset, roomPlayback, mediaRoute) : Infinity;
+  const switchAt = queuedRoomSwitch && !queuedRoomSwitch.scoreLoading ? roomMediaTime(queuedRoomSwitch.startsAt / 1000 - clockOffset, roomPlayback, mediaRoute) : Infinity;
   if (songOver) {
     if (switchAt < now + ahead) switchRoomSet(switchAt);
     return;
@@ -684,7 +686,7 @@ function roomStartPending() {
 }
 
 function cancelRoomStart() {
-  queuedRoomSwitch = roomReplayLoad = null;
+  queuedRoomSwitch = roomReplayLoad = roomScoreJoin = null;
   if (roomStartPending()) {
     roomResume = null;
     stop();
@@ -709,7 +711,8 @@ function stop(playbackOutcome = 'stop') {
   heardStep = playbackOutcome === 'complete' ? Math.max(0, (listeningClock?.timing.steps || 1) - 1) : 0;
   const next = playbackOutcome === 'complete' ? queuedRoomSwitch : null;
   if (next?.track) return;
-  queuedRoomSwitch = roomReplayLoad = null;
+  queuedRoomSwitch = roomReplayLoad = roomScoreJoin = null;
+  activeRoomReplay = '';
   cancelRoomPrime(false); // panic below cancels the queue once, for solo and room playback alike.
   playbackStats.end(playbackOutcome);
   trackingReplay = false;
@@ -1293,7 +1296,7 @@ function timelineHooks(asGuest, replayStats = null, switchAt = null) {
 }
 function replayToRoom(timeline, startsAt, item) {
   const replay = { timeline, startsAt, item };
-  queuedRoomSwitch = roomReplayLoad = null;
+  queuedRoomSwitch = roomReplayLoad = roomScoreJoin = null;
   if (playing && startsAt > Date.now()) queuedRoomSwitch = replay;
   else startRoomReplay(replay);
 }
@@ -1326,6 +1329,7 @@ function startRoomReplay({ timeline, startsAt, item }, switchAt = null) {
   const stats = item && item.public !== false && timeline.duration > 0
     ? { surface: 'club', genre: timeline.style, replay: { startsAt, duration: timeline.duration } } : null;
   playTimeline(timeline, startsAt, timelineHooks(false, stats, switchAt));
+  activeRoomReplay = item?.broadcastId || '';
   roomResume = () => replayToRoom(timeline, startsAt, item);
   if (switchAt !== null) { build(); persist(); }
   syncNowPlaying();
@@ -1336,7 +1340,7 @@ async function joinRoomReplay(item) {
   let timeline;
   try {
     timeline = item.replay.timeline || await loadReplay(item.replay);
-    await prepareTimeline(timeline, +item.startsAt);
+    await prepareTimeline(timeline, +item.startsAt, { room: true });
   } catch {
     if (roomReplayLoad === request) joinRoomSet({ ...item, replay: null });
     return;
@@ -1347,9 +1351,9 @@ async function joinRoomReplay(item) {
   trackEvent('set_replay', { kind: 'room_listener' });
 }
 
-function joinRoomSet(item, { initial = false } = {}) {
+function joinRoomSet(item, { initial = false, getStartsAt } = {}) {
   if (mediaRoute && initial && roomMediaSync.duplicate(item, playing, roomPlayback, mediaRoute)) return;
-  queuedRoomSwitch = roomReplayLoad = null;
+  queuedRoomSwitch = roomReplayLoad = roomScoreJoin = null;
   const sameSet = roomStatsItem === item || !!(item?.broadcastId && item.broadcastId === roomStatsItem?.broadcastId);
   if (item?.replay) { roomStatsItem = item; return joinRoomReplay(item); }
   if (!item?.state) return;
@@ -1381,9 +1385,15 @@ function joinRoomSet(item, { initial = false } = {}) {
     engine.editableHits.length = 0;
     build(); persist();
   } else replaceState(roomState);
+  activeRoomReplay = '';
   if (item.public !== false) playbackSources.set(state, { surface: 'club', trackId: item.trackId, genre: nextStyle });
+  const scoreJoin = roomScoreJoin = continuous ? null : prepareRoomScore(roomState);
   const sync = () => {
-    if (!continuous) play({ startsAt });
+    if (scoreJoin && (roomScoreJoin !== scoreJoin || state !== roomState)) return;
+    roomScoreJoin = null;
+    const calibratedStart = scoreJoin ? getStartsAt?.() : undefined;
+    if (Number.isFinite(calibratedStart) && calibratedStart !== startsAt) item = { ...item, startsAt: calibratedStart };
+    if (!continuous) play({ startsAt: Number.isFinite(calibratedStart) ? calibratedStart : startsAt });
     else if (!sameSet) recordPlayback(playbackSources.get(state), ctx.currentTime, abs - Math.max(0, nextTime - ctx.currentTime) / engine.stepDur);
     if (mediaRoute) roomMediaSync.remember(item);
     roomResume = () => joinRoomSet(item);
@@ -1393,8 +1403,9 @@ function joinRoomSet(item, { initial = false } = {}) {
   const wait = startsAt - Date.now();
   // Prepare the graph with the same lookahead as room playback, not on the downbeat's deadline.
   const leadMs = continuous ? 40 : ROOM_LEAD * 1000;
-  if (wait > Math.max(50, leadMs)) roomJoinTimer = setTimeout(sync, mediaRoute ? Math.max(0, wait - leadMs - roomMediaLead(true, mediaRoute) * 1000) : wait - leadMs);
-  else sync();
+  const ready = () => { if (scoreJoin) scoreJoin.then(sync); else sync(); };
+  if (wait > Math.max(50, leadMs)) roomJoinTimer = setTimeout(ready, mediaRoute ? Math.max(0, wait - leadMs - roomMediaLead(true, mediaRoute) * 1000) : wait - leadMs);
+  else ready();
 }
 
 function reanchorRoomSet(startsAt, previousStartsAt) {
@@ -1419,23 +1430,39 @@ function stopRoomStats(item) {
 }
 
 function queueRoomTrack(track, roomState, nextStyle, startsAt, editRoom) {
-  queuedRoomSwitch = { track, roomState, nextStyle, startsAt, editRoom, jamEdits:[] };
+  const queued = queuedRoomSwitch = { track, roomState, nextStyle, startsAt, editRoom, jamEdits:[] };
   prepareSample(roomState);
   engine.prepareVocal(roomState);
-  loadSets(liveSets(roomState, nextStyle)).catch(() => {});
+  const scoreLoading = prepareRoomScore(roomState);
+  if (scoreLoading) {
+    queued.scoreLoading = scoreLoading;
+    scoreLoading.then(() => {
+      queued.scoreLoading = null;
+      if (queuedRoomSwitch === queued) schedule();
+    });
+  } else if (!roomState.patterns[roomState.current]?.score) loadSets(liveSets(roomState, nextStyle)).catch(() => {});
 }
 
-function startRoomBroadcast(startsAt, track) {
-  queuedRoomSwitch = roomReplayLoad = null;
+function startRoomBroadcast(startsAt, track, onReady) {
+  queuedRoomSwitch = roomReplayLoad = roomScoreJoin = null;
   if (playing) {
     if (!track) playbackStats.end();
     roomPlayback = roomEditor = true;
     if (track) queueRoomTrack(track, clone(track.state), track.style, startsAt, true);
     schedule();
+    onReady?.();
     return;
   }
   clearTimeout(roomJoinTimer);
-  roomJoinTimer = setTimeout(() => play({ startsAt, editRoom: true }), Math.max(0, startsAt - Date.now() - (mediaRoute ? ROOM_LEAD * 1000 + roomMediaLead(true, mediaRoute) * 1000 : ROOM_LEAD * 1000)));
+  const opening = state, scoreJoin = roomScoreJoin = prepareRoomScore(opening);
+  const sync = () => {
+    if (scoreJoin && (roomScoreJoin !== scoreJoin || state !== opening)) return;
+    roomScoreJoin = null;
+    play({ startsAt, editRoom: true });
+    if (scoreJoin) onReady?.();
+  };
+  roomJoinTimer = setTimeout(() => { if (scoreJoin) scoreJoin.then(sync); else sync(); }, Math.max(0, startsAt - Date.now() - (mediaRoute ? ROOM_LEAD * 1000 + roomMediaLead(true, mediaRoute) * 1000 : ROOM_LEAD * 1000)));
+  if (!scoreJoin) onReady?.();
 }
 
 function showClub({ room = '', intent = '' } = {}) {
@@ -1450,6 +1477,7 @@ function showClub({ room = '', intent = '' } = {}) {
     hue,
     getState: () => state,
     getStyle: () => style,
+    getReplayScene: (set) => roomPlayback && activeRoomReplay === set.broadcastId ? { style, state: audibleState() } : set,
     prepareTrack,
     loadTrack: (track) => {
       const next = prepareTrack(track);
