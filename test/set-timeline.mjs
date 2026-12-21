@@ -278,6 +278,49 @@ assert.equal(stepAt(tempo, 12000).bpm, 150);
   }
 }
 
+{
+  const main = await readFile(new URL('../js/main.js', import.meta.url), 'utf8');
+  const club = await readFile(new URL('../js/club.js', import.meta.url), 'utf8');
+  const broadcast = main.slice(main.indexOf('function startRoomBroadcast('), main.indexOf('\nfunction showClub('));
+  const goLive = club.slice(club.indexOf('  function broadcastSet('), club.indexOf('\n  const roomIsPublic'));
+  const storage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const realNow = Date.now, interval = globalThis.setInterval, clear = globalThis.clearInterval;
+  const { promise, resolve } = Promise.withResolvers();
+  let now = 0, start, tick;
+  const state = { ...defaultState(), artist: { style: 'symphony' } };
+  const env = {
+    state, playing: false, roomScoreJoin: null, queuedRoomSwitch: null, roomReplayLoad: null, roomJoinTimer: 0,
+    mediaRoute: null, ROOM_LEAD: .42, Date: { now: () => now }, prepareRoomScore: () => promise,
+    clearTimeout() {}, setTimeout: (fn) => { start = fn; },
+    play() { env.playing = true; }, getTransport: () => ({ playing: env.playing }), getState: () => state,
+    getStyle: () => 'symphony', getReleaseId: () => '', nextSetStart: () => 1000, nowPlaying: () => ({ title: 'Score' }),
+    room: { hostId: 'dj' }, avatar: { name: 'DJ' }, activeRoom: 'hall', clientId: () => 'dj',
+    parkedBus: null, bus: { hostId: 'dj', clientId: 'dj', initiatedSets: new Set(), send() {}, follow() {} },
+    unlock() {}, roomIsPublic: () => true, clone, startLiveSet, toast() {}, trackEvent() {},
+  };
+  try {
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: () => null } });
+    Date.now = () => now;
+    globalThis.setInterval = (fn) => { tick = fn; return 1; };
+    globalThis.clearInterval = () => {};
+    runInNewContext(`${broadcast}\n${goLive}\nbroadcastSet();`, env);
+    start();
+    now = 5000; tick?.();
+    assert.equal(env.playing, false);
+    resolve(); await promise;
+    assert.equal(env.playing, true);
+    now = 25000; tick?.();
+    assert.ok(endLiveSet({ offer: false })?.duration >= 15000, 'a cold DJ still records after the score exceeds the startup grace');
+  } finally {
+    endLiveSet({ offer: false });
+    if (storage) Object.defineProperty(globalThis, 'localStorage', storage);
+    else delete globalThis.localStorage;
+    Date.now = realNow;
+    globalThis.setInterval = interval;
+    globalThis.clearInterval = clear;
+  }
+}
+
 // untrusted input: survives normalize unchanged, drops prototype pollution and foreign keys
 const norm = normalizeTimeline(JSON.parse(JSON.stringify(timeline)));
 const canon = (s) => liveView(sanitize(s));

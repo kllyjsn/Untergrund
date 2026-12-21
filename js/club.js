@@ -740,12 +740,12 @@ export function openClub({ getState, getStyle, loadTrack, prepareTrack, getTrans
       startsAt, orderAt: Date.now(), broadcastId, by: bus.clientId, public: listed };
     bus.send('set', set);
     bus.follow(bus.currentSet);
-    startRoomBroadcast(startsAt, prepared ? set : null);
-    startLiveSet({
+    const deck = bus, isDJ = () => (parkedBus || bus) === deck && (!deck.hostId || deck.hostId === deck.clientId);
+    startRoomBroadcast(startsAt, prepared ? set : null, () => isDJ() && startLiveSet({
       getState: () => prepared && Date.now() < startsAt ? state : getState(), startsAt, toast, dj: avatar.name, room: activeRoom, title: track.title,
       isPlaying: () => getTransport().playing,
-      isDJ: () => { const b = parkedBus || bus; return !b.hostId || b.hostId === b.clientId; },
-    });
+      isDJ,
+    }));
     trackEvent('room_go_live', { kind: room.currentSet ? 'rebroadcast' : 'first', public: listed });
     toast(`Broadcasting “${track.title}” to ${activeRoom}`);
   }

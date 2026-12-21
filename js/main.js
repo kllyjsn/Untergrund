@@ -1441,13 +1441,14 @@ function queueRoomTrack(track, roomState, nextStyle, startsAt, editRoom) {
   } else if (!roomState.patterns[roomState.current]?.score) loadSets(liveSets(roomState, nextStyle)).catch(() => {});
 }
 
-function startRoomBroadcast(startsAt, track) {
+function startRoomBroadcast(startsAt, track, onReady) {
   queuedRoomSwitch = roomReplayLoad = roomScoreJoin = null;
   if (playing) {
     if (!track) playbackStats.end();
     roomPlayback = roomEditor = true;
     if (track) queueRoomTrack(track, clone(track.state), track.style, startsAt, true);
     schedule();
+    onReady?.();
     return;
   }
   clearTimeout(roomJoinTimer);
@@ -1456,8 +1457,10 @@ function startRoomBroadcast(startsAt, track) {
     if (scoreJoin && (roomScoreJoin !== scoreJoin || state !== opening)) return;
     roomScoreJoin = null;
     play({ startsAt, editRoom: true });
+    if (scoreJoin) onReady?.();
   };
   roomJoinTimer = setTimeout(() => { if (scoreJoin) scoreJoin.then(sync); else sync(); }, Math.max(0, startsAt - Date.now() - (mediaRoute ? ROOM_LEAD * 1000 + roomMediaLead(true, mediaRoute) * 1000 : ROOM_LEAD * 1000)));
+  if (!scoreJoin) onReady?.();
 }
 
 function showClub({ room = '', intent = '' } = {}) {
