@@ -4,9 +4,10 @@ import { loadPiece, pieceScore } from './repertoire.js';
 
 const PIANO_KINDS = ['pianoext', 'pianoextsoft', 'piano', 'pianosoft'];
 
-export async function preloadScore(spec) {
+export async function preloadScore(spec, { includePiano = true } = {}) {
   if (spec?.piece) await loadPiece(spec.piece);
-  return Promise.all([...new Set([...scoreKinds(spec), ...PIANO_KINDS])].map((k) => loadBand(k)));
+  const kinds = scoreKinds(spec);
+  return Promise.all((includePiano ? [...new Set([...kinds, ...PIANO_KINDS])] : kinds).map((k) => loadBand(k)));
 }
 
 // True when the score and every recording it plays are already here (then playback needn't wait at all).
@@ -18,7 +19,7 @@ export function prepareRoomScore(state) {
   if (!spec || scoreReady(spec)) return null;
   let timer;
   return Promise.race([
-    preloadScore(spec).catch(() => {}),
+    preloadScore(spec, { includePiano: false }).catch(() => {}),
     new Promise((resolve) => { timer = setTimeout(resolve, 30000); }),
   ]).finally(() => clearTimeout(timer));
 }

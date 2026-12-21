@@ -623,11 +623,17 @@ const feeds = (source, dest) => source === dest || dest.inputs.some((input) => f
   const timeline = { style: 'repertoire', initial, events: [] };
   const request = globalThis.fetch;
   const gate = Promise.withResolvers(), requestingScore = Promise.withResolvers();
+  const piano = Promise.withResolvers(), requestingPiano = Promise.withResolvers();
   globalThis.fetch = async (url) => {
-    if (new URL(url).pathname.endsWith(`/${spec.piece}.json`)) {
+    const path = new URL(url).pathname;
+    if (path.endsWith(`/${spec.piece}.json`)) {
       requestingScore.resolve();
       await gate.promise;
       return { ok: true, json: async () => JSON.parse(await readFile(url, 'utf8')) };
+    }
+    if (/\/pianoext(?:soft)?_/.test(path)) {
+      requestingPiano.resolve();
+      await piano.promise;
     }
     return request(url);
   };
@@ -637,8 +643,12 @@ const feeds = (source, dest) => source === dest || dest.inputs.some((input) => f
     await Promise.race([requestingScore.promise, warm]);
     assert.equal(prepared, false, 'an already-started Club replay still waits for its score and recorded players');
     assert.equal(scoreReady(spec), false);
+    gate.resolve();
+    await Promise.race([requestingPiano.promise, warm]);
+    assert.ok(prepared, 'the string score must not wait on concert grand samples');
   } finally {
     gate.resolve();
+    piano.resolve();
     await warm;
     globalThis.fetch = request;
   }

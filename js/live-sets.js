@@ -66,7 +66,7 @@ function preloadTimelineScores(timeline) {
     const key = JSON.stringify(score);
     if (!seen.has(key)) {
       seen.add(key);
-      preloadScore(score).catch(() => {});
+      preloadScore(score, { includePiano: false }).catch(() => {});
     }
   }
 }
