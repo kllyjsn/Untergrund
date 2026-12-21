@@ -187,6 +187,7 @@ const PROPS = {
   horn: (cv, X, Y, s) => { cv.ellipse(X(19), Y(49), 19 * s, 19 * s, dark); cv.ellipse(X(19), Y(49), 16 * s, 16 * s, hex('#d8a13a')); cv.ellipse(X(19), Y(49), 7 * s, 7 * s, hex('#3a2a12')); },
   flute: (cv, X, Y, s) => cv.line([X(-12), Y(84)], [X(60), Y(78)], 5 * s, hex('#d4d4da')),
   clarinet: (cv, X, Y, s) => cv.line([X(2), Y(80)], [X(-4), Y(28)], 7 * s, hex('#1b1b1d')),
+  oboe: (cv, X, Y, s) => { cv.line([X(2), Y(77)], [X(-4), Y(31)], 6 * s, hex('#25201d')); for (const y of [40, 50, 60, 70]) cv.line([X(-5), Y(y)], [X(2), Y(y)], 2 * s, hex('#aaa7a1')); },
   agtr: (cv, X, Y, s) => guitar(cv, X, Y, s, 'agtr'),
   egtr: (cv, X, Y, s) => guitar(cv, X, Y, s, 'egtr'),
   bass: (cv, X, Y, s) => guitar(cv, X, Y, s, 'bass'),
@@ -195,7 +196,7 @@ const PROPS = {
 };
 // Arm angles per instrument (the CSS --la0/--ra0, at the top of the playing motion).
 const ARMS = { agtr: [74, 30], egtr: [74, 30], bass: [74, 30], violin: [108, 80], viola: [108, 80], cello: [-138, 40], contrabass: [-138, 40],
-  drums: [-34, 34], timpani: [-28, 28], keys: [-20, 20], grand: [-20, 20], harp: [46, 76], flute: [-98, -112], clarinet: [-48, 42], sax: [-48, 42],
+  drums: [-34, 34], timpani: [-28, 28], keys: [-20, 20], grand: [-20, 20], harp: [46, 76], flute: [-98, -112], clarinet: [-48, 42], oboe: [-48, 42], sax: [-48, 42],
   trumpet: [-70, 70], horn: [-46, 14], baton: [60, -100], mic: [30, 130], dj: [-24, 24] };
 const SEATED = new Set(['drums', 'cello', 'grand']);
 const BEHIND = new Set(['grand']);

@@ -10,7 +10,8 @@ import { KIT_BACKBEAT, HAND_KIT, MARIMBA_STAB, CHORDS } from '../js/params.js';
 import { defaultState, generate, STYLES, arrangement, applyOverrides, applySongPlan, freshSong } from '../js/state.js';
 import { hookSnap } from '../js/harmony.js';
 import { createPlayer } from '../js/player.js';
-import { timelineSets } from '../js/live-sets.js';
+import { timelineSets, prepareTimeline } from '../js/live-sets.js';
+import { scoreReady } from '../js/score-audio.js';
 import { OfflineAudioContext as FakeContext, AudioBuffer } from './offline-audio.mjs';
 import { VOWEL_BAND, VOWEL_TUNE, VOWEL_STYLES, VOWEL_HOOK_EQ, vowelPitch, vowelVoxNote, vowelLoop, vowelSustain, vowelHookDuration, playVowel } from '../js/vowels.js';
 import { setFromArrayBuffer, useSynthVox } from '../js/sampler.js';
@@ -613,6 +614,35 @@ const feeds = (source, dest) => source === dest || dest.inputs.some((input) => f
   assert.equal(rec(late, 'abass'), null, 'a failed cold start would stay on the synth even after decode');
   const ready = new Map();
   assert.ok(rec(ready, 'abass') && rec(ready, 'org'), 'preloading before replay locks both recordings in from their first use');
+  files.clear();
+}
+{
+  const spec = { piece: 'mozart-nachtmusik-1' };
+  const initial = freshSong('repertoire', 3);
+  initial.patterns[initial.current].score = spec;
+  const timeline = { style: 'repertoire', initial, events: [] };
+  const request = globalThis.fetch;
+  const gate = Promise.withResolvers(), requestingScore = Promise.withResolvers();
+  globalThis.fetch = async (url) => {
+    if (new URL(url).pathname.endsWith(`/${spec.piece}.json`)) {
+      requestingScore.resolve();
+      await gate.promise;
+      return { ok: true, json: async () => JSON.parse(await readFile(url, 'utf8')) };
+    }
+    return request(url);
+  };
+  let prepared = false;
+  const warm = prepareTimeline(timeline, Date.now() - 1000, { room: true }).then(() => { prepared = true; });
+  try {
+    await Promise.race([requestingScore.promise, warm]);
+    assert.equal(prepared, false, 'an already-started Club replay still waits for its score and recorded players');
+    assert.equal(scoreReady(spec), false);
+  } finally {
+    gate.resolve();
+    await warm;
+    globalThis.fetch = request;
+  }
+  assert.ok(scoreReady(spec), 'the Club replay is ready with the decoded score and orchestra');
   files.clear();
 }
 {

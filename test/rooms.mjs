@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { withChrome } from './chrome.mjs';
+import { freshSong } from '../js/state.js';
+import { PIECE } from '../js/repertoire.js';
 
 const port = 8840 + Math.floor(Math.random() * 100);
 const server = spawn(process.execPath, ['server.mjs'], {
@@ -25,11 +28,11 @@ const secrets = {
   host: createHash('sha256').update('host').digest('hex'),
   guest: createHash('sha256').update('guest').digest('hex'),
 };
-const post = async (body) => {
+const post = async (body, room = base) => {
   const token = Object.hasOwn(body, 'token') ? body.token : (tokens[body.clientId] || '');
   const clientSecret = body.clientSecret || secrets[body.clientId] || createHash('sha256').update(body.clientId).digest('hex');
   const request = { ...body, token, clientSecret };
-  const response = await fetch(`${base}/events`, {
+  const response = await fetch(`${room}/events`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(request),
@@ -96,6 +99,63 @@ try {
   assert(snapshot.events.some((event) => event.type === 'set'));
 
   console.log('room presence, DJ queue, host controls, chat and native set broadcast passed');
+
+  const room = `http://localhost:${port}/api/rooms/classical-room`;
+  const piece = PIECE['mozart-nachtmusik-1'];
+  const score = { piece: piece.id };
+  const state = { ...freshSong('repertoire', 3), bpm: piece.bpm, artist: { style: 'repertoire', seed: 3 } };
+  for (const pattern of state.patterns) pattern.score = score;
+  const waitFor = async (check, description) => {
+    const deadline = Date.now() + 10000;
+    while (!await check()) {
+      assert(Date.now() < deadline, description);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  };
+  const checked = await withChrome(async (run) => {
+    await post({ type: 'presence', clientId: 'scorehost', user: { name: 'Score Host' } }, room);
+    await run(`setTimeout(() => location.href = 'http://localhost:${port}/?room=classical-room', 0); true`);
+    await waitFor(async () => (await (await fetch(room)).json()).members?.length === 2, 'browser joins the DJ in the room');
+    await run(`(async () => {
+      const { Engine } = await import('/js/engine.js');
+      const orch = Engine.prototype.orch;
+      window.scoreHits = [];
+      Engine.prototype.orch = function(part, ...args) {
+        const hit = orch.call(this, part, ...args);
+        window.scoreHits.push({ part, recorded: !!hit });
+        return hit;
+      };
+      const request = window.fetch;
+      const bankGate = new Promise((resolve) => { window.releaseBanks = resolve; });
+      window.fetch = async (...args) => {
+        if (/\\/(?:str|cello|cb)_\\d+\\.flac/.test(String(args[0]))) {
+          window.requestedBanks ??= Date.now();
+          await bankGate;
+        }
+        return request(...args);
+      };
+    })()`);
+    const startsAt = Date.now() + 800;
+    const broadcast = await post({ type: 'set', clientId: 'scorehost', payload: { style: 'repertoire', state, startsAt, title: piece.title } }, room);
+    assert.equal(broadcast.status, 200);
+    assert.deepEqual(broadcast.json.currentSet.state.patterns[0].score, score);
+    await waitFor(() => run(`(() => {
+      const listen = [...document.querySelectorAll('.club-primary')].find((b) => b.textContent === 'LISTEN LIVE');
+      if (listen && !window.clickedListen) { window.clickedListen = true; listen.click(); }
+      return !!window.requestedBanks;
+    })()`), 'the listener requests the recorded quartet and bass banks');
+    await waitFor(() => run(`Date.now() > Math.max(${startsAt}, window.requestedBanks) + 250`), 'the broadcast starts while the banks are cold');
+    assert.deepEqual(await run('window.scoreHits'), [], 'cold listener must not schedule silent orchestra notes before its recordings decode');
+    assert.deepEqual(await run(`[...document.querySelectorAll('.club-ensemble .player, .club-ensemble .lead')]
+      .map(e => [...e.classList].find(c => c.startsWith('plays-'))).sort()`),
+    ['plays-cello', 'plays-contrabass', 'plays-viola', 'plays-violin', 'plays-violin']);
+    await run('window.releaseBanks()');
+    await waitFor(() => run('window.scoreHits.some(hit => hit.part === "cb" && hit.recorded)'), 'the Club listener plays a decoded contrabass recording');
+    assert((await run('window.scoreHits')).every((hit) => hit.recorded), 'the listener uses recorded samples from the first dispatched note');
+    return true;
+  });
+  if (checked) console.log('classical room: cold listener waited for recorded strings and bass, and the stage matched the score');
+  else console.log('classical room browser check: no Chrome found, skipped');
 } finally {
   server.kill('SIGTERM');
 }

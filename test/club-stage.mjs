@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { crowdSlots, sectionMood, stepMs, gridOrigin, gridError, reactionBurst, BEAT_ANIMATIONS, stageScene, ensembleLayout, DJ_SCENE, INSTRUMENT_NAMES } from '../js/club-stage.js';
 import { generate, STYLES } from '../js/state.js';
 import { REPERTOIRE } from '../js/repertoire-index.js';
+import { compose } from '../js/classical.js';
 
 // Sections drive the room: drops/hooks light it up, breakdowns dim it, builds get restless.
 assert.equal(sectionMood('DROP'), 'drop');
@@ -63,6 +65,20 @@ const piece = (id) => stageScene('repertoire', { patterns: [{ score: { piece: id
 const strings = REPERTOIRE.find((p) => p.ensemble === 'strings'), solo = REPERTOIRE.find((p) => p.ensemble === 'piano');
 assert.equal(piece(strings.id).kind, 'chamber');
 assert.equal(piece(solo.id).kind, 'recital');
+const propFor = { vln1: 'violin', vln2: 'violin', vla: 'viola', vc: 'cello', cb: 'contrabass', fl: 'flute', ob: 'oboe', cl: 'clarinet', hn: 'horn', tpt: 'trumpet', timp: 'timpani', harp: 'harp', pno: 'grand' };
+const checkPlayers = (scene, notes) => {
+  const expected = [...new Set(notes.map((note) => note[4]))].map((part) => propFor[part]).sort();
+  assert.deepEqual([scene.lead, ...scene.players].filter((inst) => inst !== 'baton').sort(), expected);
+};
+for (const form of ['symphony', 'concerto', 'nocturne']) {
+  const score = { form, seed: 3 };
+  checkPlayers(stageScene('hypnotic', { patterns: [{ score }] }), compose(score).notes);
+}
+for (const { id } of REPERTOIRE) {
+  const { notes } = JSON.parse(readFileSync(new URL(`../data/repertoire/${id}.json`, import.meta.url)));
+  checkPlayers(piece(id), notes);
+}
+assert.equal(stageScene('concerto', { patterns: [{}] }), DJ_SCENE);
 // Every scene only asks for instruments the stage can draw, and keeps everyone on the riser.
 for (const style of Object.keys(STYLES)) {
   const sc = sceneFor(style);

@@ -270,6 +270,7 @@ for (const mediaRoute of [null, route]) {
   let delay;
   const go = runInNewContext(`${broadcast}\nstartRoomBroadcast`, {
     playing: false, roomJoinTimer: 0, mediaRoute, roomMediaLead, ROOM_LEAD: .42,
+    state: {}, prepareRoomScore: () => null, roomScoreJoin: null,
     Date: { now: () => 1000 }, clearTimeout() {},
     setTimeout: (fn, wait) => { delay = wait; },
   });

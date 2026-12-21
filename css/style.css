@@ -681,7 +681,7 @@ a.jb-item.artist-song .jb-side { color: var(--accent); }
 .plays-keys, .plays-grand { --la0: -14deg; --la1: -26deg; --ra0: 14deg; --ra1: 26deg; --lad: var(--beat,.455s); --rad: var(--beat,.455s); }
 .plays-harp { --la0: 38deg; --la1: 56deg; --ra0: 70deg; --ra1: 84deg; }
 .plays-flute { --la0: -98deg; --ra0: -112deg; --ra1: -118deg; }
-.plays-clarinet, .plays-sax { --la0: -44deg; --la1: -52deg; --ra0: 40deg; --ra1: 46deg; }
+.plays-clarinet, .plays-oboe, .plays-sax { --la0: -44deg; --la1: -52deg; --ra0: 40deg; --ra1: 46deg; }
 .plays-trumpet { --la0: -70deg; --ra0: 70deg; }
 .plays-horn { --la0: -46deg; --ra0: 14deg; }
 .plays-baton { --la0: 46deg; --la1: 74deg; --lad: calc(var(--beat,.455s) * 4); }
@@ -712,6 +712,7 @@ a.jb-item.artist-song .jb-side { color: var(--accent); }
 .prop.flute { left: -12px; bottom: 80px; width: 72px; height: 5px; background: linear-gradient(#f4f4f6,#9a9aa2); border: 1px solid #19191a; transform: translateZ(24px) rotate(-6deg); }
 .prop.flute > i { display: none; }
 .prop.clarinet { left: -3px; bottom: 28px; width: 7px; height: 52px; background: #1b1b1d; border: 1px solid #4a4a50; border-radius: 3px 3px 6px 6px; transform: translateZ(26px) rotate(6deg); }
+.prop.oboe { width: 6px; height: 46px; background: repeating-linear-gradient(to bottom, #25201d 0 7px, #aaa7a1 8px 9px); }
 .prop.clarinet > i, .prop.sax > i, .prop.trumpet > i { display: none; }
 .prop.sax { left: -4px; bottom: 24px; width: 12px; height: 54px; background: linear-gradient(90deg,#b8862a,#f0c85a,#b8862a); border: 2px solid #19191a; border-radius: 6px 6px 10px 10px; transform: translateZ(26px) rotate(12deg); }
 .prop.sax::after { content: ''; position: absolute; right: -14px; bottom: 2px; width: 16px; height: 16px; border-radius: 50%; background: radial-gradient(#3a2a10 0 35%,#e2b544 40%); border: 2px solid #19191a; }

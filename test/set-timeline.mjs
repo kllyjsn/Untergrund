@@ -20,6 +20,7 @@ function rng(seed) { let x = seed >>> 0; return () => ((x = (x * 1664525 + 10139
     const timers = new Map(), calls = [];
     const env = {
       stateAt, liveSets, timelineSets, Date: { now: () => now },
+      prepareRoomScore: () => null, preloadTimelineScores() {},
       loadSets: names => { calls.push(names); return load(names); },
       setTimeout: (fn, delay) => { timers.set(++next, { fn, delay }); return next; },
       clearTimeout: id => timers.delete(id),
