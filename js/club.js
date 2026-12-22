@@ -618,6 +618,7 @@ export function openClub({ getState, getStyle, loadTrack, prepareTrack, getTrans
 
   const onKey = (e) => {
     if (e.key === 'Escape') {
+      if (document.querySelector('.live-set-overlay')) return;
       if (lookOpen) closeLook();
       else if (roomOpen) { roomOpen = false; render(); }
       else close();

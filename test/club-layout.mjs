@@ -28,6 +28,7 @@ for (const isHost of [true, false]) for (const live of [true, false]) for (const
 const naming = await withChrome((run) => run(`(async () => {
   const { openClub } = await import('/js/club.js');
   const { defaultState } = await import('/js/state.js');
+  const { offerSave } = await import('/js/live-sets.js');
   const state = defaultState();
   const realTimeout = window.setTimeout;
   const tick = () => new Promise((resolve) => realTimeout(resolve, 0));
@@ -73,12 +74,18 @@ const naming = await withChrome((run) => run(`(async () => {
   pressed.dispatchEvent(pointer('pointerup'));
   pressed.click();
   const joined = new URL(location.href).searchParams.get('room');
-  document.querySelector('.club-close').click();
-  return { draft, held, joined };
+  offerSave({ duration: 15000, events: [] });
+  document.querySelector('.live-set-overlay').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  const saveDismissed = !document.querySelector('.live-set-overlay');
+  const roomStillOpen = !!document.querySelector('.club-overlay') && new URL(location.href).searchParams.get('room') === joined;
+  document.querySelector('.club-close')?.click();
+  return { draft, held, joined, saveDismissed, roomStillOpen };
 })()`));
 if (naming) {
   assert.equal(naming.draft, 'my-new-room', 'a directory refresh preserves the room draft even after blur');
   assert.equal(naming.held, true, 'a directory refresh during an OPEN press preserves the click target');
   assert.equal(naming.joined, 'my-new-room', 'OPEN enters the typed room after the refresh');
+  assert.equal(naming.saveDismissed, true, 'Escape dismisses Save Your Set');
+  assert.equal(naming.roomStillOpen, true, 'Escape does not leave the Club room underneath Save Your Set');
 }
 console.log('club layout passed');
