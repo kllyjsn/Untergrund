@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
 import { generate, defaultState, clone, sanitize, STYLES } from '../js/state.js';
 import { createTimelineRecorder, stateAt, trimTimeline, createReplayer, normalizeTimeline, diffOps, applyOps, stepAt, compactTimeline, liveView, MAX_TIMELINE_BYTES } from '../js/set-timeline.js';
-import { startLiveSet, endLiveSet, playTimeline, stopTimeline, timelineSets } from '../js/live-sets.js';
+import { startLiveSet, endLiveSet, liveSetRecording, playTimeline, stopTimeline, timelineSets } from '../js/live-sets.js';
 import { liveSets } from '../js/livekit.js';
 
 // Deterministic "DJ": a seeded run of knob turns, mutes, pattern switches, tempo and genre changes.
@@ -283,6 +283,8 @@ assert.equal(stepAt(tempo, 12000).bpm, 150);
   const club = await readFile(new URL('../js/club.js', import.meta.url), 'utf8');
   const broadcast = main.slice(main.indexOf('function startRoomBroadcast('), main.indexOf('\nfunction showClub('));
   const goLive = club.slice(club.indexOf('  function broadcastSet('), club.indexOf('\n  const roomIsPublic'));
+  const leaveRoom = club.slice(club.indexOf('  const leaveRoom ='), club.indexOf('\n  const close =', club.indexOf('  const leaveRoom =')));
+  const showLobby = club.slice(club.indexOf('  function showLobby('), club.indexOf('\n  function pollLobby('));
   const storage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
   const realNow = Date.now, interval = globalThis.setInterval, clear = globalThis.clearInterval;
   const { promise, resolve } = Promise.withResolvers();
@@ -296,14 +298,15 @@ assert.equal(stepAt(tempo, 12000).bpm, 150);
     play() { env.playing = true; }, getTransport: () => ({ playing: env.playing }), getState: () => state,
     getStyle: () => 'symphony', getReleaseId: () => '', nextSetStart: () => 1000, nowPlaying: () => ({ title: 'Score' }),
     room: { hostId: 'dj' }, avatar: { name: 'DJ' }, activeRoom: 'hall', clientId: () => 'dj',
-    parkedBus: null, bus: { hostId: 'dj', clientId: 'dj', initiatedSets: new Set(), send() {}, follow() {} },
-    unlock() {}, roomIsPublic: () => true, clone, startLiveSet, toast() {}, trackEvent() {},
+    parkedBus: null, bus: { hostId: 'dj', clientId: 'dj', initiatedSets: new Set(), send(_, set) { this.currentSet = set; }, follow() {}, close() { this.closed = true; } },
+    unlock() {}, roomIsPublic: () => true, clone, startLiveSet, endLiveSet, toast() {}, trackEvent() {},
+    playbackStats: { end() {} }, schedule() {}, setRoomQuery() {}, render() {}, pollLobby() {}, onLeaveRoom() {},
   };
   try {
     Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: () => null } });
     Date.now = () => now;
     globalThis.setInterval = (fn) => { tick = fn; return 1; };
-    globalThis.clearInterval = () => {};
+    globalThis.clearInterval = () => { tick = null; };
     runInNewContext(`${broadcast}\n${goLive}\nbroadcastSet();`, env);
     start();
     now = 5000; tick?.();
@@ -316,6 +319,20 @@ assert.equal(stepAt(tempo, 12000).bpm, 150);
     assert.ok(replay?.duration >= 15000, 'a cold DJ still records after the score exceeds the startup grace');
     assert.equal(replay.events[0].t, 6500, 'the edit stays at its broadcast score position');
     assert.equal(replay.duration, 24000, 'the replay reaches the original ending position');
+
+    // The room can lose its set while the local transport is still playing.
+    env.getTransport = () => ({ playing: env.playing, startsAt: now });
+    runInNewContext(`${broadcast}\n${goLive}\n${leaveRoom}\n${showLobby}\nbroadcastSet(); this.leaveForLobby = showLobby;`, env);
+    assert.ok(tick && liveSetRecording(), 'the DJ has an active recording interval');
+    env.bus.currentSet = null;
+    env.leaveForLobby();
+    assert.equal(env.bus, null, 'leaving for the lobby clears the room');
+    assert.equal(env.playing, true, 'leaving does not stop the local transport');
+    const timerClearedOnLeave = tick === null;
+    now += 3000;
+    assert.doesNotThrow(() => tick?.(), 'advancing the interval after leaving must not read a null room');
+    assert.equal(timerClearedOnLeave, true, 'leaving the room cancels the recording interval');
+    assert.equal(liveSetRecording(), false, 'leaving the room finalizes the recording');
   } finally {
     endLiveSet({ offer: false });
     if (storage) Object.defineProperty(globalThis, 'localStorage', storage);

@@ -589,6 +589,7 @@ export function openClub({ getState, getStyle, loadTrack, prepareTrack, getTrans
   const leaveRoom = (leaving = bus) => {
     if (!leaving) return;
     leaving.close();
+    endLiveSet({ deck: leaving });
     onLeaveRoom?.();
   };
 
@@ -754,12 +755,14 @@ export function openClub({ getState, getStyle, loadTrack, prepareTrack, getTrans
       startsAt, orderAt: Date.now(), broadcastId, by: bus.clientId, public: listed };
     bus.send('set', set);
     bus.follow(bus.currentSet);
-    const deck = bus, isDJ = () => (parkedBus || bus) === deck && (!deck.hostId || deck.hostId === deck.clientId);
+    const deck = bus;
+    const isDJ = () => !!deck && !deck.closed && (parkedBus || bus) === deck && (!deck.hostId || deck.hostId === deck.clientId);
     startRoomBroadcast(startsAt, prepared ? set : null, () => isDJ() && startLiveSet({
       getState: () => prepared && Date.now() < startsAt ? state : getState(), startsAt, toast, dj: avatar.name, room: activeRoom, title: track.title,
       startAtCurrentBar: transport.playing,
       isPlaying: () => getTransport().playing,
       isDJ,
+      deck,
     }));
     trackEvent('room_go_live', { kind: room.currentSet ? 'rebroadcast' : 'first', public: listed });
     toast(`Broadcasting “${track.title}” to ${activeRoom}`);

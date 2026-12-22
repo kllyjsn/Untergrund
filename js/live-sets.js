@@ -13,13 +13,13 @@ let live = null;
 
 export const liveSetRecording = () => !!live;
 
-export function startLiveSet({ getState, isPlaying, isDJ, startsAt, startAtCurrentBar = true, dj, room, title, toast }) {
+export function startLiveSet({ getState, isPlaying, isDJ, startsAt, startAtCurrentBar = true, dj, room, title, toast, deck }) {
   if (live || !recordingOn()) return;
   // Already playing: the set starts at the current bar, not when the transport first started.
   const state = getState(), barMs = 240000 / (state.bpm || 132), now = Date.now();
   if (startAtCurrentBar && now > startsAt) startsAt += Math.floor((now - startsAt) / barMs) * barMs;
   const rec = createTimelineRecorder({ state, style: state.artist?.style || 'hypnotic', startsAt, dj, room, title });
-  live = { rec, startsAt, toast };
+  live = { rec, startsAt, toast, deck };
   live.timer = setInterval(() => {
     const now = Date.now(), next = getState();
     rec.capture(next, next.artist?.style || 'hypnotic', now);
@@ -27,8 +27,8 @@ export function startLiveSet({ getState, isPlaying, isDJ, startsAt, startAtCurre
   }, 500);
 }
 
-export function endLiveSet({ offer = true } = {}) {
-  if (!live) return null;
+export function endLiveSet({ offer = true, deck } = {}) {
+  if (!live || (deck && live.deck !== deck)) return null;
   const { rec, toast, timer } = live;
   clearInterval(timer); live = null;
   const timeline = rec.finish(Date.now());
