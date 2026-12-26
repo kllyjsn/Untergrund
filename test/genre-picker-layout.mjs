@@ -69,13 +69,16 @@ for (const [width, height] of [[1440, 900], [390, 844]]) {
         const initialLayout = layout();
         const overflowCue = ${width} !== 390 || q('.family-tabs.has-after') !== null;
         const initialChoice = [family(), selected(), metadata()];
+        const initialIndex = q('.genre-index').value;
         const activate = (el) => { el.focus(); el.click(); };
         activate(qa('.family-tab').find(b => b.textContent === 'HOUSE'));
         const changedFamily = [family(), selected(), qa('.generate-style b').map(b => b.textContent)];
+        const familyIndex = q('.genre-index').value;
         const familyFocus = q('.family-tab.on') === document.activeElement;
         activate(qa('.generate-style').find(card => card.querySelector('b').textContent === 'MINIMAL'));
         const genreFocus = q('.generate-style.on') === document.activeElement;
         const choice = [family(), selected(), metadata()];
+        const styleIndex = q('.genre-index').value;
         const selectionLayout = layout();
         const selectionKeptOpen = !${fresh} || disclosure().open;
 
@@ -85,13 +88,22 @@ for (const [width, height] of [[1440, 900], [390, 844]]) {
           index.value = id;
           index.dispatchEvent(new Event('change', { bubbles: true }));
         };
+        const stepIndex = (offset) => {
+          const index = q('.genre-index');
+          index.selectedIndex += offset;
+          index.dispatchEvent(new Event('change', { bubbles: true }));
+          return [q('.genre-index').value, family(), selected(), q('.genre-index') === document.activeElement];
+        };
+        pickFromIndex('hardtechno');
+        const consecutive = [stepIndex(1), stepIndex(1), stepIndex(-1)];
         pickFromIndex('rock');
         const fromIndex = [family(), selected(), q('.genre-index') === document.activeElement];
         pickFromIndex('');
         const unchanged = family() === 'ROCK & ROOTS' && selected() === 'ROCK' && !q('.now-playing');
         const indexLayout = layout() && (!${fresh} || disclosure().open);
         return { initial, opened, initialLayout, overflowCue, initialChoice, changedFamily, familyFocus,
-          genreFocus, choice, selectionLayout, selectionKeptOpen, fromIndex, unchanged, indexLayout };
+          genreFocus, choice, selectionLayout, selectionKeptOpen, fromIndex, unchanged, indexLayout,
+          initialIndex, familyIndex, styleIndex, consecutive };
       })()`);
       const label = `${width}x${height} ${fresh ? 'fresh' : 'returning'}`;
       for (const key of ['initial', 'opened', 'initialLayout', 'overflowCue', 'familyFocus', 'genreFocus',
@@ -101,6 +113,12 @@ for (const [width, height] of [[1440, 900], [390, 844]]) {
       assert.deepEqual(result.changedFamily, ['HOUSE', 'DEEP HOUSE', ['DEEP HOUSE', 'MINIMAL', 'UK GARAGE', 'EUPHORIC']], label);
       assert.deepEqual(result.choice, ['HOUSE', 'MINIMAL',
         ['MINIMAL', '124–128 BPM', 'HOUSE', 'clicks · space', 'MINIMAL · 124–128 BPM · full song']], label);
+      assert.deepEqual([result.initialIndex, result.familyIndex, result.styleIndex], ['hypnotic', 'deephouse', 'minimal'], label);
+      assert.deepEqual(result.consecutive, [
+        ['deephouse', 'HOUSE', 'DEEP HOUSE', true],
+        ['minimal', 'HOUSE', 'MINIMAL', true],
+        ['deephouse', 'HOUSE', 'DEEP HOUSE', true],
+      ], label);
       assert.deepEqual(result.fromIndex, ['ROCK & ROOTS', 'ROCK', true], label);
       console.log('genre picker layout passed: ' + label);
       return true;

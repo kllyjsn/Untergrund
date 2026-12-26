@@ -2454,8 +2454,8 @@ function buildGenerateHome(guidance = null) {
   const playback = playing ? 'PLAYING' : paused ? 'PAUSED' : '';
   const genreIndex = h('select', { class: 'genre-index', 'aria-label': 'All genres', 'data-genre-focus': 'index',
     onchange: (e) => chooseGenre(e.currentTarget.value) },
-    h('option', { value: '', disabled: true, selected: true }, 'All genres'),
-    families.map((f) => h('optgroup', { label: f }, styles.filter(([, v]) => v.family === f).map(([id, v]) => h('option', { value: id }, v.name)))));
+    families.map((f) => h('optgroup', { label: f }, styles.filter(([, v]) => v.family === f).map(([id, v]) =>
+      h('option', { value: id, ...(id === style ? { selected: '' } : {}) }, v.name)))));
   const rail = h('div', { class: 'family-tabs', role: 'group', 'aria-label': 'Genre family', onscroll: (e) => syncFamilyRail(e.currentTarget) },
     families.map((f) => h('button', { class: 'family-tab' + (f === family ? ' on' : ''), 'aria-pressed': String(f === family), 'data-genre-focus': `family-${f}`, onclick: () => selectFamily(f) }, f)),
     h('button', { class: 'family-tab surprise', title: 'Pick any genre and generate', onclick: surprise }, 'SURPRISE ME'));
