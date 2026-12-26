@@ -58,6 +58,7 @@
   "node test/billing.mjs",
   "node test/pro-checkout-path.mjs",
   "node test/first-session.mjs",
+  "node test/genre-picker-layout.mjs",
   "node test/pages.mjs",
   "node test/public-api.mjs",
   "node test/legal.mjs",

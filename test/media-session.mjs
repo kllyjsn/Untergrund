@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { createNowPlaying, resumeStep, songClock, ACTIONS, APP_ART } from '../js/media-session.js';
-import { defaultState, sanitize, refreshSong } from '../js/state.js';
+import { defaultState, sanitize, refreshSong, STYLES } from '../js/state.js';
 import { parseChain } from '../js/engine.js';
 import { trackTiming, trackSection, formatTime } from '../js/track-timing.js';
 
@@ -267,8 +267,9 @@ function fakeSession({ throwOn = [] } = {}) {
     const scope = {
       Node: DomNode, document: { createElement: (tag) => new DomNode(tag), createTextNode: (value) => new DomNode('text', String(value)) },
       state, ui: {}, playing: fixture.playing, paused: fixture.paused, dropCue: fixture.cue, studioOpen: false,
-      STYLES: { hypnotic: { name: 'Hypnotic', family: 'TECHNO' } }, family: 'TECHNO', style: 'hypnotic',
+      STYLES: { hypnotic: STYLES.hypnotic }, family: 'TECHNO', style: 'hypnotic',
       favoriteGenres: [], selectFamily: noop, surprise: noop, styleCard: () => new DomNode('genre'),
+      genreTempo: ({ bpm }) => `${bpm.join('–')} BPM`, familyRailSize: { disconnect: noop, observe: noop },
       tuning: null, handoff: null, pendingListening: null, generatedAt: 0, performance: { now: () => 1000 },
       songLength: 'full', feelAsked: () => null, generateNow: noop,
       audibleState: () => state, hasMade: () => !!fixture.title || fixture.playing, pat: () => ({}),
