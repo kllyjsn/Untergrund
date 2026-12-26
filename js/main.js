@@ -157,7 +157,7 @@ let style = STYLES[state.artist?.style]?.family === family ? state.artist.style
 family = STYLES[style].family;
 setStudioStyle(() => style);
 let favoriteGenres = [], listenerDefault = null, listenerAccountID;
-let generatedAt = 0;
+let generatedAt = -Infinity;
 function showCrash(err) {
   if (document.querySelector('.crash')) return;
   console.error(err);
@@ -1821,6 +1821,7 @@ const trackActive = (id) => {
 // keepHeader leaves the transport header in place so an open menu there (style, key, FILE) survives playback redraws.
 function build({ keepHeader = false } = {}) {
   const focused = app.contains(document.activeElement) ? document.activeElement?.dataset.npFocus : null;
+  const genreFocus = ui.home?.contains(document.activeElement) && document.activeElement.dataset.genreFocus;
   const top = keepHeader && ui.pats?.closest('header.top');
   if (top?.parentNode === app) { for (const n of [...app.children]) if (n !== top) n.remove(); } else app.innerHTML = '';
   ui.rows = {};
@@ -1839,6 +1840,7 @@ function build({ keepHeader = false } = {}) {
     const t = tab.getBoundingClientRect(), r = row.getBoundingClientRect();
     row.scrollLeft += t.left - r.left - (row.clientWidth - t.width) / 2;
   }
+  restoreGenreFocus(genreFocus);
 }
 
 function studioTabs() {
@@ -2011,9 +2013,11 @@ function selectFamily(f) {
   build();
 }
 
-function chooseFavorite(id) {
+function chooseGenre(id) {
+  const next = STYLES[id];
+  if (!next) return;
   style = id;
-  selectFamily(STYLES[id].family);
+  selectFamily(next.family);
 }
 function generateNow(drop = null, { radio = false } = {}) {
   if (pendingListening) return toast('The next track is starting. Try again on the downbeat.');
@@ -2145,14 +2149,22 @@ async function openShared(id, autoplay = false) {
   } catch { toast('Could not load that track'); }
 }
 
-function styleCard(id, value, isPlaying) {
+const genreTempo = ({ bpm: [low, high] }) => `${low}–${high} BPM`;
+
+function styleCard(id, value, playback) {
   const avg = (value.bpm[0] + value.bpm[1]) / 2;
   const card = h('button', {
-    class: 'generate-style' + (style === id ? ' on' : '') + (isPlaying ? ' playing' : ''),
+    type: 'button', class: 'generate-style' + (style === id ? ' on' : '') + (playback === 'PLAYING' ? ' playing' : ''),
+    'aria-pressed': String(style === id), 'data-genre-focus': `style-${id}`,
     style: `--hue:${hue(id)};--beat:${(60 / avg).toFixed(3)}s`,
     title: 'Tap to choose. Press and hold to hear it.',
     oncontextmenu: (e) => e.preventDefault(),
-  }, styleGlyph(id), h('b', {}, value.name), h('span', {}, value.tag));
+  }, h('span', { class: 'genre-card-meta' }, styleGlyph(id), h('span', { class: 'genre-tempo' }, genreTempo(value)),
+    h('span', { class: 'genre-card-states' },
+      style === id && h('span', { class: 'genre-state selected' }, h('span', { 'aria-hidden': 'true' }, '✓ '), 'SELECTED'),
+      playback && h('span', { class: 'genre-state' }, playback),
+      h('span', { class: 'genre-state preview' }, 'PREVIEW'))),
+  h('b', {}, value.name), h('span', { class: 'genre-tag' }, value.tag));
   let holdTimer = 0, held = false, hover = 0;
   card.addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse') hover = setTimeout(() => preloadStyle(id), 150); });
   card.addEventListener('pointerdown', () => {
@@ -2339,14 +2351,12 @@ function drawNowPlaying() {
   g.clearRect(0, 0, W, H);
   g.fillStyle = hue(ui.npStyle);
   const bars = 64, gap = 7, bw = (W - gap * (bars - 1)) / bars, nyq = ctx.sampleRate / 2, bins = fd.length;
-  let energy = 0;
   for (let b = 0; b < bars; b++) {
     const f0 = 30 * Math.pow(16000 / 30, b / bars), f1 = 30 * Math.pow(16000 / 30, (b + 1) / bars);
     const i0 = Math.floor((f0 / nyq) * bins), i1 = Math.max(i0 + 1, Math.floor((f1 / nyq) * bins));
     let m = 0;
     for (let i = i0; i < i1 && i < bins; i++) m = Math.max(m, fd[i]);
     const v = Math.pow(m / 255, 1.8);
-    energy += v;
     const bh = Math.max(6, v * H), x = b * (bw + gap), y = (H - bh) / 2;
     g.globalAlpha = 0.3 + v * 0.7;
     g.beginPath();
@@ -2354,7 +2364,6 @@ function drawNowPlaying() {
     g.fill();
   }
   g.globalAlpha = 1;
-  ui.home?.style.setProperty('--pulse', (energy / bars).toFixed(3));
 }
 
 function restoreListeningFocus(key) {
@@ -2364,15 +2373,26 @@ function restoreListeningFocus(key) {
   const fallback = reaction || ui.home?.querySelector('.np-play:not(:disabled), .np-end:not(:disabled)');
   (next && !next.disabled && next.getClientRects().length ? next : fallback)?.focus({ preventScroll: true });
 }
+function restoreGenreFocus(key) {
+  if (key) ui.home?.querySelector(`[data-genre-focus="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
+}
+function syncFamilyRail(row) {
+  row.classList.toggle('has-before', row.scrollLeft > 1);
+  row.classList.toggle('has-after', row.scrollWidth - row.clientWidth - row.scrollLeft > 1);
+}
+const familyRailSize = new ResizeObserver(([{ target }]) => syncFamilyRail(target));
+
 function renderHome() {
   const old = ui.home;
   if (!old?.isConnected) return;
   const focused = old.contains(document.activeElement) ? document.activeElement?.dataset.npFocus : null;
+  const genreFocus = old.contains(document.activeElement) && document.activeElement.dataset.genreFocus;
   const scroll = old.querySelector('.family-tabs')?.scrollLeft || 0;
   old.replaceWith(buildGenerateHome(guidedCreate()));
   restoreListeningFocus(focused);
   const row = ui.home.querySelector('.family-tabs');
   if (row) row.scrollLeft = scroll;
+  restoreGenreFocus(genreFocus);
   guardPushOffer();
 }
 
@@ -2426,19 +2446,33 @@ function guidedCreate() {
 }
 function buildGenerateHome(guidance = null) {
   ui.npCanvas = null; ui.npCells = null;
-  const families = [...new Set(Object.values(STYLES).map((v) => v.family))];
+  const styles = Object.entries(STYLES);
+  const families = [...new Set(styles.map(([, v]) => v.family))];
   if (!families.includes(family)) family = STYLES[style].family;
+  const selected = STYLES[style];
   const currentStyle = audibleState().artist?.style;
-  const playingStyle = (playing || paused) && currentStyle;
+  const playback = playing ? 'PLAYING' : paused ? 'PAUSED' : '';
+  const genreIndex = h('select', { class: 'genre-index', 'aria-label': 'All genres', 'data-genre-focus': 'index',
+    onchange: (e) => chooseGenre(e.currentTarget.value) },
+    h('option', { value: '', disabled: true, selected: true }, 'All genres'),
+    families.map((f) => h('optgroup', { label: f }, styles.filter(([, v]) => v.family === f).map(([id, v]) => h('option', { value: id }, v.name)))));
+  const rail = h('div', { class: 'family-tabs', role: 'group', 'aria-label': 'Genre family', onscroll: (e) => syncFamilyRail(e.currentTarget) },
+    families.map((f) => h('button', { class: 'family-tab' + (f === family ? ' on' : ''), 'aria-pressed': String(f === family), 'data-genre-focus': `family-${f}`, onclick: () => selectFamily(f) }, f)),
+    h('button', { class: 'family-tab surprise', title: 'Pick any genre and generate', onclick: surprise }, 'SURPRISE ME'));
+  familyRailSize.disconnect();
+  familyRailSize.observe(rail);
   const picker = h('div', { class: 'generate-families' },
+    h('div', { class: 'genre-selected-summary', style: `--hue:${hue(style)}` },
+      h('div', { class: 'genre-selected-label' }, 'SELECTED GENRE'),
+      h('div', { class: 'genre-selected-title' }, h('strong', {}, selected.name), h('span', { class: 'genre-tempo' }, genreTempo(selected))),
+      h('div', { class: 'genre-selected-details' }, h('span', {}, selected.family), h('span', { class: 'genre-tag' }, selected.tag))),
     favoriteGenres.length ? h('div', { class: 'listener-shortcuts', role: 'group', 'aria-label': 'Favorite genres' },
       h('span', {}, 'FAVORITES'), favoriteGenres.map((id) => h('button', { type: 'button',
         class: 'btn ghost' + (id === style ? ' on' : ''), 'aria-pressed': String(id === style),
-        onclick: () => chooseFavorite(id) }, STYLES[id].name))) : null,
-    h('div', { class: 'family-tabs', role: 'group', 'aria-label': 'Genre family' },
-      families.map((f) => h('button', { class: 'family-tab' + (f === family ? ' on' : ''), 'aria-pressed': String(f === family), onclick: () => selectFamily(f) }, f)),
-      h('button', { class: 'family-tab surprise', title: 'Pick any genre and generate', onclick: surprise }, 'SURPRISE ME')),
-    h('div', { class: 'generate-styles' }, Object.entries(STYLES).filter(([, v]) => v.family === family).map(([id, v]) => styleCard(id, v, playingStyle === id))),
+        'data-genre-focus': `favorite-${id}`, onclick: () => chooseGenre(id) }, STYLES[id].name))) : null,
+    h('div', { class: 'genre-rack-label' }, h('span', {}, 'BROWSE BY FAMILY'), genreIndex),
+    rail,
+    h('div', { class: 'generate-styles' }, styles.filter(([, v]) => v.family === family).map(([id, v]) => styleCard(id, v, currentStyle === id && playback))),
     h('div', { class: 'generate-hint' }, 'Tap to choose. Press and hold to hear it.'));
   // While a new song waits for its downbeat the button fills up to the switch.
   const wait = handoff?.due ? Math.max(0, handoff.due - performance.now()) : 0, band = handoff && !handoff.due;
@@ -2446,7 +2480,10 @@ function buildGenerateHome(guidance = null) {
     ? h('button', { class: 'generate-primary tuning', 'aria-busy': 'true', disabled: true },
       h('span', {}, 'LOADING INSTRUMENTS'), h('small', {}, tuning.label))
     : h('button', { class: 'generate-primary' + (performance.now() - generatedAt < 900 ? ' fired' : '') + (wait || band ? ' gen-queued' : ''), ...(pendingListening ? { disabled: true } : {}), style: wait ? `--gen-wait:${Math.round(handoff.total)}ms;--gen-at:${Math.round(wait - handoff.total)}ms` : null, onclick: () => generateNow() },
-      h('span', {}, playing || paused || state.artist?.title ? 'GENERATE NEXT' : 'GENERATE A TRACK'), h('small', {}, [STYLES[style].name, handoff ? 'replaces queued track' : feelAsked() && FEELS[feelAsked()].label, STYLES[style].family === 'CLASSICAL' ? 'full piece' : songLength === 'sketch' ? 'sketch' : 'full song'].filter(Boolean).join(' · ')));
+      h('span', {}, playing || paused || state.artist?.title ? 'Generate next' : 'Generate a track'),
+      h('small', {}, [selected.name, feelAsked() ? FEELS[feelAsked()].label : genreTempo(selected),
+        selected.family === 'CLASSICAL' ? 'full piece' : songLength === 'sketch' ? 'sketch' : 'full song',
+        handoff && 'replaces queued track'].filter(Boolean).join(' · ')));
   const showNp = (playing || !!paused || !!state.artist?.title) && !studioOpen;
   const guided = !studioOpen && guidance;
   const guideFirst = guided && (!showNp || !guided.active);
@@ -2463,7 +2500,8 @@ function buildGenerateHome(guidance = null) {
   const feels = made && STYLES[style].family !== 'CLASSICAL' ? feelPicker() : null;
   const left = showNp ? [dropCue && !playing ? dropPeek() : null, ...buildNowPlaying(primary, feels, !guidance?.active)] : [
     !quickCreate && h('div', { class: 'generate-copy' },
-      h('h1', {}, 'Press Generate. Hear a finished track.'),
+      h('div', { class: 'generate-eyebrow' }, 'TRACK GENERATOR'),
+      h('h1', {}, 'Make a finished track.'),
       h('p', {}, made ? 'Change it in words, refine it in Studio, or play it live in the Club.' : 'One tap writes, arranges and plays a whole song. Pick a sound first, or describe the song you want.'),
       made || dropCue ? dropPeek() : null),
     h('div', { class: 'generate-actions' },
